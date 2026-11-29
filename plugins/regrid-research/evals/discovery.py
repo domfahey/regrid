@@ -140,8 +140,10 @@ def extract_calls(events: list[dict[str, Any]]) -> tuple[set[str], list[dict[str
         if not isinstance(message, dict):
             continue
         model = message.get("model")
-        if isinstance(model, str) and model:
-            models.add(model)
+        if isinstance(model, str):
+            cleaned = model.strip()
+            if cleaned and not (cleaned.startswith("<") and cleaned.endswith(">")):
+                models.add(cleaned)
         content = message.get("content")
         for block in content if isinstance(content, list) else []:
             if isinstance(block, dict) and block.get("type") == "tool_use":

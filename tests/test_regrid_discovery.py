@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -322,3 +323,143 @@ def test_record_hashes_raw_crlf_trace_bytes(tmp_path):
     )
     assert report["trace_sha256"] == hashlib.sha256(raw_bytes).hexdigest()
     assert report["read_paths"] == ["skills/property-research/SKILL.md"]
+
+
+def test_extract_calls_ignores_synthetic_and_blank_models():
+    events = [
+        {"type": "assistant", "message": {"model": "<synthetic>", "content": []}},
+        {"type": "assistant", "message": {"model": "  ", "content": []}},
+        {"type": "assistant", "message": {"model": "<error>", "content": []}},
+        {"type": "assistant", "message": {"model": " claude-sonnet-4-5 ", "content": []}},
+    ]
+    models, calls = discovery.extract_calls(events)
+    assert models == {"claude-sonnet-4-5"}
+    assert calls == []
+
+
+def test_main_cli_stage_record_compare_and_error(tmp_path, monkeypatch, capsys):
+    out_skill = tmp_path / "skill-trial"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "discovery.py",
+            "stage",
+            "--case",
+            "existing-evidence",
+            "--variant",
+            "skill",
+            "--output",
+            str(out_skill),
+        ],
+    )
+    discovery.main()
+    staged_skill = json.loads(capsys.readouterr().out)
+    assert staged_skill["case_id"] == "existing-evidence"
+    assert staged_skill["variant"] == "skill"
+
+    out_baseline = tmp_path / "baseline-trial"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "discovery.py",
+            "stage",
+            "--case",
+            "existing-evidence",
+            "--variant",
+            "baseline",
+            "--output",
+            str(out_baseline),
+        ],
+    )
+    discovery.main()
+    staged_baseline = json.loads(capsys.readouterr().out)
+
+    skill_manifest = tmp_path / "skill-manifest.json"
+    baseline_manifest = tmp_path / "baseline-manifest.json"
+    skill_manifest.write_text(json.dumps(staged_skill), encoding="utf-8")
+    baseline_manifest.write_text(json.dumps(staged_baseline), encoding="utf-8")
+
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(
+        json.dumps({"type": "assistant", "message": {"model": "claude-test-1", "content": []}})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "discovery.py",
+            "record",
+            "--manifest",
+            str(skill_manifest),
+            "--trace",
+            str(trace),
+            "--model",
+            "claude-test-1",
+            "--cli-version",
+            "2.test",
+        ],
+    )
+    discovery.main()
+    skill_record = tmp_path / "skill-record.json"
+    skill_record.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "discovery.py",
+            "record",
+            "--manifest",
+            str(baseline_manifest),
+            "--trace",
+            str(trace),
+            "--model",
+            "claude-test-1",
+            "--cli-version",
+            "2.test",
+        ],
+    )
+    discovery.main()
+    baseline_record = tmp_path / "baseline-record.json"
+    baseline_record.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "discovery.py",
+            "compare",
+            "--skill",
+            str(skill_record),
+            "--baseline",
+            str(baseline_record),
+        ],
+    )
+    discovery.main()
+    compared = json.loads(capsys.readouterr().out)
+    assert compared["comparison_status"] == "comparable"
+    assert compared["verdict"] == "not_graded"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "discovery.py",
+            "stage",
+            "--case",
+            "unknown-case",
+            "--variant",
+            "skill",
+            "--output",
+            str(tmp_path / "bad"),
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        discovery.main()
+    assert exc_info.value.code == 2
+    assert "Discovery evaluation failed:" in capsys.readouterr().err
