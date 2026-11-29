@@ -24,8 +24,14 @@ class ClientSettings(_StrictModel):
     @field_validator("token")
     @classmethod
     def nonempty_token(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is not None and not value.get_secret_value().strip():
-            raise ValueError("token must not be empty")
+        if value is not None:
+            secret = value.get_secret_value()
+            if not secret.strip():
+                raise ValueError("token must not be empty")
+            try:
+                secret.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("token must be valid UTF-8") from None
         return value
 
     @field_validator("base_url", "tiles_base_url")

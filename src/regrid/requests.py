@@ -89,8 +89,8 @@ class GeometryInput(StrictRequest):
         if not isinstance(value.get("type"), str) or not value["type"]:
             raise ValueError("GeoJSON requires a type")
         try:
-            json.dumps(value, allow_nan=False)
-        except (TypeError, ValueError, OverflowError, RecursionError):
+            json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
             raise ValueError("GeoJSON must contain finite JSON values") from None
         return value
 
@@ -137,8 +137,8 @@ class QueryRequest(StrictRequest):
             if not operators:
                 raise ValueError("Each field requires an operator")
         try:
-            json.dumps(value, allow_nan=False)
-        except (TypeError, ValueError, OverflowError, RecursionError):
+            json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
             raise ValueError("Filters require finite JSON values") from None
         return value
 

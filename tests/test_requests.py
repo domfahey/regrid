@@ -177,3 +177,60 @@ def test_known_path_and_dates_require_strings(client):
     with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
         sdk.usage(begin_date=20261027)
     assert not calls
+
+
+@pytest.mark.parametrize(
+    "model,data",
+    [
+        (
+            GeometryInput,
+            {"geojson": {"type": "Point", "coordinates": [0, 0], "note": "bad-\ud800"}},
+        ),
+        (QueryRequest, {"fields": {"owner": {"eq": "bad-\ud800"}}}),
+    ],
+)
+def test_request_models_reject_lone_surrogates_without_context(model, data):
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+        safe_validate(model, data)
+    assert "bad-" not in str(caught.value)
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "method,kwargs",
+    [
+        (
+            "area",
+            {
+                "geojson": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [0, 1], [1, 1], [0, 0]]],
+                    "note": "bad-\ud800",
+                },
+                "method": "POST",
+            },
+        ),
+        ("query", {"fields": {"owner": {"eq": "bad-\ud800"}}}),
+    ],
+)
+def test_sdk_endpoints_reject_lone_surrogates_before_transport(method, kwargs):
+    def fail_transport(request):
+        pytest.fail("Lone surrogate input reached transport")
+
+    with RegridClient("placeholder", transport=httpx.MockTransport(fail_transport)) as sdk:
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+            getattr(sdk, method)(**kwargs)
+    assert "bad-" not in str(caught.value)
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+def test_valid_non_ascii_utf8_strings_are_accepted(client):
+    sdk, calls = client
+    sdk.query({"owner": {"eq": "José García"}})
+    sdk.area(
+        geojson={"type": "Point", "coordinates": [0, 0], "note": "Montréal"},
+        method="POST",
+    )
+    assert len(calls) == 2

@@ -90,3 +90,14 @@ def test_service_url_rejects_empty_delimiters(field, bad_url):
 def test_service_url_accepts_plain_https_origins(field, good_url):
     settings = ClientSettings(**{field: good_url})
     assert getattr(settings, field) == good_url.rstrip("/")
+
+
+@pytest.mark.parametrize("client_class", [RegridClient, TypedRegridClient])
+def test_token_with_lone_surrogate_is_rejected_without_leaking_token(client_class):
+    bad_token = "secret-\ud800-token"
+    with pytest.raises(ValueError) as caught:
+        client_class(token=bad_token)
+    assert "secret-" not in str(caught.value)
+    assert "secret-" not in "".join(traceback.format_exception(caught.value))
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
