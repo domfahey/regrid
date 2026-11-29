@@ -8,7 +8,7 @@ billable or credentialed call.
 Ranked highest to lowest priority across verification gaps (`P0`–`P1`) and optional
 features/polish (`P2`–`P3`).
 
-## Open (Regrid Research 0.9.8 / SDK 0.5.1)
+## Open (Regrid Research 0.9.9 / SDK 0.6.0)
 
 *No open P0 items.*
 
@@ -18,14 +18,14 @@ features/polish (`P2`–`P3`).
    render a synthetic US response + neighbours via `regrid map --neighbours` and confirm
    Leaflet, Esri imagery, outlines, info panel, attribution, and clean console in a local
    browser (or approve the opt-in `@pytest.mark.browser` Playwright harness in Proposal 020).
-   Both `0.9.7` and the current `Unreleased` hardening (`_write_atomic_bytes`, `_csv_cell`,
-   `_check_and_prune_with_area`, `check_output_path`) touched `map.py`, so the `0.9.3`
-   browser baseline no longer covers identical code.
+   Both `0.9.7` and `0.9.9` (`_write_atomic_bytes`, `_csv_cell`,
+   `_check_and_prune_with_area`, `check_output_path`, `_validate_path_chars`, `_PLAIN_NUMBER`)
+   touched `map.py`, so the `0.9.3` browser baseline no longer covers identical code.
 2. [ ] **Real-host plugin & map checks** *(manual host apps; **authorization** for live lookup)*:
    verify plugin loading, MCP host connector auth, and `/regrid-research:address-map` once
    each in Claude Code, the Claude apps, and Cowork (confirming `unpkg.com` Leaflet and Esri
    imagery load under each host's CSP/sandbox), and record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.8.json` (all three hosts remain
+   `plugins/regrid-research/evals/results/map-hosts-0.9.9.json` (all three hosts remain
    `not_run`). Direct Streamable HTTP `/mcp` transport (`GET /usage` + `POST /parcels/area`
    `return_parcels=true`) and SDK `0.5.0` `make live` were verified on 2026-11-24, and
    `make live-full` passed on 2026-11-25 and 2026-11-26; host UI import and Cowork header
