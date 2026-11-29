@@ -856,10 +856,22 @@ def test_export_main_subcommand(tmp_path, capsys):
         ("-1e3", "-1e3"),
         (-75.03, "-75.03"),
         ("+.5", "+.5"),
+        (" -42.5", "' -42.5"),
+        ("\t-42", "'\t-42"),
+        ("\n-42", "'\n-42"),
+        ("\nplain", "'\nplain"),
+        ("  Normal LLC", "  Normal LLC"),
+        ("", ""),
+        (None, ""),
         ("-SUM(A1)", "'-SUM(A1)"),
         ("+1-2", "'+1-2"),
         ("\t=x", "'\t=x"),
         ("\r=x", "'\r=x"),
+        ("\n=1+1", "'\n=1+1"),
+        (" =1+1", "' =1+1"),
+        ("\u00a0=1+1", "'\u00a0=1+1"),
+        (" +1+1", "' +1+1"),
+        ("\r\n@SUM(A1)", "'\r\n@SUM(A1)"),
         ("=1", "'=1"),
         ("@a", "'@a"),
         ("-nan", "'-nan"),
@@ -886,11 +898,18 @@ def test_export_precheck_leaves_no_partial_csv(tmp_path):
 
 
 def test_export_all_fields_header_is_formula_guarded(tmp_path):
-    response = write_response(tmp_path / "r.json", good_feature(**{"=cmd": "x", "plain": "y"}))
+    response = write_response(
+        tmp_path / "r.json",
+        good_feature(**{"=cmd": "x", " =evil": "z", "\n+bad": "w", "plain": "y"}),
+    )
     out = tmp_path / "o.csv"
     parcel_map.export(response, csv_path=out, all_fields=True)
-    header = next(csv.reader(out.read_text(encoding="utf-8-sig").splitlines()))
-    assert "'=cmd" in header and "=cmd" not in header and "plain" in header
+    with out.open(encoding="utf-8-sig", newline="") as handle:
+        header = next(csv.reader(handle))
+    assert "'=cmd" in header and "=cmd" not in header
+    assert "' =evil" in header and " =evil" not in header
+    assert "'\n+bad" in header and "\n+bad" not in header
+    assert "plain" in header
 
 
 def test_export_non_finite_reports_one_line_and_writes_nothing(tmp_path, capsys):

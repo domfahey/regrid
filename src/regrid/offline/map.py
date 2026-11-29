@@ -735,6 +735,9 @@ _CSV_NON_JSON_ERROR = "A CSV cell contains a value that is not JSON (NaN or Infi
 _TOO_DEEP_ERROR = "Response or input is nested too deeply"
 
 
+_CSV_FORMULA_PREFIXES = frozenset({"=", "+", "-", "@", "\t", "\r", "\n"})
+
+
 def _csv_cell(value: object) -> str:
     """A CSV cell: missing is empty, and spreadsheet formula prefixes are neutralised."""
     if value is None:
@@ -750,7 +753,8 @@ def _csv_cell(value: object) -> str:
             raise MapError(_TOO_DEEP_ERROR) from error
     else:
         text = str(value)
-    if text[:1] not in {"=", "+", "-", "@", "\t", "\r"}:
+    stripped = text.lstrip()
+    if text[:1] not in _CSV_FORMULA_PREFIXES and stripped[:1] not in _CSV_FORMULA_PREFIXES:
         return text
     if _PLAIN_NUMBER.fullmatch(text) and math.isfinite(float(text)):
         return text
