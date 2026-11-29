@@ -282,3 +282,20 @@ def test_module_entrypoint(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"found": [OWNER], "unknown": []}
     assert captured.err == ""
+
+
+def test_default_catalog_is_lazy_on_import(monkeypatch):
+    calls: list[Path] = []
+    real_is_file = Path.is_file
+
+    def spy_is_file(self: Path) -> bool:
+        calls.append(self)
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", spy_is_file)
+    loaded = _load("regrid_offline_fields_lazy_probe", ROOT / "src/regrid/offline/fields.py")
+    assert calls == []
+    assert loaded.DEFAULT_CATALOG == ROOT / "src/regrid/data/parcel_fields.json"
+    assert len(calls) >= 1
+    with pytest.raises(AttributeError):
+        _ = loaded.NOT_A_REAL_ATTRIBUTE

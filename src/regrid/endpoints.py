@@ -125,10 +125,6 @@ def _parcel_options_for_prefix(prefix: str) -> set[str]:
     return _COMMON | (_PREMIUM if not prefix else set())
 
 
-def _parcel_options(country: str) -> set[str]:
-    return _parcel_options_for_prefix(_country(country))
-
-
 class EndpointsMixin:
     """Endpoint methods used by the synchronous client transport."""
 

@@ -148,15 +148,15 @@ def _subject_mappable(subject: Any) -> bool:
 def _address_map(
     args: dict[str, Any], sent: list[int], saved: list[Path], notes: list[str]
 ) -> None:
-    if not args["output"]:
-        raise ValueError("Output path cannot be empty")
-    output = Path(args["output"])
-    if output.is_dir():
-        raise ValueError(f"{output} is a directory")
+    output = parcel_map.check_output_path(
+        args["output"], check_exists=False, dir_error=f"{args['output']} is a directory"
+    )
     if args["save_response"] is not None:
-        if not args["save_response"]:
-            raise ValueError("Output path cannot be empty")
-        response_path = Path(args["save_response"])
+        response_path = parcel_map.check_output_path(
+            args["save_response"],
+            check_exists=False,
+            dir_error=f"{args['save_response']} is a directory",
+        )
     else:
         response_path = output.with_suffix(".json")
     neighbours_path = (
@@ -167,14 +167,12 @@ def _address_map(
     if len({parcel_map.same_file_key(target) for target in targets}) != len(targets):
         raise ValueError("Saved response and map output must be different files")
     for target in targets:
-        if not target.parent.is_dir():
-            raise ValueError("Output directory does not exist")
-    for target in targets:
-        if target.is_dir():
-            raise ValueError(f"{target} is a directory")
-    for target in targets:
-        if not replace and os.path.lexists(target):
-            raise ValueError(f"{target} exists; pass --replace to overwrite it")
+        parcel_map.check_output_path(
+            target,
+            replace=replace,
+            dir_error=f"{target} is a directory",
+            exists_error=f"{target} exists; pass --replace to overwrite it",
+        )
     options: dict[str, Any] = {
         "limit": 1,
         "return_parcels": True,
@@ -904,17 +902,9 @@ def main(argv: list[str] | None = None) -> int:
     count = 0
     progress: dict[str, Any] = {}
     try:
-        output_path: Path | None = None
-        if output is not None:
-            if not output:
-                raise parcel_map.MapError("Output path cannot be empty")
-            output_path = Path(output)
-            if not output_path.parent.is_dir():
-                raise parcel_map.MapError("Output directory does not exist")
-            if output_path.is_dir():
-                raise parcel_map.MapError("Output path is a directory")
-            if not replace and os.path.lexists(output_path):
-                raise parcel_map.MapError(parcel_map.EXISTS)
+        output_path = (
+            parcel_map.check_output_path(output, replace=replace) if output is not None else None
+        )
         options = _object(args.pop("options", "{}"))
         for name in ("geojson", "fields", "details", "metadata"):
             if args.get(name) is not None:

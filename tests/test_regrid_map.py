@@ -548,7 +548,7 @@ def test_render_rejects_bad_geometry(tmp_path, geometry):
 def test_render_accepts_numeric_string_area(tmp_path):
     doc = {"parcels": {"features": [good_feature(ll_gissqft=str(expected_sqft()))]}}
     assert _render_doc(tmp_path, doc)["area_checks"][0]["status"] == "ok"
-    assert parcel_map._parse_finite("abc") is None
+    assert parcel_map.parse_finite("abc") is None
 
 
 def test_write_falls_back_without_hard_links(tmp_path, monkeypatch):
@@ -1534,3 +1534,26 @@ def test_render_computes_ring_areas_once_and_matches_geometry_area_sqft(tmp_path
     assert ring_calls == 2
     assert summary["area_checks"][0]["computed_sqft"] == expected
     assert summary["area_checks"][0]["status"] == "ok"
+
+
+def test_check_output_path_validates_target(tmp_path):
+    with pytest.raises(MapError, match="Output path cannot be empty"):
+        parcel_map.check_output_path("")
+
+    with pytest.raises(MapError, match="Output directory does not exist"):
+        parcel_map.check_output_path(tmp_path / "missing" / "out.html")
+
+    dir_target = tmp_path / "dir"
+    dir_target.mkdir()
+    with pytest.raises(MapError, match="Output path is a directory"):
+        parcel_map.check_output_path(dir_target)
+
+    existing = tmp_path / "existing.html"
+    existing.write_text("keep", encoding="utf-8")
+    with pytest.raises(MapError, match="exists; pass --replace"):
+        parcel_map.check_output_path(existing)
+    assert parcel_map.check_output_path(existing, replace=True) == existing
+    assert parcel_map.check_output_path(existing, check_exists=False) == existing
+
+    fresh = tmp_path / "fresh.html"
+    assert parcel_map.check_output_path(fresh) == fresh

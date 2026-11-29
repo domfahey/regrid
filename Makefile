@@ -3,7 +3,7 @@ UV ?= uv
 PYTHON ?= .venv/bin/python
 ENV_FILE = $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint format format-check type typecheck test e2e live live-full doctor check
+.PHONY: help install lint format format-check type typecheck test e2e live live-full doctor check sync generate plugin-build eval-validate
 
 help:
 	@echo "install       Install SDK, CLI, and development dependencies"
@@ -16,7 +16,11 @@ help:
 	@echo "live          Explicit live Regrid smoke test (may incur one parcel charge)"
 	@echo "live-full     Explicit live check of every read-only endpoint (about 26 requests; may incur charges)"
 	@echo "doctor        Check local .env and token configuration without API calls"
-	@echo "check         Run lint, formatting check, typecheck, and test"
+	@echo "check         Run lint, format-check, typecheck, and test"
+	@echo "sync          Copy src/regrid/offline/*.py helpers into the skill scripts"
+	@echo "generate      Regenerate parcel_fields.py and skill references/fields.json"
+	@echo "plugin-build  Build Cowork, Claude Code, and standalone skill ZIPs into dist/"
+	@echo "eval-validate Validate plugin eval fixtures, schemas, and rubrics"
 
 install:
 	$(UV) sync --group dev
@@ -53,3 +57,16 @@ doctor:
 	@$(UV) run --no-cache --no-sync $(ENV_FILE) $(PYTHON) -m regrid.doctor 2>/dev/null || { echo "Doctor failed; check .env syntax and local installation"; exit 1; }
 
 check: lint format-check typecheck test
+
+sync:
+	$(PYTHON) scripts/sync_skill_helpers.py
+
+generate:
+	$(PYTHON) scripts/generate_parcel_fields.py
+	$(PYTHON) scripts/generate_skill_fields.py
+
+plugin-build:
+	$(PYTHON) scripts/build_claude_plugins.py
+
+eval-validate:
+	$(PYTHON) plugins/regrid-research/evals/run.py validate --suite all

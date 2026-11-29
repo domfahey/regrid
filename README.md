@@ -85,10 +85,11 @@ uv add /absolute/path/to/regrid
 | `make e2e` | Run subprocess and real local HTTPS tests |
 | `make check` | Run lint, format-check, typecheck, and the coverage-gated mocked suite |
 | `uv build` | Build wheel and allowlisted source archives into `dist/` |
-| `.venv/bin/python scripts/build_claude_plugins.py` | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
-| `.venv/bin/python scripts/sync_skill_helpers.py [--check]` | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
-| `.venv/bin/python scripts/generate_parcel_fields.py [--check]` | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` |
+| `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
+| `make sync` (`.venv/bin/python scripts/sync_skill_helpers.py [--check]`) | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
+| `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py [--check]`) | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` (and skill `references/fields.json`) |
 | `.venv/bin/python scripts/generate_skill_fields.py [--check]` | Regenerate the skill's compact `references/fields.json` from the packaged field catalog |
+| `make eval-validate` (`.venv/bin/python plugins/regrid-research/evals/run.py validate --suite all`) | Validate plugin eval fixtures, schemas, and rubrics |
 
 Coverage includes every SDK and CLI module; XML output is written to ignored `coverage.xml`. E2E tests are separate from `make check`: they require `openssl` and permission to bind a localhost port, generate temporary TLS keys, and verify TLS using a temporary trusted certificate. They do not contact Regrid or incur API charges. Run `make check && make e2e` for the full offline suite. `make live` is a separate, explicitly invoked service check that can incur a parcel charge. Override `PYTHON` if using a virtual environment other than `.venv`.
 

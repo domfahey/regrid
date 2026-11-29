@@ -463,3 +463,37 @@ def test_main_cli_stage_record_compare_and_error(tmp_path, monkeypatch, capsys):
         discovery.main()
     assert exc_info.value.code == 2
     assert "Discovery evaluation failed:" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privilege on Windows")
+def test_skill_allowlist_discovers_references_and_filters_secrets_and_symlinks(tmp_path):
+    skill = tmp_path / "property-research"
+    refs = skill / "references"
+    (refs / "nested" / "secrets").mkdir(parents=True)
+    (refs / "nested" / ".hidden").mkdir(parents=True)
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: x\ndescription: y\n---\n", encoding="utf-8")
+    (refs / "extra.md").write_text("# Extra\n", encoding="utf-8")
+    (refs / "nested" / "guide.json").write_text("{}\n", encoding="utf-8")
+    (refs / "notes.txt").write_text("ignored\n", encoding="utf-8")
+    (refs / ".dot.md").write_text("ignored\n", encoding="utf-8")
+    (refs / "nested" / ".hidden" / "inside.md").write_text("ignored\n", encoding="utf-8")
+    (refs / "secrets.md").write_text("ignored\n", encoding="utf-8")
+    (refs / "credentials-prod.json").write_text("{}\n", encoding="utf-8")
+    (refs / "nested" / "secrets" / "token.md").write_text("ignored\n", encoding="utf-8")
+    for helper in ("workflow.py", "map.py", "fields.py", "freshness.py"):
+        (skill / "scripts" / helper).write_text("", encoding="utf-8")
+
+    assert discovery.skill_allowlist(skill) == (
+        "SKILL.md",
+        "references/extra.md",
+        "references/nested/guide.json",
+        "scripts/workflow.py",
+        "scripts/map.py",
+        "scripts/fields.py",
+        "scripts/freshness.py",
+    )
+
+    (refs / "link.md").symlink_to(refs / "extra.md")
+    with pytest.raises(ValueError, match="symlinks"):
+        discovery.skill_allowlist(skill)

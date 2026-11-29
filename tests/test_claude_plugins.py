@@ -212,11 +212,12 @@ def test_pyproject_requires_python_311_and_no_unused_build_dep():
 
 
 def test_versions():
-    assert (
-        json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
-        == "0.9.8"
-    )
-    assert regrid.__version__ == "0.5.1"
+    plugin_version = json.loads(
+        (PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8")
+    )["version"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", plugin_version)
+    assert (PLUGIN / f"evals/results/map-hosts-{plugin_version}.json").is_file()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", regrid.__version__)
     pyproject = _load_pyproject()
     assert pyproject["project"]["version"] == regrid.__version__
 
@@ -468,7 +469,7 @@ def test_cli_is_the_fallback_route_and_freshness_script_is_routed():
     assert "reports county data freshness." in description
     assert "supplied saved `/verse` file" in skill
     batch = (SKILL_ROOT / "references/batch.md").read_text(encoding="utf-8")
-    assert "with the actual\n  outcome" in batch and "uncertain" in batch
+    assert "with the actual outcome" in " ".join(batch.split()) and "uncertain" in batch
     assert "MCP `/parcels/typeahead`: returns no parcel records" not in batch
 
 
@@ -565,7 +566,7 @@ def test_command_uses_skill_prefixed_paths_and_states_hosts():
     assert "`${CLAUDE_PLUGIN_ROOT}/skills/property-research`" in text
     # Quotes belong at the call site only; a quoted definition would nest quotes there.
     assert '"${CLAUDE_PLUGIN_ROOT}' not in text
-    assert "elsewhere it is\nthe property-research skill folder" in text
+    assert "elsewhere it is the property-research skill folder" in " ".join(text.split())
     assert 'python3 "<skill>/scripts/map.py" render' in text
     assert not re.search(r"(?<!<skill>/)(?<![\w/.-])(scripts|references)/", text)
     assert "Claude Code and Cowork only" in (SKILL_ROOT / "references/map.md").read_text(
@@ -617,9 +618,10 @@ def test_paging_and_refresh_guidance_match_the_workflow_helper():
         "K = ceil(N / limit) requests and N records" in batch
         and "authorized_retry=True" in batch.split("Paged searches")[1].split("## Neighbour")[0]
     )
-    assert "refresh" in batch.split("## Resume")[1] and (
-        "authorized_retry=True" in batch.split("An explicit refresh")[1][:600]
-    )
+    resume = batch.split("## Resume", 1)[1].split("\n## ", 1)[0]
+    assert "refresh" in resume
+    assert "An explicit refresh" in resume
+    assert "authorized_retry=True" in resume.split("An explicit refresh", 1)[1]
     cli = (refs / "cli.md").read_text(encoding="utf-8")
     assert cli.count('"limit":1') >= 4 and "return_stacked" in cli
 

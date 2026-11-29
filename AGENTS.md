@@ -21,9 +21,8 @@ Processing API support unless the user explicitly asks.
 - `make e2e`: run CLI subprocess and local HTTPS tests; requires OpenSSL and localhost socket access.
 - `uv build`: produce wheel and allowlisted source archives (`[tool.hatch.build.targets.sdist]` `only-include` in `pyproject.toml`, enforced by `tests/test_claude_plugins.py`).
 - `.venv/bin/regrid --help`: inspect CLI commands without calling Regrid.
-- `.venv/bin/python scripts/sync_skill_helpers.py [--check]`: copy `src/regrid/offline/*.py` into the skill's `scripts/`. Edit only the `src/regrid/offline/` source, never the skill copy; a test fails on drift.
-- `.venv/bin/python scripts/generate_parcel_fields.py [--check]`: regenerate `src/regrid/parcel_fields.py` after editing `src/regrid/data/parcel_fields.json`.
-- `.venv/bin/python scripts/generate_skill_fields.py [--check]`: regenerate the skill's `references/fields.json` after editing `src/regrid/data/parcel_fields.json`.
+- `make sync` / `.venv/bin/python scripts/sync_skill_helpers.py [--check]`: copy `src/regrid/offline/*.py` into the skill's `scripts/`. Edit only the `src/regrid/offline/` source, never the skill copy; a test fails on drift.
+- `make generate`: regenerate both `src/regrid/parcel_fields.py` and the skill's `references/fields.json` after editing `src/regrid/data/parcel_fields.json` (or run `.venv/bin/python scripts/generate_parcel_fields.py [--check]` / `.venv/bin/python scripts/generate_skill_fields.py [--check]` directly).
 
 ## Coding Style & Naming Conventions
 
@@ -43,10 +42,10 @@ Keep skill instructions concise and load references conditionally. Preserve lega
 handoff compatibility and shared request accounting; changes to the schema and
 helper must agree. The SDK and plugin have independent versions.
 
-- Build archives: `.venv/bin/python scripts/build_claude_plugins.py`.
+- Build archives: `make plugin-build` (or `.venv/bin/python scripts/build_claude_plugins.py`).
 - Focused checks: `.venv/bin/python -m pytest tests/test_claude_plugins.py tests/test_regrid_workflow.py tests/test_regrid_workflow_composition.py tests/test_regrid_map.py tests/test_skill_helper_sync.py tests/test_cli_docs.py tests/test_mcp_docs.py tests/test_regrid_feature_evals.py tests/test_regrid_discovery.py tests/test_regrid_discovery_claude.py tests/test_offline_fields.py tests/test_offline_freshness.py tests/test_cli_offline.py tests/test_cli_freshness.py`.
 - Plugin commands live in `plugins/regrid-research/commands/`. They ship in the Claude Code and Cowork archives, not the standalone skill. `references/cli.md`'s command map is checked against the real CLI parser.
-- Validate packet fixtures and rubrics: `.venv/bin/python plugins/regrid-research/evals/run.py validate --suite all` (also checks `composability-regressions.json`, `composability-rubric.json`, `discovery-rubric.json`, and Canadian-route guards, including under `python -O`).
+- Validate packet fixtures and rubrics: `make eval-validate` (or `.venv/bin/python plugins/regrid-research/evals/run.py validate --suite all`; also checks `composability-regressions.json`, `composability-rubric.json`, `discovery-rubric.json`, and Canadian-route guards, including under `python -O`).
 - Validate plugin structure, when Claude CLI is installed: `claude plugin validate ./plugins/regrid-research --strict`.
 
 Run `make check` after helper/schema changes; `make install` includes the development

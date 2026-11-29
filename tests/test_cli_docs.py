@@ -239,7 +239,7 @@ def test_options_bullets_are_found() -> None:
 
 
 def test_documented_options_keys_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    from regrid.endpoints import _parcel_options
+    from regrid.endpoints import _parcel_options_for_prefix
 
     recorded = _recorded_allowed(monkeypatch)
     bad = []
@@ -247,7 +247,7 @@ def test_documented_options_keys_are_accepted(monkeypatch: pytest.MonkeyPatch) -
         bad += [f"{command} --options {k}" for k in sorted(keys - recorded[command])]
     assert not bad, f"cli.md names keys the code rejects: {bad}"
     # "return flags" is not listed key by key; every parcel return flag must be accepted.
-    flags = _parcel_options("us")
+    flags = _parcel_options_for_prefix("")
     assert any(k.startswith("return_") for k in flags)
     for commands, _, body in _options_bullets():
         if "return flags" in body:
@@ -258,11 +258,11 @@ def test_documented_options_keys_are_accepted(monkeypatch: pytest.MonkeyPatch) -
 def test_documented_options_sets_are_exact_for_parcel_commands(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from regrid.endpoints import _parcel_options
+    from regrid.endpoints import _parcel_options_for_prefix
 
     recorded = _recorded_allowed(monkeypatch)
     documented = _documented()
-    flags = _parcel_options("us")
+    flags = _parcel_options_for_prefix("")
     return_flag_commands = {
         command
         for commands, _, body in _options_bullets()

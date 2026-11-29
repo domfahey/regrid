@@ -90,9 +90,6 @@ def parse_finite(value: object) -> float | None:
     return _finite(value)
 
 
-_parse_finite = parse_finite
-
-
 def _in_us(lon: float, lat: float) -> bool:
     return any(
         west <= lon <= east and south <= lat <= north for west, south, east, north in US_BOUNDS
@@ -243,7 +240,7 @@ def geometry_area_sqft(geometry: dict) -> float:
 
 
 def _recorded_sqft(value: Any) -> float | None:
-    number = _parse_finite(value)
+    number = parse_finite(value)
     return number if number is not None and number > 0 else None
 
 
@@ -337,7 +334,7 @@ def _text(value: object) -> str:
 def fallback_point(feature: dict) -> list[float] | None:
     """The feature's numeric (lat, lon) fields when inside US bounds, else None."""
     fields = _fields(feature)
-    lat, lon = _parse_finite(fields.get("lat")), _parse_finite(fields.get("lon"))
+    lat, lon = parse_finite(fields.get("lat")), parse_finite(fields.get("lon"))
     if lat is None or lon is None or not _in_us(lon, lat):
         return None
     return [lat, lon]
@@ -612,6 +609,28 @@ def write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
     _write_atomic_bytes(path, data, replace=replace)
 
 
+def check_output_path(
+    target: Path | str,
+    *,
+    replace: bool = False,
+    check_exists: bool = True,
+    empty_error: str = "Output path cannot be empty",
+    dir_error: str = "Output path is a directory",
+    exists_error: str = EXISTS,
+) -> Path:
+    """Validate an output path before parsing inputs or making API requests."""
+    if isinstance(target, str) and not target:
+        raise MapError(empty_error)
+    path = Path(target)
+    if not path.parent.is_dir():
+        raise MapError("Output directory does not exist")
+    if path.is_dir():
+        raise MapError(dir_error)
+    if check_exists and not replace and os.path.lexists(path):
+        raise MapError(exists_error)
+    return path
+
+
 def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
     if not replace and os.path.lexists(path):
         raise MapError(EXISTS)
@@ -690,10 +709,8 @@ def render(
         raise MapError("Output must not be the response file")
     if neighbours_path is not None and same_file_key(output_path) == same_file_key(neighbours_path):
         raise MapError("Output must not be the neighbours file")
-    if not Path(output_path).parent.is_dir():
-        raise MapError("Output directory does not exist")
-    if Path(output_path).is_dir():
-        raise MapError("Output path is a directory")
+    # Check existence upfront before parsing/pruning large responses.
+    output = check_output_path(output_path, replace=replace)
     document = _load_json(response_path, "Response file is not valid JSON")
     features = load_features(document)
     if not all(isinstance(feature, dict) for feature in features):
@@ -738,7 +755,6 @@ def render(
         warnings=warnings,
         neighbours=neighbours,
     )
-    output = Path(output_path)
     _write_atomic(output, page, replace=replace)
     return {
         "output": str(output),
@@ -837,12 +853,10 @@ def export(
     if len({same_file_key(target) for target in targets}) != len(targets):
         raise MapError("CSV and GeoJSON outputs must be different files")
     for target in targets:
-        if not target.parent.is_dir():
-            raise MapError("Output directory does not exist")
-        if target.is_dir():
-            raise MapError("Output path is a directory")
         if same_file_key(target) == same_file_key(response_path):
             raise MapError("Output must not be the response file")
+        # Check existence upfront before loading/validating the response JSON.
+        check_output_path(target, replace=replace)
     document = _load_json(response_path, "Response file is not valid JSON")
     features = load_features(document)
     for number, feature in enumerate(features):
@@ -857,10 +871,6 @@ def export(
             raise MapError(f"{name}: response omits geometry; it was requested without boundaries")
         if feature.get("geometry") is not None:
             validate_geometry(feature["geometry"])
-    if not replace:
-        for target in targets:
-            if os.path.lexists(target):
-                raise MapError(EXISTS)
     columns = list(CORE_COLUMNS)
     if all_fields:
         extras = {key for feature in features for key in _fields(feature)}
