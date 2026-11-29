@@ -303,7 +303,8 @@ def test_default_catalog_is_lazy_on_import(monkeypatch):
         _ = loaded.NOT_A_REAL_ATTRIBUTE
 
 
-def test_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch, capsys):
+@pytest.mark.parametrize("argv", [["search", "deep"], ["search", "no-match"], ["explain", "deep"]])
+def test_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch, capsys, argv):
     deep: list = []
     for _ in range(1_100):
         deep = [deep]
@@ -315,7 +316,7 @@ def test_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch,
         "description": deep,
     }
     monkeypatch.setattr(fields, "load_catalog", lambda _path: [record])
-    assert fields.main(["explain", "deep"]) == 1
+    assert fields.main(argv) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.startswith("fields:") and len(captured.err.strip().splitlines()) == 1
