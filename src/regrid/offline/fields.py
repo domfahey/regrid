@@ -86,11 +86,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1
-    if args.command == "explain":
-        result: dict = explain(catalog, args.names)
-    else:
-        result = {"matches": search(catalog, args.term)}
     try:
+        if args.command == "explain":
+            result: dict = explain(catalog, args.names)
+        else:
+            result = {"matches": search(catalog, args.term)}
         text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
     except (ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)

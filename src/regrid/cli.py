@@ -7,7 +7,7 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
-from importlib.resources import files
+from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any
 
@@ -83,9 +83,9 @@ def _run_export(args: dict[str, Any]) -> None:
 
 
 def _run_fields(args: dict[str, Any]) -> None:
-    catalog = parcel_fields.load_catalog(
-        Path(str(files("regrid").joinpath("data/parcel_fields.json")))
-    )
+    resource = files("regrid").joinpath("data/parcel_fields.json")
+    with as_file(resource) as catalog_path:
+        catalog = parcel_fields.load_catalog(catalog_path)
     if args["action"] == "explain":
         result: dict[str, Any] = parcel_fields.explain(catalog, args["names"])
     else:

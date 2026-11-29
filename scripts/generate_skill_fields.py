@@ -31,14 +31,14 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     args = parser.parse_args(argv)
     text = render(root)
     target = root / TARGET
-    current = target.read_text(encoding="utf-8") if target.exists() else None
-    if current == text:
+    current = target.read_bytes() if target.exists() else None
+    if current == text.encode("utf-8"):
         return 0
     if args.check:
         print("fields.json is stale; run python scripts/generate_skill_fields.py")
         return 1
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
+    target.write_text(text, encoding="utf-8", newline="\n")
     return 0
 
 

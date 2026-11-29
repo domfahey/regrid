@@ -94,18 +94,20 @@ def render() -> str:
     )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Fail if generated fields are stale")
-    args = parser.parse_args()
-    target = Path(__file__).resolve().parents[1] / "src/regrid/parcel_fields.py"
+    args = parser.parse_args(argv)
+    base = Path(__file__).resolve().parents[1] if root is None else root
+    target = base / "src/regrid/parcel_fields.py"
     generated = render()
     if args.check:
-        if not target.exists() or target.read_text(encoding="utf-8") != generated:
+        if not target.exists() or target.read_bytes() != generated.encode("utf-8"):
             print("ParcelFields is stale; run scripts/generate_parcel_fields.py")
             return 1
     else:
-        target.write_text(generated, encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(generated, encoding="utf-8", newline="\n")
     return 0
 
 

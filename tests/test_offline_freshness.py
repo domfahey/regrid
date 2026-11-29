@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -134,6 +135,26 @@ def test_default_cache_path_windows():
     assert path.as_posix() == "C:/Users/a/AppData/Local/regrid/verse.json"
     fallback = freshness.default_cache_path({}, "nt")
     assert fallback.parts[-4:] == ("AppData", "Local", "regrid", "verse.json")
+
+
+def test_default_cache_path_ignores_relative_and_blank_env():
+    expected_posix = freshness.default_cache_path({}, "posix")
+    for bad_posix in ("relative/cache", "   ", ""):
+        assert (
+            freshness.default_cache_path({"XDG_CACHE_HOME": bad_posix}, "posix") == expected_posix
+        )
+    assert (
+        freshness.default_cache_path({"XDG_CACHE_HOME": "  /x/cache  "}, "posix").as_posix()
+        == "/x/cache/regrid/verse.json"
+    )
+
+    expected_nt = freshness.default_cache_path({}, "nt")
+    for bad_nt in ("relative\\cache", "   ", "", "\\no-drive"):
+        assert freshness.default_cache_path({"LOCALAPPDATA": bad_nt}, "nt") == expected_nt
+    accepted_nt = freshness.default_cache_path(
+        {"LOCALAPPDATA": "C:\\Users\\test\\AppData\\Local"}, "nt"
+    )
+    assert accepted_nt == Path("C:\\Users\\test\\AppData\\Local") / "regrid" / "verse.json"
 
 
 def test_cache_round_trip_is_private_and_atomic(tmp_path):

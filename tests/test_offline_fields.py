@@ -90,6 +90,19 @@ def test_generator_detects_stale_and_writes(tmp_path, capsys):
     assert generator.main(["--check"], root=tmp_path) == 0
 
 
+def test_generator_writes_lf_and_check_rejects_crlf(tmp_path, capsys):
+    (tmp_path / "src/regrid/data").mkdir(parents=True)
+    source = ROOT / "src/regrid/data/parcel_fields.json"
+    (tmp_path / "src/regrid/data/parcel_fields.json").write_bytes(source.read_bytes())
+    target = tmp_path / generator.TARGET
+    assert generator.main([], root=tmp_path) == 0
+    lf_bytes = target.read_bytes()
+    assert b"\r\n" not in lf_bytes
+    target.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+    assert generator.main(["--check"], root=tmp_path) == 1
+    assert "stale" in capsys.readouterr().out
+
+
 def test_load_catalog_rejects_bad_documents(tmp_path):
     bad = tmp_path / "bad.json"
     for body in ('{"fields": 3}', "[]", '{"fields": [1]}'):
@@ -198,7 +211,7 @@ def test_deep_description_fails_cleanly_on_output(tmp_path, capsys, argv):
     assert captured.err.startswith("fields:") and len(captured.err.strip().splitlines()) == 1
 
 
-@pytest.mark.parametrize("argv", [["search", "deep"], ["explain", "deep"]])
+@pytest.mark.parametrize("argv", [["search", "deep"], ["search", "no-match"], ["explain", "deep"]])
 def test_deep_description_fails_cleanly_in_json_dumps(monkeypatch, capsys, argv):
     deep: list = []
     for _ in range(20_000):

@@ -14,7 +14,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 MAX_AGE_DAYS_LIMIT = 36500
@@ -70,10 +70,15 @@ def county_dates(verse: dict, path: str) -> dict[str, Any]:
 def default_cache_path(env: Mapping[str, str] | None = None, os_name: str | None = None) -> Path:
     """Default verse cache: %LOCALAPPDATA% on Windows, else XDG_CACHE_HOME or ~/.cache."""
     env = os.environ if env is None else env
-    if (os.name if os_name is None else os_name) == "nt":
-        base = env.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    platform_name = os.name if os_name is None else os_name
+    if platform_name == "nt":
+        candidate = (env.get("LOCALAPPDATA") or "").strip()
+        valid = bool(candidate) and PureWindowsPath(candidate).is_absolute()
+        base = candidate if valid else str(Path.home() / "AppData" / "Local")
     else:
-        base = env.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        candidate = (env.get("XDG_CACHE_HOME") or "").strip()
+        valid = bool(candidate) and PurePosixPath(candidate).is_absolute()
+        base = candidate if valid else str(Path.home() / ".cache")
     return Path(base) / "regrid" / "verse.json"
 
 
