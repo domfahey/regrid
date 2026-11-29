@@ -515,3 +515,63 @@ def test_diagnostic_reconciliation_accepts_zero_and_rejects_nonzero_records():
     assert reconciled["budget"]["uncertain_records"] == 0
     assert reconciled["reconciliations"] == [{"attempt_id": "attempt-000001", "proof": proof(0)}]
     assert workflow.pending_input_ids(reconciled) == ["input-000001"]
+
+
+@pytest.mark.parametrize(("src_val", "dst_val"), [(True, 1), (False, 0), (1, True), (0, False)])
+def test_reuse_and_set_result_distinguish_bool_and_int_in_filter_queries(src_val, dst_val):
+    q_src = {
+        "query_type": "filter",
+        "scope": "us/nj/camden",
+        "filters": {"active": {"eq": src_val}},
+    }
+    q_dst = {
+        "query_type": "filter",
+        "scope": "us/nj/camden",
+        "filters": {"active": {"eq": dst_val}},
+    }
+    doc = workflow.new_workflow("bool-int-query", [q_src, q_dst], 1, 1, schema_version="1.1")
+    row = deepcopy(doc["results"][0])
+    row.update(lookup_status="success", match_status="confirmed")
+    row["candidates"] = [
+        {
+            "parcel_id": "TEST-1",
+            "address": "12 Example Ave",
+            "facts": {"active": src_val},
+            "provenance": {
+                "provider": "Regrid",
+                "retrieved_at": "2026-10-27T18:00:00Z",
+                "source_refreshed_at": None,
+                "source_url": None,
+                "evidence_id": "e-1",
+            },
+        }
+    ]
+    doc = workflow.set_result(doc, row)
+
+    with pytest.raises(workflow.ValidationError, match="Cannot reuse different requested identity"):
+        workflow.reuse_result(doc, "input-000001", "input-000002")
+
+    mutated = deepcopy(doc["results"][1])
+    mutated["requested"] = deepcopy(q_src)
+    with pytest.raises(workflow.ValidationError, match="Cannot change requested identity"):
+        workflow.set_result(doc, mutated)
+
+
+@pytest.mark.parametrize("depth", [150, 1500])
+def test_new_workflow_and_reconcile_reject_deep_nesting_before_deepcopy(depth):
+    nested: object = "leaf"
+    for _ in range(depth):
+        nested = [nested]
+
+    deep_query = {
+        "query_type": "filter",
+        "scope": "us/nj/camden",
+        "filters": {"owner": {"eq": nested}},
+    }
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.new_workflow("deep-query", [deep_query], 1, 1, schema_version="1.1")
+
+    doc = workflow.upgrade_workflow(uncertain())
+    deep_proof = {**proof(), "extra": nested}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.reconcile_attempt(doc, "attempt-000001", deep_proof, evidence_verified=True)

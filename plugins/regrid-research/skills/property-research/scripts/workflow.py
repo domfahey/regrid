@@ -101,15 +101,44 @@ def _check_nesting(value: Any, max_depth: int = 100) -> None:
             if next_depth > max_depth:
                 raise ValidationError("$: Handoff nesting exceeds checkpoint limit")
             for item in current.values():
-                if isinstance(item, (dict, list)):
+                if isinstance(item, (dict, list, tuple)):
                     stack.append((item, next_depth))
-        elif isinstance(current, list):
+        elif isinstance(current, (list, tuple)):
             next_depth = depth + 1
             if next_depth > max_depth:
                 raise ValidationError("$: Handoff nesting exceeds checkpoint limit")
             for item in current:
-                if isinstance(item, (dict, list)):
+                if isinstance(item, (dict, list, tuple)):
                     stack.append((item, next_depth))
+
+
+def _json_equal(left: Any, right: Any) -> bool:
+    """Compare JSON-like values strictly so bool (True/False) never equals int/float (1/0)."""
+    stack: list[tuple[Any, Any]] = [(left, right)]
+    while stack:
+        a, b = stack.pop()
+        if isinstance(a, bool) or isinstance(b, bool):
+            if type(a) is not type(b) or a != b:
+                return False
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            for key in a:
+                stack.append((a[key], b[key]))
+            continue
+        if (isinstance(a, list) and isinstance(b, list)) or (
+            isinstance(a, tuple) and isinstance(b, tuple)
+        ):
+            if len(a) != len(b):
+                return False
+            stack.extend(zip(a, b))
+            continue
+        if isinstance(a, (dict, list, tuple)) or isinstance(b, (dict, list, tuple)):
+            return False
+        if a != b:
+            return False
+    return True
 
 
 def validate(document: Document) -> None:
@@ -227,7 +256,7 @@ def _validate(document: Document, *, check_budget: bool, check_json: bool = True
             )
             previous = observations.get(observation_key)
             require(
-                previous is None or previous == candidate,
+                previous is None or _json_equal(previous, candidate),
                 "Conflicting snapshots share one source observation",
             )
             observations[observation_key] = candidate
@@ -402,6 +431,7 @@ def new_workflow(
     if schema_version == "1.1":
         document["reconciliations"] = []
     for index, requested in enumerate(requests, 1):
+        _check_nesting(requested)
         results.append(
             {
                 "input_id": input_ids[index - 1] if input_ids is not None else f"input-{index:06}",
@@ -443,6 +473,7 @@ def reconcile_attempt(
     validate(document)
     _require(document["schema_version"] == "1.1", "Reconciliation requires explicit schema upgrade")
     _require(evidence_verified is True, "Authoritative per-attempt proof must be verified")
+    _check_nesting(proof)
     result = deepcopy(document)
     result["reconciliations"].append({"attempt_id": attempt_id, "proof": deepcopy(proof)})
     # The validator is the sole authority on the new entry; counters are adjusted only after it.
@@ -575,15 +606,20 @@ def complete_attempt(
 
 def _set_result_validated(document: Document, row: Document) -> Document:
     _require(isinstance(row, dict), "Result row must be an object")
+    _check_nesting(row)
     result = deepcopy(document)
     for index, current in enumerate(result["results"]):
         if current["input_id"] == row.get("input_id"):
             _require(
-                current["requested"] == row.get("requested"), "Cannot change requested identity"
+                _json_equal(current["requested"], row.get("requested")),
+                "Cannot change requested identity",
             )
             _require(
                 isinstance(row.get("candidates"), list)
-                and all(old in row["candidates"] for old in current["candidates"]),
+                and all(
+                    any(_json_equal(old, new) for new in row["candidates"])
+                    for old in current["candidates"]
+                ),
                 "Cannot discard existing candidate evidence",
             )
             result["results"][index] = deepcopy(row)
@@ -606,7 +642,8 @@ def reuse_result(document: Document, source_id: str, target_id: str) -> Document
     source, target = rows[source_id], rows[target_id]
     _require(source["lookup_status"] == "success", "Only successful evidence can be reused")
     _require(
-        source["requested"] == target["requested"], "Cannot reuse different requested identity"
+        _json_equal(source["requested"], target["requested"]),
+        "Cannot reuse different requested identity",
     )
     _require(target_id in _pending_input_ids(document), "Target already attempted or resolved")
     copied = deepcopy(source)
@@ -634,8 +671,17 @@ def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
             except FileExistsError:
                 raise
             except OSError:
-                with open(path, "xb") as handle:
-                    handle.write(data.encode("utf-8"))
+                Path(temporary).unlink(missing_ok=True)
+                temporary = None
+                handle = open(path, "xb")
+                try:
+                    with handle:
+                        handle.write(data.encode("utf-8"))
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except BaseException:
+                    path.unlink(missing_ok=True)
+                    raise
     finally:
         if temporary is not None:
             Path(temporary).unlink(missing_ok=True)
@@ -654,7 +700,10 @@ def save_checkpoint(
 
 def _load_checkpoint(path: Path) -> tuple[Document, str]:
     with Path(path).open(encoding="utf-8") as stream:
-        document = json.load(stream)
+        try:
+            document = json.load(stream)
+        except RecursionError as exc:
+            raise ValidationError("$: Handoff nesting exceeds checkpoint limit") from exc
     serialized = _validate(document, check_budget=True, check_json=True)
     assert serialized is not None
     return document, serialized

@@ -788,3 +788,164 @@ def test_cli_unicode_missing_and_unwritable_save_error_exits(tmp_path, monkeypat
     assert code == 1
     assert "Cannot write checkpoint" in output
     assert "no-such-dir" not in output
+
+
+@pytest.mark.parametrize(("old_val", "new_val"), [(1, True), (0, False), (True, 1), (False, 0)])
+def test_validate_and_set_result_reject_bool_int_candidate_mismatches(old_val, new_val):
+    doc = workflow.new_workflow("bool-int", [request()], 1, 1)
+    base_row = success(doc["results"][0])
+    base_row["candidates"][0]["facts"] = {"active": old_val}
+    doc = workflow.set_result(doc, base_row)
+
+    # Same source observation with bool vs int in facts must fail validate().
+    conflicting_doc = deepcopy(doc)
+    duplicate = deepcopy(base_row["candidates"][0])
+    duplicate["facts"] = {"active": new_val}
+    conflicting_doc["results"][0]["candidates"].append(duplicate)
+    with pytest.raises(
+        workflow.ValidationError, match="Conflicting snapshots share one source observation"
+    ):
+        workflow.validate(conflicting_doc)
+
+    # set_result() must not accept mutating candidate facts from int to bool (or vice versa).
+    mutated_row = deepcopy(base_row)
+    mutated_row["candidates"][0]["facts"] = {"active": new_val}
+    with pytest.raises(
+        workflow.ValidationError, match="Cannot discard existing candidate evidence"
+    ):
+        workflow.set_result(doc, mutated_row)
+
+
+def _nested_list(depth: int):
+    value: object = "leaf"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def _nested_tuple(depth: int):
+    value: object = "leaf"
+    for _ in range(depth):
+        value = (value,)
+    return value
+
+
+@pytest.mark.parametrize("depth", [150, 1500])
+def test_set_result_rejects_deeply_nested_row_before_deepcopy(depth):
+    doc = workflow.new_workflow("deep-row", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"nested": _nested_list(depth)}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.set_result(doc, row)
+
+
+def test_tuple_nesting_over_limit_rejected_everywhere(tmp_path):
+    doc = workflow.new_workflow("deep-tuple", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"nested": _nested_tuple(150)}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.set_result(doc, row)
+    doc["results"][0] = row
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.validate(doc)
+    dest = tmp_path / "tuple.json"
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.save_checkpoint(doc, dest, requested=True)
+    assert not dest.exists()
+
+
+def test_load_checkpoint_rejects_recursion_depth_json_with_validation_error(tmp_path, monkeypatch):
+    doc = state()
+    doc["results"][0] = success(doc["results"][0])
+    doc["results"][0]["candidates"][0]["facts"] = {"nested": "__DEEP__"}
+    path = tmp_path / "deep.json"
+    depth = 1500
+    nested_json = "[" * depth + '"leaf"' + "]" * depth
+    path.write_text(json.dumps(doc).replace('"__DEEP__"', nested_json, 1), encoding="utf-8")
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.load_checkpoint(path)
+
+    # On Python versions/parsers where json.load() raises RecursionError directly,
+    # load_checkpoint() must still convert it to ValidationError.
+    def boom(_stream):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(workflow.json, "load", boom)
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.load_checkpoint(path)
+
+
+def test_save_checkpoint_fallback_cleans_up_on_write_failure_and_fsyncs_on_success(
+    tmp_path, monkeypatch
+):
+    import builtins
+    import errno
+
+    def exdev_link(src, dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(workflow.os, "link", exdev_link)
+    real_open = builtins.open
+    real_fsync = os.fsync
+
+    # 1. Write failure after open(path, "xb") must remove partial dest and temp file.
+    dest_fail = tmp_path / "fail.json"
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            self._inner.write(b"partial")
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def open_failing(file, mode="r", *args, **kwargs):
+        handle = real_open(file, mode, *args, **kwargs)
+        if Path(file) == dest_fail and mode == "xb":
+            return FailingHandle(handle)
+        return handle
+
+    monkeypatch.setattr(workflow, "open", open_failing, raising=False)
+    with pytest.raises(OSError, match="no space"):
+        workflow.save_checkpoint(state(), dest_fail, requested=True)
+    assert not dest_fail.exists()
+    assert list(tmp_path.iterdir()) == []
+
+    # 2. Write success must unlink temp file BEFORE open(path, "xb") and call os.fsync.
+    dest_ok = tmp_path / "ok.json"
+    fsync_calls = 0
+    temp_files_at_open = []
+
+    def spy_fsync(fd):
+        nonlocal fsync_calls
+        fsync_calls += 1
+        return real_fsync(fd)
+
+    def open_recording(file, mode="r", *args, **kwargs):
+        if Path(file) == dest_ok and mode == "xb":
+            temp_files_at_open.extend(
+                p.name for p in tmp_path.iterdir() if p.name.startswith(".regrid-checkpoint-")
+            )
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(workflow.os, "fsync", spy_fsync)
+    monkeypatch.setattr(workflow, "open", open_recording, raising=False)
+    doc = state()
+    workflow.save_checkpoint(doc, dest_ok, requested=True)
+    assert temp_files_at_open == []
+    assert fsync_calls == 2  # once for NamedTemporaryFile, once for fallback handle
+    assert workflow.load_checkpoint(dest_ok) == doc
+    assert list(tmp_path.iterdir()) == [dest_ok]
+
+    # 3. FileExistsError during open(path, "xb") must preserve pre-existing destination.
+    dest_ok.write_bytes(b"existing-checkpoint")
+    with pytest.raises(FileExistsError):
+        workflow.save_checkpoint(doc, dest_ok, requested=True)
+    assert dest_ok.read_bytes() == b"existing-checkpoint"

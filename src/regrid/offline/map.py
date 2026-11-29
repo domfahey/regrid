@@ -603,11 +603,17 @@ def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
         except FileExistsError:
             raise MapError(EXISTS) from None
         except OSError:  # hard links unsupported: exclusive create still never overwrites
+            temp.unlink(missing_ok=True)
             try:
-                with open(path, "xb") as handle:
-                    handle.write(data)
+                handle = open(path, "xb")
             except FileExistsError:
                 raise MapError(EXISTS) from None
+            try:
+                with handle:
+                    handle.write(data)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
     finally:
         temp.unlink(missing_ok=True)
 

@@ -1459,3 +1459,56 @@ def test_json_for_script_rejects_nan_and_deep_nesting():
         parcel_map._json_for_script({"bad": float("nan")})
     with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
         parcel_map._json_for_script(_deep_list())
+
+
+def test_write_atomic_fallback_cleans_up_partial_target_and_temp_before_open(tmp_path, monkeypatch):
+    import builtins
+    import errno
+
+    def exdev_link(_src, _dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(parcel_map.os, "link", exdev_link)
+    real_open = builtins.open
+
+    # 1. Temp file must be unlinked before open(path, "xb"), and write failure must unlink target.
+    target = tmp_path / "out.html"
+    temp_files_at_open: list[str] = []
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            self._inner.write(b"truncated")
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def open_failing(file, mode="r", *args, **kwargs):
+        if Path(file) == target and mode == "xb":
+            temp_files_at_open.extend(
+                p.name for p in tmp_path.iterdir() if p.name.startswith(".map-")
+            )
+            return FailingHandle(real_open(file, mode, *args, **kwargs))
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(parcel_map, "open", open_failing, raising=False)
+    with pytest.raises(OSError, match="no space"):
+        parcel_map.write_atomic_bytes(target, b"hello", replace=False)
+    assert temp_files_at_open == []
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+    # 2. FileExistsError during open(path, "xb") must raise MapError(EXISTS) and keep target.
+    target.write_bytes(b"keep-existing")
+    monkeypatch.setattr(parcel_map, "open", real_open, raising=False)
+    monkeypatch.setattr(parcel_map.os.path, "lexists", lambda _p: False)
+    with pytest.raises(MapError, match="exists"):
+        parcel_map.write_atomic_bytes(target, b"overwrite", replace=False)
+    assert target.read_bytes() == b"keep-existing"
