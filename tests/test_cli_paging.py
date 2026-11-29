@@ -1007,3 +1007,63 @@ def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
     data = json.loads(capsys.readouterr().out)
     assert len(data["buildings"]["features"]) == 17
     assert len(calls) == 40
+
+
+def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):
+    trim_calls = []
+    real_drop = cli._drop_trimmed_siblings
+
+    def spy_drop(merged, kept, trimmed):
+        trim_calls.append((len(kept), len(trimmed)))
+        return real_drop(merged, kept, trimmed)
+
+    monkeypatch.setattr(cli, "_drop_trimmed_siblings", spy_drop)
+    install(monkeypatch, [feats(1, 2), feats(3, 4)])
+    progress = {}
+    with RegridClient(
+        token="secret",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": feats(1, 2)
+                        if r.url.params["offset_id"] == "0"
+                        else feats(3, 4),
+                    }
+                },
+            )
+        ),
+    ) as client:
+        result = cli._paged_search(
+            client, "point", {"lat": 30.0, "lon": -90.0}, {"limit": 2}, 4, progress
+        )
+    assert trim_calls == []
+    assert [f["id"] for f in result["parcels"]["features"]] == [1, 2, 3, 4]
+    assert progress["features"] is result["parcels"]["features"]
+
+    trim_calls.clear()
+    progress_over = {}
+    with RegridClient(
+        token="secret",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": feats(1, 2)
+                        if r.url.params["offset_id"] == "0"
+                        else feats(3, 4, 5),
+                    }
+                },
+            )
+        ),
+    ) as client:
+        trimmed_result = cli._paged_search(
+            client, "point", {"lat": 30.0, "lon": -90.0}, {"limit": 2}, 4, progress_over
+        )
+    assert trim_calls == [(4, 1)]
+    assert [f["id"] for f in trimmed_result["parcels"]["features"]] == [1, 2, 3, 4]
+    assert len(progress_over["features"]) == 4

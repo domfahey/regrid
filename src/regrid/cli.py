@@ -510,8 +510,11 @@ def _paged_search(
             new.append(feature)
         features.extend(new)
         ordered = _in_cursor_order(page, cursor)
-        _drop_trimmed_siblings(merged, features[:total], features[total:])
-        state.update(merged=merged, features=features[:total], pages=pages)
+        if len(features) > total:
+            trimmed = features[total:]
+            del features[total:]
+            _drop_trimmed_siblings(merged, features, trimmed)
+        state.update(merged=merged, features=features, pages=pages)
         if not ordered:
             # Never skip silently: with offset_id the API promises ascending ids above it.
             print("regrid: paging stopped: results not in cursor order", file=sys.stderr)
@@ -528,7 +531,7 @@ def _paged_search(
             print("regrid: paging stopped: no cursor in response", file=sys.stderr)
             break
         cursor = last
-    return _paged_result(merged, features[:total], pages, complete)
+    return _paged_result(merged, features, pages, complete)
 
 
 def _in_cursor_order(page: list[Any], cursor: int) -> bool:

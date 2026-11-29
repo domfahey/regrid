@@ -81,7 +81,7 @@ def _plain_json(value: Any) -> Any:
     raise ValueError("Invalid Regrid GeoJSON request")
 
 
-def _geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
+def _parse_geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
     if isinstance(value, str):
         valid = True
         try:
@@ -91,9 +91,30 @@ def _geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
         # Raise outside the except block: __context__ would retain the raw input.
         if not valid:
             raise ValueError("Invalid Regrid GeoJSON request")
-    if isinstance(value, Mapping):
+    elif isinstance(value, Mapping):
         value = _plain_json(value)
-    return safe_validate(GeometryInput, {"geojson": value}).geojson
+    if not isinstance(value, dict) or not isinstance(value.get("type"), str) or not value["type"]:
+        raise ValueError("Invalid Regrid request parameters")
+    return value
+
+
+def _geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
+    return safe_validate(GeometryInput, {"geojson": _parse_geometry(value)}).geojson
+
+
+def _geometry_with_json(value: Mapping[str, Any] | str) -> tuple[dict[str, Any], str]:
+    parsed = _parse_geometry(value)
+    valid = True
+    dumped = ""
+    try:
+        dumped = json.dumps(parsed, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
+        dumped.encode("utf-8")
+    except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
+        valid = False
+    # Raise outside the except block: __context__ would retain the raw input.
+    if not valid:
+        raise ValueError("Invalid Regrid request parameters")
+    return parsed, dumped
 
 
 def _options(options: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
@@ -144,7 +165,13 @@ class EndpointsMixin:
         if method == "GET":
             allowed |= {"offset_id", "return_geometry"}
         params = _options(options, allowed)
-        geometry = _geometry(geojson) if geojson is not None else None
+        geometry: dict[str, Any] | None = None
+        serialized_geometry: str | None = None
+        if geojson is not None:
+            if method == "POST":
+                geometry = _geometry(geojson)
+            else:
+                geometry, serialized_geometry = _geometry_with_json(geojson)
         point = safe_validate(
             PointRequest, {"lat": lat, "lon": lon, "geojson": geometry, "method": method}
         )
@@ -157,7 +184,7 @@ class EndpointsMixin:
             if method == "POST":
                 body = {"geojson": geometry}
             else:
-                params["geojson"] = _json(geometry)
+                params["geojson"] = serialized_geometry
         return self._request(method, f"{prefix}/parcels/point", params=params, json=body)
 
     def area(
@@ -183,12 +210,14 @@ class EndpointsMixin:
         if not prefix:
             allowed.add("return_custom_id")
         params = _options(options, allowed)
-        geometry = _geometry(geojson)
         if method == "POST":
             return self._request(
-                method, f"{prefix}/parcels/area", params=params, json={"geojson": geometry}
+                method,
+                f"{prefix}/parcels/area",
+                params=params,
+                json={"geojson": _geometry(geojson)},
             )
-        params["geojson"] = _json(geometry)
+        _, params["geojson"] = _geometry_with_json(geojson)
         return self._request(method, f"{prefix}/parcels/area", params=params)
 
     def address(self, query: str, *, country: str = "us", **options: Any) -> dict[str, Any]:
@@ -297,7 +326,7 @@ class EndpointsMixin:
             allowed.add("return_custom_id")
         params = _options(options, allowed)
         if "geojson" in params:
-            params["geojson"] = _json(_geometry(params["geojson"]))
+            _, params["geojson"] = _geometry_with_json(params["geojson"])
         if isinstance(fields, Mapping):
             fields = {
                 key: dict(value) if isinstance(value, Mapping) else value

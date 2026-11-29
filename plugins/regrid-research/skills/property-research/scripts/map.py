@@ -169,6 +169,38 @@ def _validate_structure(geometry: object) -> dict:
     return geometry
 
 
+def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]:
+    """Validate a geometry, drop degenerate rings, and return (geometry, warnings, area_m2)."""
+    valid = _validate_structure(geometry)
+    warnings: list[str] = []
+    kept: list[Any] = []
+    polygon_areas: list[float] = []
+    for polygon in _polygons(valid):
+        outer, *holes = polygon
+        outer_area = _ring_area_m2(outer)
+        if outer_area < MIN_RING_AREA_M2:
+            warnings.append(DEGENERATE)
+            continue
+        solid: list[Any] = []
+        hole_areas: list[float] = []
+        for hole in holes:
+            hole_area = _ring_area_m2(hole)
+            if hole_area >= MIN_RING_AREA_M2:
+                solid.append(hole)
+                hole_areas.append(hole_area)
+            else:
+                warnings.append(DEGENERATE)
+        kept.append([outer, *solid])
+        polygon_areas.append(outer_area - sum(hole_areas))
+    if not kept:
+        raise MapError("Polygon ring has zero area")
+    area_m2 = sum(polygon_areas)
+    if not warnings:
+        return valid, [], area_m2
+    coordinates = kept if valid["type"] == "MultiPolygon" else kept[0]
+    return {**valid, "coordinates": coordinates}, warnings, area_m2
+
+
 def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
     """Validate a geometry and drop degenerate rings; returns (geometry, warnings).
 
@@ -176,23 +208,8 @@ def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
     degenerate member polygons are dropped, each with a warning; the geometry fails with
     "Polygon ring has zero area" only when no non-degenerate polygon remains.
     """
-    valid = _validate_structure(geometry)
-    warnings: list[str] = []
-    kept: list[Any] = []
-    for polygon in _polygons(valid):
-        outer, *holes = polygon
-        if _ring_area_m2(outer) < MIN_RING_AREA_M2:
-            warnings.append(DEGENERATE)
-            continue
-        solid = [hole for hole in holes if _ring_area_m2(hole) >= MIN_RING_AREA_M2]
-        warnings.extend([DEGENERATE] * (len(holes) - len(solid)))
-        kept.append([outer, *solid])
-    if not kept:
-        raise MapError("Polygon ring has zero area")
-    if not warnings:
-        return valid, []
-    coordinates = kept if valid["type"] == "MultiPolygon" else kept[0]
-    return {**valid, "coordinates": coordinates}, warnings
+    pruned, warnings, _ = _prune_geometry_with_area(geometry)
+    return pruned, warnings
 
 
 def validate_geometry(geometry: object) -> None:
@@ -230,12 +247,19 @@ def _recorded_sqft(value: Any) -> float | None:
     return number if number is not None and number > 0 else None
 
 
-def area_check(feature: dict, tolerance: float = 0.05) -> dict[str, Any]:
+def area_check(
+    feature: dict, tolerance: float = 0.05, *, computed_sqft: float | None = None
+) -> dict[str, Any]:
     """Compare computed and recorded area; callers must run validate_geometry first."""
     geometry = feature.get("geometry")
     fields = _fields(feature)
     recorded = _recorded_sqft(fields.get("ll_gissqft"))
-    computed = None if geometry is None else geometry_area_sqft(geometry)
+    if geometry is None:
+        computed = None
+    elif computed_sqft is not None:
+        computed = computed_sqft
+    else:
+        computed = geometry_area_sqft(geometry)
     if computed is None or recorded is None:
         return {
             "status": "unavailable",
@@ -618,7 +642,9 @@ def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
         temp.unlink(missing_ok=True)
 
 
-def _check_and_prune(feature: dict, *, label: str | None = None) -> tuple[dict, list[str]]:
+def _check_and_prune_with_area(
+    feature: dict, *, label: str | None = None
+) -> tuple[dict, list[str], float | None]:
     prefix = f"{label}: " if label else ""
     properties = feature.get("properties")
     path = properties.get("path") if isinstance(properties, dict) else None
@@ -628,13 +654,18 @@ def _check_and_prune(feature: dict, *, label: str | None = None) -> tuple[dict, 
         raise MapError(f"{prefix}response omits geometry; it was requested without boundaries")
     geometry = feature["geometry"]
     if geometry is not None:
-        pruned, dropped = prune_geometry(geometry)
+        pruned, dropped, area_m2 = _prune_geometry_with_area(geometry)
         if dropped:
-            return {**feature, "geometry": pruned}, dropped
-        return feature, []
+            return {**feature, "geometry": pruned}, dropped, area_m2
+        return feature, [], area_m2
     if fallback_point(feature) is None:
         raise MapError(f"{label or 'Parcel'} has no boundary and no usable coordinates")
-    return feature, []
+    return feature, [], None
+
+
+def _check_and_prune(feature: dict, *, label: str | None = None) -> tuple[dict, list[str]]:
+    feature, dropped, _ = _check_and_prune_with_area(feature, label=label)
+    return feature, dropped
 
 
 def check_mappable(feature: dict, *, label: str | None = None) -> None:
@@ -672,11 +703,12 @@ def render(
     warnings: list[str] = []
     for number, feature in enumerate(chosen, 1):
         name = f"Candidate {number}" if all_candidates else "Parcel"
-        feature, dropped = _check_and_prune(feature, label=name)
+        feature, dropped, area_m2 = _check_and_prune_with_area(feature, label=name)
         if dropped:
             chosen[number - 1] = feature
             warnings.extend(f"{name}: {text}" for text in dropped)
-        check = area_check(feature)
+        computed_sqft = None if area_m2 is None else area_m2 * SQFT_PER_SQM
+        check = area_check(feature, computed_sqft=computed_sqft)
         checks.append(check)
         if check["status"] == "mismatch":
             warnings.append(

@@ -306,3 +306,27 @@ def test_country_metadata_includes_remaining_documented_fields():
     assert result.properties.admin2_center is None
     assert result.properties.shapefile_size_flag == "large"
     assert result.to_dict() == payload
+
+
+def test_schema_response_caches_direct_field_definitions(monkeypatch):
+    calls = 0
+    real_validate = SchemaField.model_validate
+
+    def spy_validate(cls, obj, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_validate(obj, *args, **kwargs)
+
+    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
+    payload = {f"field_{i}": {"type": "text", "human": f"Field {i}"} for i in range(5)}
+    payload["revision"] = 3
+    result = SchemaResponse.model_validate(payload)
+    assert calls == 5
+
+    for _ in range(5):
+        defs = result.field_definitions
+        assert len(defs) == 5
+        assert defs["field_0"].type == "text"
+    assert calls == 5
+    assert result.to_dict() == payload
+    assert result.model_extra == payload

@@ -1315,14 +1315,14 @@ def test_render_output_under_a_regular_file_reports_missing_directory(tmp_path):
 
 def test_render_prunes_geometry_once_per_feature(tmp_path, monkeypatch):
     calls = 0
-    real_prune = parcel_map.prune_geometry
+    real_prune = parcel_map._prune_geometry_with_area
 
     def spy_prune(geometry):
         nonlocal calls
         calls += 1
         return real_prune(geometry)
 
-    monkeypatch.setattr(parcel_map, "prune_geometry", spy_prune)
+    monkeypatch.setattr(parcel_map, "_prune_geometry_with_area", spy_prune)
     response = write_response(tmp_path / "r.json", good_feature())
     parcel_map.render(response, tmp_path / "m.html")
     assert calls == 1
@@ -1512,3 +1512,25 @@ def test_write_atomic_fallback_cleans_up_partial_target_and_temp_before_open(tmp
     with pytest.raises(MapError, match="exists"):
         parcel_map.write_atomic_bytes(target, b"overwrite", replace=False)
     assert target.read_bytes() == b"keep-existing"
+
+
+def test_render_computes_ring_areas_once_and_matches_geometry_area_sqft(tmp_path, monkeypatch):
+    outer = square()
+    hole = square(lon=-75.03 + 0.00025, lat=39.9 + 0.00025, size=0.0005)["coordinates"][0]
+    with_hole = {"type": "Polygon", "coordinates": [outer["coordinates"][0], hole]}
+    expected = parcel_map.geometry_area_sqft(with_hole)
+    response = write_response(tmp_path / "r.json", feature(with_hole, ll_gissqft=expected))
+
+    ring_calls = 0
+    real_ring_area = parcel_map._ring_area_m2
+
+    def spy_ring_area(ring):
+        nonlocal ring_calls
+        ring_calls += 1
+        return real_ring_area(ring)
+
+    monkeypatch.setattr(parcel_map, "_ring_area_m2", spy_ring_area)
+    summary = parcel_map.render(response, tmp_path / "m.html")
+    assert ring_calls == 2
+    assert summary["area_checks"][0]["computed_sqft"] == expected
+    assert summary["area_checks"][0]["status"] == "ok"

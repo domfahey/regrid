@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    ValidationError,
+    model_validator,
+)
 
 from .parcel_fields import ParcelFields
 
@@ -377,6 +385,7 @@ class SchemaResponse(RegridModel):
     """Schema envelopes and direct schema maps both retain their original keys."""
 
     schema_: dict[str, SchemaField] | None = Field(default=None, alias="schema")
+    _direct_fields: dict[str, SchemaField] = PrivateAttr(default_factory=dict)
 
     @property
     def field_definitions(self) -> dict[str, SchemaField]:
@@ -387,15 +396,16 @@ class SchemaResponse(RegridModel):
         """
         if self.schema_ is not None:
             return self.schema_
-        return {
-            key: SchemaField.model_validate(value)
-            for key, value in (self.model_extra or {}).items()
-            if isinstance(value, dict)
-        }
+        return dict(self._direct_fields)
 
     @model_validator(mode="after")
     def validate_direct_fields(self) -> SchemaResponse:
-        self.field_definitions
+        if self.schema_ is None:
+            self._direct_fields = {
+                key: SchemaField.model_validate(value)
+                for key, value in (self.model_extra or {}).items()
+                if isinstance(value, dict)
+            }
         return self
 
 
