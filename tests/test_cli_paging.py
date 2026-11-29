@@ -382,6 +382,31 @@ def test_return_count_with_max_records_rejected(monkeypatch, capsys):
     assert "requests made: 0" in err
 
 
+@pytest.mark.parametrize("command", ["point", "area", "query"])
+def test_return_parcels_false_with_max_records_rejected(monkeypatch, capsys, command):
+    seen = install(monkeypatch, [feats(1, 2)])
+    geo = '{"type":"Point","coordinates":[1,2]}'
+    extra = {
+        "point": POINT,
+        "area": ["area", "--geojson", geo],
+        "query": ["query", "--fields", '{"geoid":{"eq":"48113"}}'],
+    }[command]
+    opts = '{"limit":2,"return_parcels":false}'
+    assert cli.main([*extra, "--max-records", "4", "--options", opts]) == 1
+    err = capsys.readouterr().err
+    assert seen == [] and err.count("regrid: requests made:") == 1
+    assert "--max-records conflicts with return_parcels=false" in err
+    assert "requests made: 0" in err
+
+
+def test_return_parcels_true_with_max_records_allowed(monkeypatch, capsys):
+    seen = install(monkeypatch, [feats(1, 2)])
+    opts = '{"limit":2,"return_parcels":true}'
+    assert cli.main([*POINT, "--max-records", "4", "--options", opts]) == 0
+    capsys.readouterr()
+    assert len(seen) == 2 and seen[0].url.params["return_parcels"] == "true"
+
+
 def test_paging_option_with_max_records_rejected(monkeypatch, capsys):
     seen = install(monkeypatch, [feats(1, 2)])
     argv = ["query", "--fields", '{"geoid":{"eq":"48113"}}']

@@ -393,6 +393,8 @@ def _validate_paging(
         raise _PagingError("Invalid Regrid request parameters")
     if options.get("return_count"):
         raise _PagingError("--max-records conflicts with return_count")
+    if options.get("return_parcels") is False:
+        raise _PagingError("--max-records conflicts with return_parcels=false")
     try:
         validate_limit(options.get("limit"), client.max_limit)
     except ValueError as exc:
