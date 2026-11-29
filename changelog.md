@@ -2,9 +2,16 @@
 
 User-visible changes are grouped by release using the categories from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbering follows [Semantic Versioning](https://semver.org/); the current `0.x` API remains under development.
 
-The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.5.1` (`sdk-v0.5.1`) and Regrid Research `0.9.8` (`regrid-research-v0.9.8`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
+The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.6.0` (`sdk-v0.6.0`) and Regrid Research `0.9.9` (`regrid-research-v0.9.9`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
 
 ## Unreleased
+
+## [SDK 0.6.0][sdk-v0.6.0] and [Regrid Research 0.9.9][regrid-research-v0.9.9] - 2026-11-29
+
+Minor SDK/CLI release adding explicit opt-in bounded cursor pagination (`regrid.paging`), raising the minimum Python version to `>=3.11` (with CI across Python `3.11`–`3.14` and full mocked Windows CI), enforcing a 95% per-module coverage gate across all 21 `src/regrid` modules, and bundling security, performance, and Python 3.14 hardening across the SDK, CLI, offline helpers, workflow helper, and eval harness (PR #36 and PR #37). Unverified at release:
+- live Regrid API checks against `0.6.0` (last authorized live checks were `make live` and `/mcp` on `2026-11-24`, and `make live-full` on `2026-11-25` and `2026-11-26` prior to PR #37)
+- the Claude Code, Claude apps and Cowork host UI/map checks (and Cowork connector header support), plus a fresh plain-browser map render since `0.9.7`/`0.9.9` `map.py` hardening (last plain-browser render check was `0.9.3`)
+- Enterprise typeahead (`/parcels/typeahead`) and fresh offline model evaluations against `0.9.9` (last real Claude CLI model evals were recorded for `0.9.7`/`0.9.8` on `2026-11-24`)
 
 ### Added
 
@@ -20,8 +27,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
-- SDK & CLI security/validation (`config.py`, `client.py`, `requests.py`, `grids.py`, `cli.py`, `live.py`, `live_full.py`): rejected lone Unicode surrogates in tokens/GeoJSON/query filters and sanitized `UnicodeError` inside `RegridClient._send`; rejected empty userinfo delimiters (`@` / `:@`) in UTFGrid TileJSON URLs; rejected `return_parcels=false` before billing in paged search; enforced real calendar dates on `begin_date`/`end_date`; restored prior `logging.disable` levels in `live.py`/`live_full.py`; loaded packaged `parcel_fields.json` via `importlib.resources.as_file()` in `regrid fields`.
-- Offline helpers, plugin builder & evals (`offline/map.py`, `offline/fields.py`, `offline/freshness.py`, `workflow.py`, `build_claude_plugins.py`, `evals/run.py`, `evals/discovery.py`, `evals/run_discovery_claude.py`, `scripts/generate_*.py`, `scripts/check_module_coverage.py`): neutralized leading `\n` and whitespace-prefixed CSV formula cells; fixed bool/int equality, pre-`deepcopy` nesting checks, and atomic-write fallback cleanup; hardened plugin packaging and eval packets against symlinks and nested secret/credential directories; ignored `<synthetic>` placeholder models and preserved Windows system env vars in discovery evals; handled `RecursionError` in `fields.py`, ignored relative cache env paths in `freshness.py`, enforced LF line endings in code generators, and rejected negative/non-finite coverage thresholds.
+- SDK & CLI security/validation (`config.py`, `client.py`, `requests.py`, `grids.py`, `endpoints.py`, `models.py`, `typed.py`, `paging.py`, `cli.py`, `live.py`, `live_full.py`): rejected lone Unicode surrogates in tokens/GeoJSON/query filters/report details and sanitized `UnicodeError`/`httpx.InvalidURL` inside `RegridClient._send`; rejected backslashes/control chars in HTTPS URLs and empty userinfo delimiters (`@` / `:@`) in UTFGrid TileJSON URLs; validated `args`-supplied paging conflicts (`return_count`, `return_parcels=false`, `offset_id`, `limit`, `paging`, lowercase `POST`) before billing, guarded >4300-digit cursors, sanitized non-printable chars in paging notes, converted `RecursionError` to context-free `RegridDecodeError`, and deep-copied cached `SchemaResponse.field_definitions`; bounded indented JSON output depth (`_MAX_JSON_DEPTH = 1_000`) to prevent Python 3.14 O(depth^2) OOM expansion; enforced real calendar dates on `begin_date`/`end_date`; restored prior `logging.disable` levels in `live.py`/`live_full.py`; loaded packaged `parcel_fields.json` via `importlib.resources.as_file()` in `regrid fields`.
+- Offline helpers, plugin builder & evals (`offline/map.py`, `offline/fields.py`, `offline/freshness.py`, `workflow.py`, `build_claude_plugins.py`, `evals/run.py`, `evals/discovery.py`, `evals/run_discovery_claude.py`, `scripts/generate_*.py`, `scripts/check_module_coverage.py`): neutralized leading `\n` and whitespace-prefixed CSV formula cells; fixed quadratic ReDoS in `_PLAIN_NUMBER`, rejected NUL/surrogate map paths, and guarded atomic-write fallback cleanup (`0o600` in `workflow.py`); fixed bool/int equality, >4300-digit int guards, pre-`deepcopy` nesting checks, and O(M+N) candidate reconciliation in `workflow.py`; hardened plugin packaging and recursive eval packets against symlinks and nested secret/credential directories; ignored `<synthetic>` placeholder models and preserved Windows system env vars in discovery evals; bounded nesting depth in `fields.py`/`freshness.py`, enforced strict ASCII Windows drive letters in `freshness.py`, enforced LF line endings via `.gitattributes` and code generators, rotated `map-hosts-0.9.8.json` to `map-hosts-0.9.9.json`, and parsed active coverage config files in `check_module_coverage.py`.
 
 ## [SDK 0.5.1][sdk-v0.5.1] and [Regrid Research 0.9.8][regrid-research-v0.9.8] - 2026-11-24
 
@@ -423,3 +430,5 @@ Describe user-facing changes rather than copying commit logs. Add repository com
 [regrid-research-v0.9.7]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.7
 [sdk-v0.5.1]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.5.1
 [regrid-research-v0.9.8]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.8
+[sdk-v0.6.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.6.0
+[regrid-research-v0.9.9]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.9
