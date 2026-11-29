@@ -58,27 +58,41 @@ def _text(value: str) -> str:
 
 def _json(value: Any) -> str:
     try:
-        return json.dumps(value, separators=(",", ":"), allow_nan=False)
-    except (TypeError, ValueError, OverflowError, RecursionError):
+        dumped = json.dumps(value, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
+        dumped.encode("utf-8")
+        return dumped
+    except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
         pass
     # Raise outside the except block: __context__ would retain the raw input.
     raise ValueError("Invalid Regrid JSON request")
 
 
+class _InvalidJsonKeyError(Exception):
+    pass
+
+
 def _plain_json(value: Any) -> Any:
     def convert(item: Any) -> Any:
         if isinstance(item, Mapping):
-            return {key: convert(val) for key, val in item.items()}
+            out: dict[str, Any] = {}
+            for key, val in item.items():
+                if not isinstance(key, str):
+                    raise _InvalidJsonKeyError
+                out[key] = convert(val)
+            return out
         if isinstance(item, (list, tuple)):
             return [convert(val) for val in item]
         return item
 
+    reason = ""
     try:
         return convert(value)
+    except _InvalidJsonKeyError:
+        reason = "Invalid Regrid request parameters"
     except RecursionError:
-        pass
+        reason = "Invalid Regrid GeoJSON request"
     # Raise outside the except block: __context__ would retain the raw input.
-    raise ValueError("Invalid Regrid GeoJSON request")
+    raise ValueError(reason)
 
 
 def _parse_geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:

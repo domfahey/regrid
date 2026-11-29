@@ -333,20 +333,24 @@ def packet(
             raise ValueError("Skill source symlinks are not permitted")
         result["skill"] = skill_md.read_text(encoding="utf-8")
         references: dict[str, str] = {}
-        for path in sorted(references_dir.iterdir()):
-            if path.is_symlink():
-                raise ValueError(f"Symlink not allowed in references: {path.name}")
-            if not path.is_file() or path.suffix not in {".md", ".json"}:
-                continue
-            if path.name.startswith(".") or path.name.lower().startswith(
-                ("credentials", "secrets")
-            ):
-                continue
-            references[path.name] = (
-                FIELDS_NOTE
-                if path.name == "fields.json" and not include_fields
-                else path.read_text(encoding="utf-8")
-            )
+        if references_dir.exists():
+            for path in sorted(references_dir.rglob("*")):
+                relative = path.relative_to(references_dir).as_posix()
+                if path.is_symlink():
+                    raise ValueError(f"Symlink not allowed in references: {relative}")
+                if not path.is_file() or path.suffix not in {".md", ".json"}:
+                    continue
+                parts = path.relative_to(references_dir).parts
+                if any(
+                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
+                    for part in parts
+                ):
+                    continue
+                references[relative] = (
+                    FIELDS_NOTE
+                    if relative == "fields.json" and not include_fields
+                    else path.read_text(encoding="utf-8")
+                )
         result["references"] = references
     return result
 

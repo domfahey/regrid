@@ -573,3 +573,41 @@ def test_get_geometry_routes_serialize_geometry_once(recording_client, monkeypat
         assert excinfo.value.__context__ is None
         assert excinfo.value.__cause__ is None
     assert len(requests) == before
+
+
+@pytest.mark.parametrize(
+    "bad_geo",
+    [
+        {1: "bad", "type": "Point", "coordinates": [0, 0]},
+        {"type": "Point", "coordinates": [0, 0], "properties": {1: "bad"}},
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [0, 0]},
+            "properties": {"nested": [{1: "bad"}]},
+        },
+    ],
+)
+def test_geojson_rejects_non_str_keys_top_level_and_nested(recording_client, bad_geo):
+    client, requests = recording_client
+    for call in (
+        lambda: client.point(geojson=bad_geo, method="GET"),
+        lambda: client.point(geojson=bad_geo, method="POST"),
+        lambda: client.area(geojson=bad_geo, method="GET"),
+        lambda: client.area(geojson=bad_geo, method="POST"),
+        lambda: client.query({"geoid": {"eq": "48113"}}, geojson=bad_geo),
+    ):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+            call()
+        assert excinfo.value.__context__ is None
+        assert excinfo.value.__cause__ is None
+    assert requests == []
+
+
+def test_report_details_dict_rejects_lone_surrogate(recording_client):
+    client, requests = recording_client
+    bad_details = {"note": "bad-\ud800-value"}
+    with pytest.raises(ValueError, match="^Invalid Regrid JSON request$") as excinfo:
+        client.report(details=bad_details)
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+    assert requests == []

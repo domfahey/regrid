@@ -19,7 +19,7 @@ but not extended, and the Global and Batch APIs are intentionally absent.
 | `query_catalog.py` | Optional US query field/operator validation before transport |
 | `models.py` | Response envelopes, discriminated GeoJSON models, usage, metadata, and serialization |
 | `typed.py` | `TypedRegridClient`, which validates raw responses into endpoint-specific models and mirrors read-only client config/count properties |
-| `paging.py` | Explicit opt-in bounded cursor pagination (`paged_search`, `paged_search_typed`, `PagingError`) |
+| `paging.py` | Explicit opt-in bounded cursor pagination (`paged_search`, `paged_search_typed`, `partial_paged_result`, `PagingError`) |
 | `cli.py` | Argument parsing, JSON or `@file` input, command dispatch, and output formatting |
 | `offline/` (`map.py`, `fields.py`, `freshness.py`) | Standard-library-only offline helpers for satellite map rendering/export, field catalog lookup, and cached `/verse` freshness; source of the skill's bundled scripts |
 | `doctor.py` | Local `.env` and `REGRID_TOKEN` configuration check without contacting the API |
@@ -48,7 +48,7 @@ flowchart TD
 
 `TypedRegridClient` owns a `RegridClient` exposed as `.raw`; both share one transport and lifetime, and `TypedRegridClient` exposes read-only `base_url`, `tiles_base_url`, `timeout`, and `request_count` properties delegating to `.raw`. Its methods delegate to the raw client, then validate the response (`validate_query()` delegates offline query and paging validation without making a request). UTFGrid can first discover its URL through TileJSON. `.to_dict()` serializes an existing model without another API call. Closing the typed client also closes `.raw`.
 
-`regrid.paging` (`paged_search`, `paged_search_typed`) sits outside `RegridClient` and `TypedRegridClient` so single-request methods (`point()`, `area()`, `query()`) remain strictly unpaginated. `paged_search` enforces pre-billing guards, caps requests via mandatory `max_records` and `limit`, merges sibling collections, and updates an optional `progress` dict per page for mid-stream recovery; the CLI's `--max-records` delegates directly to it.
+`regrid.paging` (`paged_search`, `paged_search_typed`, `partial_paged_result`) sits outside `RegridClient` and `TypedRegridClient` so single-request methods (`point()`, `area()`, `query()`) remain strictly unpaginated. `paged_search` enforces pre-billing guards, caps requests via mandatory `max_records` and `limit`, merges sibling collections, and clears then updates an optional `progress` dict (`merged`, `features`, `pages`) per page for mid-stream recovery via `partial_paged_result()`; the CLI's `--max-records` delegates directly to it.
 
 ## Validation and Compatibility
 

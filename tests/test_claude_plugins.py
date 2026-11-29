@@ -207,8 +207,9 @@ def test_pyproject_requires_python_311_and_no_unused_build_dep():
     assert pyproject["project"]["requires-python"] == ">=3.11"
     assert pyproject["tool"]["mypy"]["python_version"] == "3.11"
     dev_deps = pyproject["dependency-groups"]["dev"]
+    runtime_deps = pyproject["project"].get("dependencies", [])
     assert not any(re.match(r"^build\b", dep) for dep in dev_deps), dev_deps
-    assert "tom" + "li" not in Path(__file__).read_text(encoding="utf-8")
+    assert not any(re.match(r"^tomli\b", dep) for dep in [*runtime_deps, *dev_deps])
 
 
 def test_versions():

@@ -30,7 +30,7 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 def _validate(model: type[ModelT], data: dict[str, Any]) -> ModelT:
     try:
         return model.model_validate(data)
-    except ValidationError:
+    except (ValidationError, RecursionError):
         pass
     # Raising after the handler also discards the sensitive exception context.
     raise RegridDecodeError("Regrid response failed schema validation")
@@ -39,7 +39,7 @@ def _validate(model: type[ModelT], data: dict[str, Any]) -> ModelT:
 def _parcels(data: dict[str, Any]) -> ParcelSearchResponse:
     try:
         return parse_parcel_response(data)
-    except ValidationError:
+    except (ValidationError, RecursionError):
         pass
     # Raising after the handler also discards the sensitive exception context.
     raise RegridDecodeError("Regrid response failed schema validation")

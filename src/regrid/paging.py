@@ -11,14 +11,33 @@ from pydantic import ValidationError
 from .client import RegridClient, RegridDecodeError
 from .config import validate_limit
 from .endpoints import QueryPagingError
-from .models import ParcelSearchResponse, parse_parcel_response
+from .models import ParcelResponse
 from .typed import TypedRegridClient
 
 _SUPPORTED_OPERATIONS = frozenset({"point", "area", "query"})
 
+PAGING_ERR_INVALID_OPERATION = "invalid_operation"
+PAGING_ERR_INVALID_BOUNDS = "invalid_bounds"
+PAGING_ERR_INVALID_MAPPING = "invalid_mapping"
+PAGING_ERR_LIMIT_CONFLICT = "limit_conflict"
+PAGING_ERR_KEY_CONFLICT = "key_conflict"
+PAGING_ERR_POST_POINT = "post_point"
+PAGING_ERR_OFFSET_ID_CONFLICT = "offset_id_conflict"
+PAGING_ERR_PAGING_OPTION = "paging_option"
+PAGING_ERR_RETURN_COUNT = "return_count"
+PAGING_ERR_RETURN_PARCELS = "return_parcels"
+PAGING_ERR_INCOMPATIBLE_QUERY = "incompatible_query"
+PAGING_ERR_VALIDATION = "validation"
+PAGING_ERR_MALFORMED_PAGE = "malformed_page"
+PAGING_ERR_INVALID_PROGRESS = "invalid_progress"
+
 
 class PagingError(ValueError):
     """Fixed, credential-free paging usage or response-shape error."""
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        self.code = code
+        super().__init__(message)
 
 
 def _emit_note(on_note: Callable[[str], None] | None, message: str) -> None:
@@ -35,7 +54,10 @@ def _parse_page(result: Any) -> list[Any]:
     if page is None and isinstance(parcels, dict):
         return []
     if not isinstance(page, list):
-        raise PagingError("paging stopped: malformed page in response")
+        raise PagingError(
+            "paging stopped: malformed page in response",
+            code=PAGING_ERR_MALFORMED_PAGE,
+        )
     return page
 
 
@@ -79,7 +101,8 @@ def _shape_note(
 ) -> None:
     if key not in noted:
         noted.add(key)
-        _emit_note(on_note, f"paging note: {key} shape changed; later pages ignored for it")
+        safe_key = "".join(ch if ch.isprintable() else " " for ch in str(key))
+        _emit_note(on_note, f"paging note: {safe_key} shape changed; later pages ignored for it")
 
 
 def _merge_page(
@@ -130,6 +153,17 @@ def _copy_first_page(result: dict[str, Any], seen: dict[str, set[str]]) -> dict[
     return merged
 
 
+def _as_str_mapping(value: Mapping[str, Any] | None, *, name: str) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+        raise PagingError(
+            f"paged_search {name} must be a mapping with string keys",
+            code=PAGING_ERR_INVALID_MAPPING,
+        )
+    return dict(value)
+
+
 def _validate_paging(
     client: RegridClient,
     operation: str,
@@ -138,23 +172,30 @@ def _validate_paging(
     limit: int,
 ) -> None:
     """Run page 2's validation up front so it cannot fail after page 1 is billed."""
-    if "paging" in options:
-        raise PagingError("Invalid Regrid request parameters")
-    if options.get("return_count"):
-        raise PagingError("paged_search conflicts with return_count")
-    if options.get("return_parcels") is False:
-        raise PagingError("paged_search conflicts with return_parcels=False")
+    combined = {**args, **options}
+    if "paging" in combined:
+        raise PagingError("Invalid Regrid request parameters", code=PAGING_ERR_PAGING_OPTION)
+    if combined.get("return_count"):
+        raise PagingError("paged_search conflicts with return_count", code=PAGING_ERR_RETURN_COUNT)
+    if combined.get("return_parcels") is False:
+        raise PagingError(
+            "paged_search conflicts with return_parcels=False",
+            code=PAGING_ERR_RETURN_PARCELS,
+        )
     try:
         validate_limit(limit, client.max_limit)
     except ValueError as exc:
-        raise PagingError(" ".join(str(exc).split())) from None
+        raise PagingError(" ".join(str(exc).split()), code=PAGING_ERR_VALIDATION) from None
     if operation == "query":
         try:
             client.validate_query(**args, paging=True, **{**options, "limit": limit})
         except QueryPagingError:
-            raise PagingError("paged_search is incompatible with these query filters") from None
+            raise PagingError(
+                "paged_search is incompatible with these query filters",
+                code=PAGING_ERR_INCOMPATIBLE_QUERY,
+            ) from None
         except ValueError as exc:
-            raise PagingError(" ".join(str(exc).split())) from None
+            raise PagingError(" ".join(str(exc).split()), code=PAGING_ERR_VALIDATION) from None
 
 
 def _feature_id(feature: Any) -> Any:
@@ -167,7 +208,10 @@ def _cursor(feature: Any) -> int | None:
     if type(value) is int and value >= 0:
         return value
     if isinstance(value, str) and value.isascii() and value.isdigit():
-        return int(value)
+        try:
+            return int(value)
+        except ValueError:
+            return None
     return None
 
 
@@ -228,23 +272,37 @@ def _drop_trimmed_siblings(merged: dict[str, Any], kept: list[Any], trimmed: lis
             ]
 
 
+def _snapshot_merged(merged: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy top-level lists and FeatureCollection features lists to isolate snapshots."""
+    snapshot: dict[str, Any] = {}
+    for key, value in merged.items():
+        if key != "parcels" and isinstance(value, list):
+            snapshot[key] = list(value)
+        elif key != "parcels" and _is_collection(value):
+            snapshot[key] = {**value, "features": list(value["features"])}
+        else:
+            snapshot[key] = value
+    return snapshot
+
+
 def _paged_result(
-    merged: dict[str, Any],
+    merged: Mapping[str, Any],
     features: list[Any],
     pages: int,
     complete: bool,
     on_note: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """The first page's response with parcels.features replaced by the merged features."""
-    parcels = merged.get("parcels")
-    collection = {**(parcels if isinstance(parcels, dict) else {}), "features": features}
+    snapshot = _snapshot_merged(merged)
+    parcels = snapshot.get("parcels")
+    collection = {**(parcels if isinstance(parcels, dict) else {}), "features": list(features)}
     collection.setdefault("type", "FeatureCollection")
-    result = {**merged, "parcels": collection}
-    present = [key for key in ("pages", "complete") if key in merged]
-    lost = [key for key in present if f"response_{key}" in merged]
+    result = {**snapshot, "parcels": collection}
+    present = [key for key in ("pages", "complete") if key in snapshot]
+    lost = [key for key in present if f"response_{key}" in snapshot]
     moved = [key for key in present if key not in lost]
     for key in moved:
-        result[f"response_{key}"] = merged[key]
+        result[f"response_{key}"] = snapshot[key]
     for keys, text in ((lost, "not kept"), (moved, "kept")):
         if keys:
             names = "/".join(keys)
@@ -254,7 +312,38 @@ def _paged_result(
     return {**result, "pages": pages, "complete": complete}
 
 
-def paged_search(
+def partial_paged_result(
+    progress: Mapping[str, Any],
+    *,
+    on_note: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Build an incomplete response from a populated ``paged_search`` ``progress`` dict.
+
+    ``paged_search`` writes ``merged`` (merged non-parcel response keys), ``features`` (a copy
+    of collected parcel features), and ``pages`` (integer count of fetched pages) after each page.
+    """
+    if not isinstance(progress, Mapping):
+        raise PagingError(
+            "partial_paged_result requires a progress mapping",
+            code=PAGING_ERR_INVALID_PROGRESS,
+        )
+    merged = progress.get("merged")
+    features = progress.get("features")
+    pages = progress.get("pages")
+    if (
+        not isinstance(merged, Mapping)
+        or not isinstance(features, list)
+        or type(pages) is not int
+        or pages < 1
+    ):
+        raise PagingError(
+            "partial_paged_result requires populated progress",
+            code=PAGING_ERR_INVALID_PROGRESS,
+        )
+    return _paged_result(merged, features, pages, False, on_note=on_note)
+
+
+def _paged_search(
     client: RegridClient,
     operation: Literal["point", "area", "query"],
     *,
@@ -264,30 +353,49 @@ def paged_search(
     options: Mapping[str, Any] | None = None,
     progress: dict[str, Any] | None = None,
     on_note: Callable[[str], None] | None = None,
-) -> dict[str, Any]:
-    """Follow ``offset_id`` cursors up to ``max_records`` records with explicit page bounds.
-
-    Single-request methods (``point``, ``area``, ``query``) never auto-paginate; this helper
-    performs explicit, bounded cursor pagination starting at ``offset_id=0``.
-    """
+) -> tuple[dict[str, Any], bool]:
+    if progress is not None:
+        progress.clear()
     if operation not in _SUPPORTED_OPERATIONS:
-        raise PagingError("paged_search is only supported for point, area, and query searches")
+        raise PagingError(
+            "paged_search is only supported for point, area, and query searches",
+            code=PAGING_ERR_INVALID_OPERATION,
+        )
     if type(max_records) is not int or max_records < 1 or type(limit) is not int or limit < 1:
-        raise PagingError("paged_search requires positive integer max_records and limit")
-    args_dict = dict(args) if args is not None else {}
-    opts_dict = dict(options) if options is not None else {}
+        raise PagingError(
+            "paged_search requires positive integer max_records and limit",
+            code=PAGING_ERR_INVALID_BOUNDS,
+        )
+    args_dict = _as_str_mapping(args, name="args")
+    opts_dict = _as_str_mapping(options, name="options")
+    if args_dict.keys() & opts_dict.keys():
+        raise PagingError(
+            "paged_search args and options have conflicting keys",
+            code=PAGING_ERR_KEY_CONFLICT,
+        )
+    if "limit" in args_dict:
+        raise PagingError(
+            "paged_search limit conflicts with args['limit']",
+            code=PAGING_ERR_LIMIT_CONFLICT,
+        )
     if "limit" in opts_dict and (
         type(opts_dict["limit"]) is not int or opts_dict["limit"] != limit
     ):
-        raise PagingError("paged_search limit conflicts with options['limit']")
-    if args_dict.keys() & opts_dict.keys():
-        raise PagingError("paged_search args and options have conflicting keys")
-    if operation == "point" and (
-        args_dict.get("method") == "POST" or opts_dict.get("method") == "POST"
-    ):
-        raise PagingError("paged_search is not supported for POST point searches")
-    if "offset_id" in opts_dict:
-        raise PagingError("paged_search conflicts with offset_id")
+        raise PagingError(
+            "paged_search limit conflicts with options['limit']",
+            code=PAGING_ERR_LIMIT_CONFLICT,
+        )
+    method = args_dict.get("method", opts_dict.get("method"))
+    if operation == "point" and isinstance(method, str) and method.upper() == "POST":
+        raise PagingError(
+            "paged_search is not supported for POST point searches",
+            code=PAGING_ERR_POST_POINT,
+        )
+    if "offset_id" in args_dict or "offset_id" in opts_dict:
+        raise PagingError(
+            "paged_search conflicts with offset_id",
+            code=PAGING_ERR_OFFSET_ID_CONFLICT,
+        )
     _validate_paging(client, operation, args_dict, opts_dict, limit)
     # Verified live: without offset_id, point and area return page 1 in spatial (not id) order,
     # while any request with offset_id returns features with id > offset_id in ascending id
@@ -304,32 +412,46 @@ def paged_search(
     pages = 0
     cursor: Any = 0
     complete = False
-    state = progress if progress is not None else {}
+    has_dataset = False
     while pages < requests_cap and len(features) < max_records:
         remaining = max_records - len(features)
         page_options = {**opts_dict, "limit": min(limit, remaining), "offset_id": cursor}
         result = getattr(client, operation)(**args_dict, **page_options)
         page = _parse_page(result)
-        pages += 1
-        if pages == 1:
-            merged = _copy_first_page(result, seen)
-        else:
-            _merge_page(merged, result, noted, seen, on_note=on_note)
-        new = []
+        new: list[Any] = []
+        page_ids: set[str] = set()
         for feature in page:
             if _feature_id(feature) is not None:
                 identity = _identity(feature)
-                if identity in seen_ids:
+                if identity in seen_ids or identity in page_ids:
                     continue
-                seen_ids.add(identity)
+                page_ids.add(identity)
             new.append(feature)
-        features.extend(new)
         ordered = _in_cursor_order(page, cursor)
+        if pages == 0 and any(key in result for key in ("parcels", "buildings", "zoning")):
+            has_dataset = True
+        elif any(result.get(key) is not None for key in ("parcels", "buildings", "zoning")):
+            has_dataset = True
+        merge_notes: list[str] = []
+        if pages == 0:
+            merged = _copy_first_page(result, seen)
+        else:
+            _merge_page(merged, result, noted, seen, on_note=merge_notes.append)
+        seen_ids.update(page_ids)
+        features.extend(new)
         if len(features) > max_records:
             trimmed = features[max_records:]
             del features[max_records:]
             _drop_trimmed_siblings(merged, features, trimmed)
-        state.update(merged=merged, features=features, pages=pages)
+        pages += 1
+        if progress is not None:
+            progress.update(
+                merged=_snapshot_merged(merged),
+                features=list(features),
+                pages=pages,
+            )
+        for note in merge_notes:
+            _emit_note(on_note, note)
         if not ordered:
             # Never skip silently: with offset_id the API promises ascending ids above it.
             _emit_note(on_note, "paging stopped: results not in cursor order")
@@ -346,7 +468,38 @@ def paged_search(
             _emit_note(on_note, "paging stopped: no cursor in response")
             break
         cursor = last
-    return _paged_result(merged, features, pages, complete, on_note=on_note)
+    return _paged_result(merged, features, pages, complete, on_note=on_note), has_dataset
+
+
+def paged_search(
+    client: RegridClient,
+    operation: Literal["point", "area", "query"],
+    *,
+    max_records: int,
+    limit: int,
+    args: Mapping[str, Any] | None = None,
+    options: Mapping[str, Any] | None = None,
+    progress: dict[str, Any] | None = None,
+    on_note: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Follow ``offset_id`` cursors up to ``max_records`` records with explicit page bounds.
+
+    Single-request methods (``point``, ``area``, ``query``) never auto-paginate; this helper
+    performs explicit, bounded cursor pagination starting at ``offset_id=0``. When provided,
+    ``progress`` is cleared before fetching and updated after each page with ``merged``,
+    ``features`` (a copy of collected features), and ``pages`` for ``partial_paged_result()``.
+    """
+    raw_result, _ = _paged_search(
+        client,
+        operation,
+        max_records=max_records,
+        limit=limit,
+        args=args,
+        options=options,
+        progress=progress,
+        on_note=on_note,
+    )
+    return raw_result
 
 
 def paged_search_typed(
@@ -359,9 +512,9 @@ def paged_search_typed(
     options: Mapping[str, Any] | None = None,
     progress: dict[str, Any] | None = None,
     on_note: Callable[[str], None] | None = None,
-) -> ParcelSearchResponse:
-    """Run bounded cursor pagination via ``client.raw`` and validate into a typed response."""
-    raw_result = paged_search(
+) -> ParcelResponse:
+    """Run bounded cursor pagination via ``client.raw`` and validate into a ``ParcelResponse``."""
+    raw_result, has_dataset = _paged_search(
         client.raw,
         operation,
         max_records=max_records,
@@ -371,9 +524,10 @@ def paged_search_typed(
         progress=progress,
         on_note=on_note,
     )
-    try:
-        return parse_parcel_response(raw_result)
-    except ValidationError:
-        pass
+    if has_dataset:
+        try:
+            return ParcelResponse.model_validate(raw_result)
+        except (ValidationError, RecursionError):
+            pass
     # Raising after the handler also discards the sensitive exception context.
     raise RegridDecodeError("Regrid response failed schema validation")

@@ -72,12 +72,20 @@ def default_cache_path(env: Mapping[str, str] | None = None, os_name: str | None
     env = os.environ if env is None else env
     platform_name = os.name if os_name is None else os_name
     if platform_name == "nt":
-        candidate = (env.get("LOCALAPPDATA") or "").strip()
-        valid = bool(candidate) and PureWindowsPath(candidate).is_absolute()
+        candidate = env.get("LOCALAPPDATA") or ""
+        pure = PureWindowsPath(candidate)
+        valid = (
+            "\x00" not in candidate
+            and pure.is_absolute()
+            and len(pure.drive) == 2
+            and pure.drive[0].isascii()
+            and pure.drive[0].isalpha()
+            and pure.drive[1] == ":"
+        )
         base = candidate if valid else str(Path.home() / "AppData" / "Local")
     else:
-        candidate = (env.get("XDG_CACHE_HOME") or "").strip()
-        valid = bool(candidate) and PurePosixPath(candidate).is_absolute()
+        candidate = env.get("XDG_CACHE_HOME") or ""
+        valid = "\x00" not in candidate and PurePosixPath(candidate).is_absolute()
         base = candidate if valid else str(Path.home() / ".cache")
     return Path(base) / "regrid" / "verse.json"
 

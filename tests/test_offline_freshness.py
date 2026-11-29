@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from json_depth import DEEP_DUMPS_DEPTH, DEEP_LOADS_DEPTH
 
 from regrid.offline import freshness
 
@@ -139,17 +140,29 @@ def test_default_cache_path_windows():
 
 def test_default_cache_path_ignores_relative_and_blank_env():
     expected_posix = freshness.default_cache_path({}, "posix")
-    for bad_posix in ("relative/cache", "   ", ""):
+    for bad_posix in ("relative/cache", "   ", "", " /tmp/evil", "/tmp/a\x00b"):
         assert (
             freshness.default_cache_path({"XDG_CACHE_HOME": bad_posix}, "posix") == expected_posix
         )
     assert (
-        freshness.default_cache_path({"XDG_CACHE_HOME": "  /x/cache  "}, "posix").as_posix()
-        == "/x/cache/regrid/verse.json"
+        freshness.default_cache_path({"XDG_CACHE_HOME": "/tmp/my cache "}, "posix").as_posix()
+        == "/tmp/my cache /regrid/verse.json"
     )
 
     expected_nt = freshness.default_cache_path({}, "nt")
-    for bad_nt in ("relative\\cache", "   ", "", "\\no-drive"):
+    for bad_nt in (
+        "relative\\cache",
+        "   ",
+        "",
+        "\\no-drive",
+        " C:\\Users\\test",
+        r"\\evil\share",
+        "//evil/share",
+        "C:\\a\x00b",
+        "1:\\weird",
+        "!:\\weird",
+        "é:\\weird",
+    ):
         assert freshness.default_cache_path({"LOCALAPPDATA": bad_nt}, "nt") == expected_nt
     accepted_nt = freshness.default_cache_path(
         {"LOCALAPPDATA": "C:\\Users\\test\\AppData\\Local"}, "nt"
@@ -298,13 +311,13 @@ def test_future_retrieved_at_is_stale():
 
 def test_read_cache_treats_deeply_nested_json_as_corrupt(tmp_path):
     path = tmp_path / "verse.json"
-    path.write_text("[" * 200000 + "]" * 200000)
+    path.write_text("[" * DEEP_LOADS_DEPTH + "]" * DEEP_LOADS_DEPTH)
     assert freshness.read_cache(path) is None
 
 
 def test_main_treats_deeply_nested_verse_as_clean_error(tmp_path, capsys):
     path = tmp_path / "verse.json"
-    path.write_text("[" * 200000 + "]" * 200000, encoding="utf-8")
+    path.write_text("[" * DEEP_LOADS_DEPTH + "]" * DEEP_LOADS_DEPTH, encoding="utf-8")
     assert freshness.main(["county", str(path), "--path", "/us/nj/camden"]) == 1
     err = capsys.readouterr().err
     assert err.startswith("freshness:") and len(err.strip().splitlines()) == 1
@@ -351,7 +364,7 @@ def test_main_treats_deeply_nested_result_as_clean_error(tmp_path, monkeypatch, 
     verse = tmp_path / "v.json"
     verse.write_text(json.dumps(VERSE), encoding="utf-8")
     deep: list = []
-    for _ in range(20_000):
+    for _ in range(DEEP_DUMPS_DEPTH):
         deep = [deep]
     monkeypatch.setattr(freshness, "county_dates", lambda _doc, path: {"path": path, "deep": deep})
     assert freshness.main(["county", str(verse), "--path", "/us/nj/camden"]) == 1

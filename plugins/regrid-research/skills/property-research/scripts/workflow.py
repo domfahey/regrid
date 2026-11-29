@@ -6,12 +6,14 @@ import argparse
 import json
 import math
 import os
+import sys
 import tempfile
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 Document = dict[str, Any]
+MAX_NESTING_DEPTH = 100
 
 
 class ValidationError(ValueError):
@@ -104,6 +106,12 @@ def _check_json_scalar(value: Any) -> None:
     if value is None or isinstance(value, bool):
         return
     if isinstance(value, int):
+        limit = sys.get_int_max_str_digits()
+        if limit > 0 and value.bit_length() > limit * 3:
+            try:
+                str(value)
+            except ValueError as exc:
+                raise ValidationError("$: Handoff must contain finite JSON values") from exc
         return
     if isinstance(value, float):
         if not math.isfinite(value):
@@ -119,7 +127,7 @@ def _check_json_scalar(value: Any) -> None:
     raise ValidationError("$: Handoff must contain finite JSON values")
 
 
-def _check_json_value(value: Any, max_depth: int = 100) -> None:
+def _check_json_value(value: Any, max_depth: int = MAX_NESTING_DEPTH) -> None:
     """Verify container depth and finite JSON serializability iteratively in one pass."""
     if not isinstance(value, (dict, list, tuple)):
         _check_json_scalar(value)
@@ -131,24 +139,15 @@ def _check_json_value(value: Any, max_depth: int = 100) -> None:
         if next_depth > max_depth:
             raise ValidationError("$: Handoff nesting exceeds checkpoint limit")
         if isinstance(current, dict):
-            for key, item in current.items():
+            for key in current:
                 if not isinstance(key, str):
                     raise ValidationError("$: Handoff must contain finite JSON values")
-                if not key.isascii():
-                    try:
-                        key.encode("utf-8")
-                    except UnicodeEncodeError as exc:
-                        raise ValidationError("$: Handoff must contain finite JSON values") from exc
-                if isinstance(item, (dict, list, tuple)):
-                    stack.append((item, next_depth))
-                else:
-                    _check_json_scalar(item)
-        else:
-            for item in current:
-                if isinstance(item, (dict, list, tuple)):
-                    stack.append((item, next_depth))
-                else:
-                    _check_json_scalar(item)
+                _check_json_scalar(key)
+        for item in current.values() if isinstance(current, dict) else current:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+            else:
+                _check_json_scalar(item)
 
 
 def _json_equal(left: Any, right: Any) -> bool:
@@ -178,11 +177,6 @@ def _json_equal(left: Any, right: Any) -> bool:
         if a != b:
             return False
     return True
-
-
-def validate(document: Document) -> None:
-    """Check identity, evidence, status, and ledger invariants without changing data."""
-    _validate(document, check_budget=True)
 
 
 def _validate_candidate(
@@ -487,7 +481,8 @@ def _validate_budget_totals(
         _require_at(path, budget[field] == expected, "Budget does not match attempt ledger", field)
 
 
-def _validate(document: Document, *, check_budget: bool = True) -> None:
+def validate(document: Document) -> None:
+    """Check identity, evidence, status, and ledger invariants without changing data."""
     version = document.get("schema_version") if isinstance(document, dict) else None
     _keys_at(
         "$",
@@ -510,10 +505,9 @@ def _validate(document: Document, *, check_budget: bool = True) -> None:
         consumed, uncertain = _validate_reconciliations(
             document["reconciliations"], attempts, consumed, uncertain
         )
-    if check_budget:
-        assert isinstance(budget, dict)
-        assert isinstance(attempts, list)
-        _validate_budget_totals(budget, len(attempts), consumed, uncertain)
+    assert isinstance(budget, dict)
+    assert isinstance(attempts, list)
+    _validate_budget_totals(budget, len(attempts), consumed, uncertain)
 
 
 def new_workflow(
@@ -600,10 +594,12 @@ def reconcile_attempt(
         reconciled,
         receipts,
     )
+    new_returned = document["budget"]["returned_records"] + returned
+    _check_json_scalar(new_returned)
     result = deepcopy(document)
     result["reconciliations"].append({"attempt_id": attempt_id, "proof": deepcopy(proof)})
     result["budget"]["uncertain_records"] -= reserved
-    result["budget"]["returned_records"] += returned
+    result["budget"]["returned_records"] = new_returned
     return result
 
 
@@ -704,7 +700,10 @@ def complete_attempt(
 ) -> Document:
     """Settle known counts, or retain the reservation for an uncertain outcome."""
     validate(document)
-    _require(state in {"success", "error", "uncertain"}, "Invalid completion state")
+    _require(
+        isinstance(state, str) and state in {"success", "error", "uncertain"},
+        "Invalid completion state",
+    )
     attempt_index: int | None = None
     target_attempt: Document | None = None
     for index, attempt in enumerate(document["attempts"]):
@@ -733,20 +732,47 @@ def complete_attempt(
             returned_records is None,
             "Uncertain result cannot claim known consumption",
         )
+    new_returned: int | None = None
+    if state != "uncertain":
+        assert isinstance(returned_records, int)
+        _check_json_scalar(returned_records)
+        new_returned = document["budget"]["returned_records"] + returned_records
+        _check_json_scalar(new_returned)
     result = deepcopy(document)
     settled = result["attempts"][attempt_index]
     settled["state"] = state
     settled["returned_records"] = returned_records
-    if state != "uncertain":
-        assert isinstance(returned_records, int)
+    if new_returned is not None:
         result["budget"]["uncertain_records"] -= settled["record_limit"]
-        result["budget"]["returned_records"] += returned_records
+        result["budget"]["returned_records"] = new_returned
     return result
 
 
-def _set_result_validated(document: Document, row: Document) -> Document:
+def _observation_key(candidate: Any) -> tuple[str, str, str | None, str | None] | None:
+    if not isinstance(candidate, dict):
+        return None
+    provenance = candidate.get("provenance")
+    if not isinstance(provenance, dict):
+        return None
+    provider = provenance.get("provider")
+    evidence_id = provenance.get("evidence_id")
+    parcel_id = candidate.get("parcel_id")
+    address = candidate.get("address")
+    if (
+        not isinstance(provider, str)
+        or not isinstance(evidence_id, str)
+        or (parcel_id is not None and not isinstance(parcel_id, str))
+        or (address is not None and not isinstance(address, str))
+    ):
+        return None
+    return (provider, evidence_id, parcel_id, address)
+
+
+def set_result(document: Document, row: Document) -> Document:
+    """Attach supplied/retrieved evidence without creating or refunding an API attempt."""
+    validate(document)
     _require(isinstance(row, dict), "Result row must be an object")
-    _check_json_value(row)
+    _check_json_value(row, max_depth=MAX_NESTING_DEPTH - 2)
     target_id = row.get("input_id")
     for index, current in enumerate(document["results"]):
         if current["input_id"] == target_id:
@@ -754,28 +780,30 @@ def _set_result_validated(document: Document, row: Document) -> Document:
                 _json_equal(current["requested"], row.get("requested")),
                 "Cannot change requested identity",
             )
-            _require(
-                isinstance(row.get("candidates"), list)
-                and all(
-                    any(_json_equal(old, new) for new in row["candidates"])
-                    for old in current["candidates"]
-                ),
-                "Cannot discard existing candidate evidence",
-            )
+            candidates = row.get("candidates")
+            if not isinstance(candidates, list):
+                raise ValidationError("Cannot discard existing candidate evidence")
+            by_obs: dict[tuple[str, str, str | None, str | None], list[Document]] = {}
+            for candidate in candidates:
+                obs_key = _observation_key(candidate)
+                if obs_key is not None:
+                    by_obs.setdefault(obs_key, []).append(candidate)
+            for old in current["candidates"]:
+                old_key = _observation_key(old)
+                _require(
+                    old_key is not None
+                    and any(_json_equal(old, new) for new in by_obs.get(old_key, ())),
+                    "Cannot discard existing candidate evidence",
+                )
             observations: dict[tuple[str, str, str | None, str | None], Document] = {}
-            if row["candidates"]:
+            if candidates:
                 for other_index, other in enumerate(document["results"]):
                     if other_index == index:
                         continue
                     for candidate in other["candidates"]:
-                        provenance = candidate["provenance"]
-                        obs_key = (
-                            provenance["provider"],
-                            provenance["evidence_id"],
-                            candidate["parcel_id"],
-                            candidate["address"],
-                        )
-                        observations[obs_key] = candidate
+                        obs_key = _observation_key(candidate)
+                        if obs_key is not None:
+                            observations[obs_key] = candidate
             _validate_result_row(
                 row,
                 f"$.results[{index}]",
@@ -787,12 +815,6 @@ def _set_result_validated(document: Document, row: Document) -> Document:
             result["results"][index] = deepcopy(row)
             return result
     raise ValidationError("Unknown input ID")
-
-
-def set_result(document: Document, row: Document) -> Document:
-    """Attach supplied/retrieved evidence without creating or refunding an API attempt."""
-    validate(document)
-    return _set_result_validated(document, row)
 
 
 def reuse_result(document: Document, source_id: str, target_id: str) -> Document:
@@ -835,6 +857,7 @@ def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
             os.fsync(stream.fileno())
         if replace:
             os.replace(temporary, path)
+            temporary = None
         else:
             try:
                 os.link(temporary, path)
@@ -843,14 +866,25 @@ def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
             except OSError:
                 Path(temporary).unlink(missing_ok=True)
                 temporary = None
-                handle = open(path, "xb")
+                fd = os.open(
+                    path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                    0o600,
+                )
+                handle = None
                 try:
+                    handle = os.fdopen(fd, "wb")
                     with handle:
                         handle.write(data.encode("utf-8"))
                         handle.flush()
                         os.fsync(handle.fileno())
                 except BaseException:
-                    path.unlink(missing_ok=True)
+                    if handle is None:
+                        os.close(fd)
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     raise
     finally:
         if temporary is not None:
@@ -861,34 +895,29 @@ def _reject_non_finite(_token: str) -> Any:
     raise ValidationError("$: Handoff must contain finite JSON values")
 
 
-def _serialize_checkpoint(document: Document) -> str:
-    _validate(document, check_budget=True)
-    return json.dumps(document, indent=2, allow_nan=False)
-
-
 def save_checkpoint(
     document: Document, path: Path, *, requested: bool = False, replace: bool = False
 ) -> None:
     """Write atomically only on explicit request; no implicit overwrite or directory creation."""
     _require(requested is True, "Checkpoint must be explicitly requested")
     _require(isinstance(replace, bool), "Checkpoint replace flag must be a boolean")
-    serialized = _serialize_checkpoint(document)
+    validate(document)
+    try:
+        serialized = json.dumps(document, indent=2, allow_nan=False)
+    except ValueError as exc:
+        raise ValidationError("$: Handoff must contain finite JSON values") from exc
     _write_checkpoint(serialized + "\n", path, replace=replace)
 
 
-def _load_checkpoint(path: Path) -> Document:
+def load_checkpoint(path: Path) -> Document:
+    """Load a caller-selected checkpoint; never reset its ledger or issue requests."""
     with Path(path).open(encoding="utf-8") as stream:
         try:
             document = json.load(stream, parse_constant=_reject_non_finite)
         except RecursionError as exc:
             raise ValidationError("$: Handoff nesting exceeds checkpoint limit") from exc
-    _validate(document, check_budget=True)
+    validate(document)
     return document
-
-
-def load_checkpoint(path: Path) -> Document:
-    """Load a caller-selected checkpoint; never reset its ledger or issue requests."""
-    return _load_checkpoint(path)
 
 
 def main() -> int:
@@ -904,7 +933,7 @@ def main() -> int:
             )
     args = parser.parse_args()
     try:
-        document = _load_checkpoint(args.checkpoint)
+        document = load_checkpoint(args.checkpoint)
     except json.JSONDecodeError as exc:
         print(f"Malformed JSON at line {exc.lineno}, column {exc.colno}; repair JSON syntax")
         return 1
@@ -922,7 +951,10 @@ def main() -> int:
         return 1
     if args.command == "save":
         try:
-            serialized = json.dumps(document, indent=2, allow_nan=False)
+            try:
+                serialized = json.dumps(document, indent=2, allow_nan=False)
+            except ValueError as exc:
+                raise ValidationError("$: Handoff must contain finite JSON values") from exc
             _write_checkpoint(serialized + "\n", args.destination, replace=args.replace)
         except FileExistsError:
             print(

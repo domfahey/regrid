@@ -129,7 +129,7 @@ class RegridClient(EndpointsMixin):
         response = None
         try:
             response = self._http.request(method, url, params=params, json=json)
-        except (httpx.HTTPError, UnicodeError):
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
             pass
         # Raise outside the except block: __context__ would retain the token-bearing URL or input.
         if response is None:

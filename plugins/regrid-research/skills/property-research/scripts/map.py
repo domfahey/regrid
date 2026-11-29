@@ -96,16 +96,30 @@ def _in_us(lon: float, lat: float) -> bool:
     )
 
 
+def _validate_path_chars(target: Path | str, *, message: str) -> Path:
+    path = Path(target)
+    raw = str(path)
+    if "\x00" in raw:
+        raise MapError(message)
+    try:
+        raw.encode("utf-8")
+        os.fsencode(path)
+    except (UnicodeEncodeError, ValueError):
+        raise MapError(message) from None
+    return path
+
+
 def same_file_key(path: Path | str) -> str:
     """A path's identity for collision checks: resolved, NFC-normalised and case-folded.
 
     Conservative on case-sensitive filesystems: names differing only by case collide.
     """
+    checked = _validate_path_chars(path, message="Invalid path")
     try:
-        resolved = unicodedata.normalize("NFC", str(Path(path).resolve()))
+        resolved = unicodedata.normalize("NFC", str(checked.resolve()))
         try:
             # Python 3.13+ resolve() no longer raises on a loop, so probe explicitly.
-            os.stat(path)
+            os.stat(checked)
         except (FileNotFoundError, NotADirectoryError):  # missing output; reported by the caller
             pass
     except RuntimeError as exc:  # Python <= 3.12 resolve() on a symlink loop
@@ -614,14 +628,13 @@ def check_output_path(
     *,
     replace: bool = False,
     check_exists: bool = True,
-    empty_error: str = "Output path cannot be empty",
     dir_error: str = "Output path is a directory",
     exists_error: str = EXISTS,
 ) -> Path:
     """Validate an output path before parsing inputs or making API requests."""
     if isinstance(target, str) and not target:
-        raise MapError(empty_error)
-    path = Path(target)
+        raise MapError("Output path cannot be empty")
+    path = _validate_path_chars(target, message="Invalid output path")
     if not path.parent.is_dir():
         raise MapError("Output directory does not exist")
     if path.is_dir():
@@ -634,19 +647,22 @@ def check_output_path(
 def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
     if not replace and os.path.lexists(path):
         raise MapError(EXISTS)
-    fd, temp = _temp_file(path.parent)
+    fd, created = _temp_file(path.parent)
+    temp: Path | None = created
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         if replace:
-            os.replace(temp, path)
+            os.replace(created, path)
+            temp = None
             return
         try:
-            os.link(temp, path)  # atomic and never overwrites
+            os.link(created, path)  # atomic and never overwrites
         except FileExistsError:
             raise MapError(EXISTS) from None
         except OSError:  # hard links unsupported: exclusive create still never overwrites
-            temp.unlink(missing_ok=True)
+            created.unlink(missing_ok=True)
+            temp = None
             try:
                 handle = open(path, "xb")
             except FileExistsError:
@@ -655,10 +671,14 @@ def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
                 with handle:
                     handle.write(data)
             except BaseException:
-                path.unlink(missing_ok=True)
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 raise
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def _check_and_prune_with_area(
@@ -682,17 +702,12 @@ def _check_and_prune_with_area(
     return feature, [], None
 
 
-def _check_and_prune(feature: dict, *, label: str | None = None) -> tuple[dict, list[str]]:
-    feature, dropped, _ = _check_and_prune_with_area(feature, label=label)
-    return feature, dropped
-
-
 def check_mappable(feature: dict, *, label: str | None = None) -> None:
     """Raise MapError unless the feature can be drawn: US path, valid boundary or a US point.
 
     With ``label`` the path and omitted-geometry messages are prefixed ``label: `` as render does.
     """
-    _check_and_prune(feature, label=label)
+    _check_and_prune_with_area(feature, label=label)
 
 
 def render(
@@ -705,6 +720,7 @@ def render(
     replace: bool = False,
     neighbours_path: Path | None = None,
 ) -> dict[str, Any]:
+    _validate_path_chars(output_path, message="Invalid output path")
     if same_file_key(output_path) == same_file_key(response_path):
         raise MapError("Output must not be the response file")
     if neighbours_path is not None and same_file_key(output_path) == same_file_key(neighbours_path):
@@ -782,7 +798,7 @@ _PROPERTY_COLUMNS = frozenset({"headline", "path", "ll_uuid"})
 NO_OUTPUT = "Choose --csv and/or --geojson"
 
 
-_PLAIN_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+_PLAIN_NUMBER = re.compile(r"[+-]?(\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
 
 
 _CSV_NON_JSON_ERROR = "A CSV cell contains a value that is not JSON (NaN or Infinity)"
@@ -849,7 +865,11 @@ def export(
     """Write a saved parcel response as CSV and/or GeoJSON; makes no requests."""
     if csv_path is None and geojson_path is None:
         raise MapError(NO_OUTPUT)
-    targets = [Path(p) for p in (csv_path, geojson_path) if p is not None]
+    targets = [
+        _validate_path_chars(p, message="Invalid output path")
+        for p in (csv_path, geojson_path)
+        if p is not None
+    ]
     if len({same_file_key(target) for target in targets}) != len(targets):
         raise MapError("CSV and GeoJSON outputs must be different files")
     for target in targets:

@@ -8,7 +8,7 @@ from .client import (
     RegridHTTPError,
 )
 from .endpoints import QueryPagingError
-from .paging import PagingError, paged_search, paged_search_typed
+from .paging import PagingError, paged_search, paged_search_typed, partial_paged_result
 from .typed import TypedRegridClient
 
 __all__ = [
@@ -22,5 +22,6 @@ __all__ = [
     "PagingError",
     "paged_search",
     "paged_search_typed",
+    "partial_paged_result",
 ]
 __version__ = "0.5.1"

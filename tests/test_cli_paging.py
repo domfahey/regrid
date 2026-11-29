@@ -751,7 +751,7 @@ def test_building_ll_uuids_list_links_siblings(monkeypatch, capsys):
 
 def test_extend_new_skips_duplicates_within_incoming_page():
     current = [{"id": 1}]
-    cli._extend_new(current, [{"id": 1}, {"id": 2}, {"id": 2}, {"id": 3}])
+    paging._extend_new(current, [{"id": 1}, {"id": 2}, {"id": 2}, {"id": 3}])
     assert current == [{"id": 1}, {"id": 2}, {"id": 3}]
 
 
@@ -783,7 +783,7 @@ def test_first_page_is_deduplicated_like_later_pages(monkeypatch, capsys):
 
 def test_later_pages_keep_repeated_non_dict_items():
     current = ["a"]
-    cli._extend_new(current, ["a", "b", {"id": 1}, {"id": 1}])
+    paging._extend_new(current, ["a", "b", {"id": 1}, {"id": 1}])
     assert current == ["a", "a", "b", {"id": 1}]
 
 
@@ -793,7 +793,7 @@ def _building(uuid_list):
 
 def _trim_siblings(buildings, kept, trimmed):
     merged = {"buildings": {"type": "FeatureCollection", "features": list(buildings)}}
-    cli._drop_trimmed_siblings(merged, kept, trimmed)
+    paging._drop_trimmed_siblings(merged, kept, trimmed)
     return merged["buildings"]["features"]
 
 
@@ -983,7 +983,7 @@ def test_drop_trimmed_siblings_skips_kept_scan_when_nothing_trimmed(monkeypatch)
     calls = []
     monkeypatch.setattr(paging, "_feature_uuid", lambda f: calls.append(f) or "u1")
     merged = {"buildings": {"type": "FeatureCollection", "features": [_building(["u1"])]}}
-    cli._drop_trimmed_siblings(merged, [_uuid_feature(1, "u1")], [])
+    paging._drop_trimmed_siblings(merged, [_uuid_feature(1, "u1")], [])
     assert calls == []
 
 
@@ -1041,7 +1041,8 @@ def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):
         )
     assert trim_calls == []
     assert [f["id"] for f in result["parcels"]["features"]] == [1, 2, 3, 4]
-    assert progress["features"] is result["parcels"]["features"]
+    assert progress["features"] == result["parcels"]["features"]
+    assert progress["features"] is not result["parcels"]["features"]
 
     trim_calls.clear()
     progress_over = {}

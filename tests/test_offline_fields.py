@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from json_depth import DEEP_DUMPS_DEPTH, DEEP_LOADS_DEPTH
 
 from regrid.offline import fields
 
@@ -189,7 +190,7 @@ def test_load_catalog_requires_string_names(tmp_path, name):
 
 def test_deeply_nested_catalog_is_a_clean_error(tmp_path, capsys):
     path = tmp_path / "deep.json"
-    path.write_text("[" * 200000 + "]" * 200000)
+    path.write_text("[" * (DEEP_LOADS_DEPTH * 2) + "]" * (DEEP_LOADS_DEPTH * 2))
     assert fields.main(["search", "x", "--catalog", str(path)]) == 1
     err = capsys.readouterr().err
     assert err.startswith("fields:") and len(err.strip().splitlines()) == 1
@@ -197,8 +198,8 @@ def test_deeply_nested_catalog_is_a_clean_error(tmp_path, capsys):
 
 @pytest.mark.parametrize("argv", [["search", "deep"], ["explain", "deep"]])
 def test_deep_description_fails_cleanly_on_output(tmp_path, capsys, argv):
-    # 20,000 exceeds the ~10k C-stack limit on every Python version including 3.10 and 3.13.
-    nested = "[" * 20_000 + "]" * 20_000
+    # Exceeds the C-stack limit on every Python version.
+    nested = "[" * DEEP_LOADS_DEPTH + "]" * DEEP_LOADS_DEPTH
     path = tmp_path / "deep.json"
     path.write_text(
         '{"fields": [{"name": "deep", "datatype": "text", "tier": "standard", "category": "Deep",'
@@ -214,7 +215,7 @@ def test_deep_description_fails_cleanly_on_output(tmp_path, capsys, argv):
 @pytest.mark.parametrize("argv", [["search", "deep"], ["search", "no-match"], ["explain", "deep"]])
 def test_deep_description_fails_cleanly_in_json_dumps(monkeypatch, capsys, argv):
     deep: list = []
-    for _ in range(20_000):
+    for _ in range(DEEP_DUMPS_DEPTH):
         deep = [deep]
     record = {
         "name": "deep",
@@ -297,5 +298,6 @@ def test_default_catalog_is_lazy_on_import(monkeypatch):
     assert calls == []
     assert loaded.DEFAULT_CATALOG == ROOT / "src/regrid/data/parcel_fields.json"
     assert len(calls) >= 1
+    assert "DEFAULT_CATALOG" in dir(fields)
     with pytest.raises(AttributeError):
         _ = loaded.NOT_A_REAL_ATTRIBUTE

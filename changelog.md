@@ -8,7 +8,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Added
 
-- SDK (`regrid.paging`, `regrid.typed`): added explicit opt-in bounded cursor pagination helpers `paged_search()`, `paged_search_typed()`, and `PagingError` (re-exported from `regrid`; single-request `point()`/`area()`/`query()` methods never auto-paginate) and added read-only `request_count`, `base_url`, `tiles_base_url`, and `timeout` properties on `TypedRegridClient` mirroring `RegridClient`.
+- SDK (`regrid.paging`, `regrid.typed`): added explicit opt-in bounded cursor pagination helpers `paged_search()`, `paged_search_typed()`, `partial_paged_result()`, and `PagingError` (re-exported from `regrid`; single-request `point()`/`area()`/`query()` methods never auto-paginate) and added read-only `request_count`, `base_url`, `tiles_base_url`, and `timeout` properties on `TypedRegridClient` mirroring `RegridClient`.
 - Development (`Makefile`): added `make sync`, `make generate`, `make plugin-build`, and `make eval-validate` targets honoring `PYTHON`, and widened `make typecheck` to check `scripts/`, `plugins/regrid-research/evals/`, and `plugins/regrid-research/skills/property-research/scripts/`.
 
 ### Changed

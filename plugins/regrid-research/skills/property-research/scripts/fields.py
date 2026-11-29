@@ -11,6 +11,7 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 
 def default_catalog(here: Path | None = None) -> Path:
@@ -24,13 +25,21 @@ def default_catalog(here: Path | None = None) -> Path:
     )
 
 
-def __getattr__(name: str) -> Path:
-    if name == "DEFAULT_CATALOG":
-        try:
-            return default_catalog()
-        except FileNotFoundError:
-            return Path(__file__).resolve().parent.parent / "references" / "fields.json"
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+if TYPE_CHECKING:
+    DEFAULT_CATALOG: Path
+else:
+
+    def __getattr__(name: str) -> Path:
+        if name == "DEFAULT_CATALOG":
+            try:
+                return default_catalog()
+            except FileNotFoundError:
+                return Path(__file__).resolve().parent.parent / "references" / "fields.json"
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), "DEFAULT_CATALOG"})
 
 
 KEYS = ("name", "datatype", "tier", "category", "description")

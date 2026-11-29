@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import configparser
 import json
 import math
 import sys
 import tempfile
+import tomllib
 from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
@@ -105,6 +107,40 @@ def evaluate_report(
     return failures, lowest, total_count
 
 
+def _has_configured_precision(
+    config_files: Sequence[str], *, active_config: str | None = None
+) -> bool:
+    candidates = (
+        [active_config] if active_config and active_config in config_files else config_files
+    )
+    for raw_path in candidates:
+        path = Path(raw_path)
+        if not path.is_file():
+            continue
+        name = path.name.lower()
+        if path.suffix.lower() == ".toml":
+            with path.open("rb") as handle:
+                data = tomllib.load(handle)
+            tool = data.get("tool")
+            cov_table = tool.get("coverage") if isinstance(tool, dict) else None
+            report = cov_table.get("report") if isinstance(cov_table, dict) else None
+            if isinstance(report, dict) and "precision" in report:
+                return True
+            if name != "pyproject.toml":
+                bare_report = data.get("report")
+                if isinstance(bare_report, dict) and "precision" in bare_report:
+                    return True
+        else:
+            parser = configparser.ConfigParser(interpolation=None)
+            parser.read(path, encoding="utf-8")
+            if parser.has_section("coverage:report"):
+                if parser.has_option("coverage:report", "precision"):
+                    return True
+            elif name not in {"setup.cfg", "tox.ini"} and parser.has_option("report", "precision"):
+                return True
+    return False
+
+
 def check_data_file(
     data_file: Path | None = None,
     *,
@@ -134,7 +170,9 @@ def check_data_file(
     raw_precision = cov.config.precision
     if raw_precision < 0:
         raise ValueError(f"Invalid coverage precision: {raw_precision}")
-    if raw_precision == 0 and not cov.config.config_files_read:
+    if raw_precision == 0 and not _has_configured_precision(
+        cov.config.config_files_read, active_config=cov.config.config_file
+    ):
         precision = DEFAULT_PRECISION
     else:
         precision = raw_precision
@@ -185,7 +223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fail_under=args.fail_under,
             source_dir=args.source_dir,
         )
-    except (OSError, ValueError, coverage.CoverageException) as exc:
+    except (OSError, ValueError, configparser.Error, coverage.CoverageException) as exc:
         print(f"module-coverage: {exc}", file=sys.stderr)
         return 1
     threshold_text = _format_threshold(threshold, precision)

@@ -476,3 +476,37 @@ def test_typed_client_paged_search_typed():
     assert [f.id for f in result.parcels.features] == [1, 2]
     assert result.to_dict()["pages"] == 2
     assert result.to_dict()["complete"] is True
+
+
+def test_typed_client_paged_search_typed_requires_dataset() -> None:
+    with TypedRegridClient(
+        "test-auth-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"unexpected": 1})),
+    ) as client:
+        with pytest.raises(RegridDecodeError, match="response failed schema validation"):
+            paged_search_typed(
+                client,
+                "query",
+                max_records=2,
+                limit=1,
+                args={"fields": {"geoid": {"eq": "48113"}}},
+            )
+
+
+def test_typed_validate_converts_recursion_error_to_sanitized_decode_error(monkeypatch) -> None:
+    def boom(*_args, **_kwargs):
+        raise RecursionError("sensitive-recursion-secret")
+
+    monkeypatch.setattr(UsageResponse, "model_validate", classmethod(boom))
+    with TypedRegridClient(
+        "test-auth-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"usage": {}})),
+    ) as client:
+        with pytest.raises(RegridDecodeError, match="response failed schema validation") as caught:
+            client.usage()
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert "sensitive-recursion-secret" not in str(caught.value)
+    assert "sensitive-recursion-secret" not in rendered
+    assert "test-auth-token" not in rendered
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None

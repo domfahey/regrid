@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from json_depth import DEEP_DUMPS_DEPTH
 from map_fixtures import expected_sqft, feature, good_feature, square, write_response
 
 from regrid.offline import map as parcel_map
@@ -1343,7 +1344,7 @@ def test_export_hoists_fields_once_per_feature(tmp_path, monkeypatch):
     assert calls == 1
 
 
-def _deep_list(depth: int = 20_000) -> list:
+def _deep_list(depth: int = DEEP_DUMPS_DEPTH) -> list:
     value: list = []
     for _ in range(depth):
         value = [value]
@@ -1557,3 +1558,86 @@ def test_check_output_path_validates_target(tmp_path):
 
     fresh = tmp_path / "fresh.html"
     assert parcel_map.check_output_path(fresh) == fresh
+
+
+def test_check_output_path_rejects_nul_and_surrogates(tmp_path, monkeypatch):
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.check_output_path(tmp_path / "tile\x00.mvt")
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.check_output_path(tmp_path / "tile\ud800.mvt")
+
+    def bad_fsencode(_path):
+        raise UnicodeEncodeError("ascii", "x", 0, 1, "cannot encode")
+
+    monkeypatch.setattr(parcel_map.os, "fsencode", bad_fsencode)
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.check_output_path(tmp_path / "ok.mvt")
+
+
+def test_render_export_and_same_file_key_reject_nul_and_surrogates(tmp_path):
+    response = write_response(tmp_path / "r.json", good_feature())
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.render(response, tmp_path / "out\x00.html")
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.render(response, tmp_path / "out\ud800.html")
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.export(response, csv_path=tmp_path / "out\x00.csv")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.same_file_key("bad\x00path")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.same_file_key(tmp_path / "bad\ud800.json")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.render(tmp_path / "r\x00.json", tmp_path / "out.html")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.render(response, tmp_path / "out.html", neighbours_path=tmp_path / "n\x00.json")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.export(tmp_path / "r\x00.json", csv_path=tmp_path / "out.csv")
+
+
+def test_csv_cell_long_number_prefix_with_trailing_char_is_linear():
+    assert r"\d+\.?\d*" not in parcel_map._PLAIN_NUMBER.pattern
+    text = "-" + "1" * 20_000 + "x"
+    assert parcel_map._csv_cell(text) == "'" + text
+
+
+def test_write_atomic_fallback_suppresses_secondary_unlink_oserror(tmp_path, monkeypatch):
+    import builtins
+    import errno
+
+    def exdev_link(_src, _dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(parcel_map.os, "link", exdev_link)
+    real_open = builtins.open
+    target = tmp_path / "out.html"
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def open_failing(file, mode="r", *args, **kwargs):
+        if Path(file) == target and mode == "xb":
+            return FailingHandle(real_open(file, mode, *args, **kwargs))
+        return real_open(file, mode, *args, **kwargs)
+
+    real_unlink = Path.unlink
+
+    def unlink_failing_on_target(self, *args, **kwargs):
+        if self == target:
+            raise OSError(errno.EIO, "unlink failed")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(parcel_map, "open", open_failing, raising=False)
+    monkeypatch.setattr(Path, "unlink", unlink_failing_on_target)
+    with pytest.raises(OSError, match="no space left on device"):
+        parcel_map.write_atomic_bytes(target, b"hello", replace=False)

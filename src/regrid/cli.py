@@ -11,12 +11,21 @@ from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any
 
-from . import paging as _paging
 from .client import RegridClient, RegridError
 from .offline import fields as parcel_fields
 from .offline import freshness as county_freshness
 from .offline import map as parcel_map
-from .paging import PagingError, paged_search
+from .paging import (
+    PAGING_ERR_INCOMPATIBLE_QUERY,
+    PAGING_ERR_INVALID_BOUNDS,
+    PAGING_ERR_OFFSET_ID_CONFLICT,
+    PAGING_ERR_POST_POINT,
+    PAGING_ERR_RETURN_COUNT,
+    PAGING_ERR_RETURN_PARCELS,
+    PagingError,
+    paged_search,
+    partial_paged_result,
+)
 
 
 def _max_age_days(value: str) -> float:
@@ -277,27 +286,15 @@ def _run_address_map(args: dict[str, Any]) -> int:
     return 0
 
 
-_PagingError = PagingError
-_extend_new = _paging._extend_new
-_drop_trimmed_siblings = _paging._drop_trimmed_siblings
-_identity = _paging._identity
-_paged_result = _paging._paged_result
-
 _CLI_PAGING_MESSAGES = {
-    "paged_search requires positive integer max_records and limit": (
+    PAGING_ERR_INVALID_BOUNDS: (
         "--max-records requires a positive count and an integer limit in --options"
     ),
-    "paged_search is not supported for POST point searches": (
-        "--max-records is not supported for POST point searches"
-    ),
-    "paged_search conflicts with offset_id": "--max-records conflicts with offset_id",
-    "paged_search conflicts with return_count": "--max-records conflicts with return_count",
-    "paged_search conflicts with return_parcels=False": (
-        "--max-records conflicts with return_parcels=false"
-    ),
-    "paged_search is incompatible with these query filters": (
-        "--max-records is incompatible with these query filters"
-    ),
+    PAGING_ERR_POST_POINT: "--max-records is not supported for POST point searches",
+    PAGING_ERR_OFFSET_ID_CONFLICT: "--max-records conflicts with offset_id",
+    PAGING_ERR_RETURN_COUNT: "--max-records conflicts with return_count",
+    PAGING_ERR_RETURN_PARCELS: "--max-records conflicts with return_parcels=false",
+    PAGING_ERR_INCOMPATIBLE_QUERY: "--max-records is incompatible with these query filters",
 }
 
 
@@ -316,7 +313,10 @@ def _paged_search(
     """Delegate CLI --max-records pagination to the SDK bounded pager."""
     limit = options.get("limit")
     if type(limit) is not int:
-        raise PagingError("paged_search requires positive integer max_records and limit")
+        raise PagingError(
+            "paged_search requires positive integer max_records and limit",
+            code=PAGING_ERR_INVALID_BOUNDS,
+        )
     return paged_search(
         client,
         command,
@@ -693,20 +693,14 @@ def main(argv: list[str] | None = None) -> int:
     except (RegridError, ValueError, TypeError, OSError, RecursionError) as exc:
         # SDK messages are sanitized; local messages may contain supplied option names/paths.
         generic = "Invalid input or output file"
-        if isinstance(exc, (RegridError, _PagingError, parcel_map.MapError, RecursionError)):
+        if isinstance(exc, (RegridError, PagingError, parcel_map.MapError, RecursionError)):
             message = _error_message(exc, os_error=generic, type_error=generic)
-            if isinstance(exc, PagingError):
-                message = _CLI_PAGING_MESSAGES.get(message, message)
+            if isinstance(exc, PagingError) and exc.code is not None:
+                message = _CLI_PAGING_MESSAGES.get(exc.code, message)
         else:
             message = generic
-        if isinstance(exc, (RegridError, _PagingError)) and progress.get("pages"):
-            partial = _paged_result(
-                progress["merged"],
-                progress["features"],
-                progress["pages"],
-                False,
-                on_note=_cli_paging_note,
-            )
+        if isinstance(exc, (RegridError, PagingError)) and progress.get("pages"):
+            partial = partial_paged_result(progress, on_note=_cli_paging_note)
             try:
                 text = json.dumps(partial, indent=2, ensure_ascii=False, allow_nan=False)
             except (ValueError, RecursionError):

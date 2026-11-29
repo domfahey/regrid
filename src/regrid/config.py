@@ -37,6 +37,8 @@ class ClientSettings(_StrictModel):
     @field_validator("base_url", "tiles_base_url")
     @classmethod
     def https_url(cls, value: str) -> str:
+        if any(ord(character) < 32 or ord(character) == 127 for character in value):
+            raise ValueError("Service URLs must be HTTPS without credentials, queries or fragments")
         try:
             url = httpx.URL(value)
         except httpx.InvalidURL:
@@ -50,7 +52,7 @@ class ClientSettings(_StrictModel):
             or url.fragment
             or url.username
             or url.password
-            or any(character in value for character in "?#")
+            or any(character in value for character in "?#\\")
             or any(character.isspace() for character in value)
             or "@" in urlsplit(value).netloc
         ):

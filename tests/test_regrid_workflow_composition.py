@@ -580,7 +580,7 @@ def test_new_workflow_and_reconcile_reject_deep_nesting_before_deepcopy(depth):
 def test_v11_upgrade_tighten_and_reconcile_avoid_dumps_and_redundant_validation(monkeypatch):
     doc = uncertain()
     counts = {"validate": 0, "dumps": 0}
-    real_validate = workflow._validate
+    real_validate = workflow.validate
     real_dumps = workflow.json.dumps
 
     def spy_validate(*args, **kwargs):
@@ -591,7 +591,7 @@ def test_v11_upgrade_tighten_and_reconcile_avoid_dumps_and_redundant_validation(
         counts["dumps"] += 1
         return real_dumps(*args, **kwargs)
 
-    monkeypatch.setattr(workflow, "_validate", spy_validate)
+    monkeypatch.setattr(workflow, "validate", spy_validate)
     monkeypatch.setattr(workflow.json, "dumps", spy_dumps)
 
     upgraded = workflow.upgrade_workflow(doc)
@@ -624,3 +624,85 @@ def test_v11_upgrade_tighten_and_reconcile_avoid_dumps_and_redundant_validation(
             )
     assert narrowed == before
     assert counts["dumps"] == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "action_state", "record_limit", "returned_records", "input_ids", "expected_pending"),
+    [
+        ("lookup", "success", 3, 2, ["input-000001"], ["input-000002"]),
+        ("lookup", "error", 3, 0, ["input-000001"], ["input-000002"]),
+        ("lookup", "error", 3, 1, ["input-000001"], ["input-000002"]),
+        ("diagnostic", "success", 0, 0, [], ["input-000001", "input-000002"]),
+        ("diagnostic", "error", 0, 0, [], ["input-000001", "input-000002"]),
+    ],
+)
+def test_attempt_ledger_kind_and_completion_matrix(
+    kind, action_state, record_limit, returned_records, input_ids, expected_pending
+):
+    doc = workflow.new_workflow(
+        "ledger-matrix",
+        [
+            {"address": "12 Example Ave", "parcel_id": None, "scope": None},
+            {"address": "14 Example Ave", "parcel_id": None, "scope": None},
+        ],
+        3,
+        5,
+        schema_version="1.1",
+    )
+    reserved = workflow.reserve_attempt(doc, input_ids, record_limit, kind=kind)
+    before = deepcopy(reserved)
+
+    settled = workflow.complete_attempt(reserved, "attempt-000001", action_state, returned_records)
+
+    assert reserved == before
+    assert settled["attempts"] == [
+        {
+            "attempt_id": "attempt-000001",
+            "input_ids": input_ids,
+            "state": action_state,
+            "record_limit": record_limit,
+            "returned_records": returned_records,
+            "kind": kind,
+        }
+    ]
+    assert settled["budget"] == {
+        "max_requests": 3,
+        "max_records": 5,
+        "attempted_requests": 1,
+        "returned_records": returned_records,
+        "uncertain_records": 0,
+    }
+    assert settled["results"] == before["results"]
+    assert workflow.pending_input_ids(settled) == expected_pending
+    workflow.validate(settled)
+
+
+def test_reconcile_attempt_rejects_sum_exceeding_json_int_limit():
+    doc = workflow.new_workflow(
+        "reconcile-overflow",
+        [
+            {"address": "12 Example Ave", "parcel_id": None, "scope": None},
+            {"address": "14 Example Ave", "parcel_id": None, "scope": None},
+        ],
+        2,
+        2,
+        schema_version="1.1",
+    )
+    doc = workflow.reserve_attempt(doc, ["input-000001"], 1)
+    doc = workflow.reserve_attempt(doc, ["input-000002"], 1)
+    doc = workflow.complete_attempt(doc, "attempt-000001", "success", 10**4300 - 1)
+    doc = workflow.complete_attempt(doc, "attempt-000002", "uncertain")
+    before = deepcopy(doc)
+    receipt = {
+        "provider": "Regrid",
+        "evidence_id": "receipt-overflow",
+        "retrieved_at": "2026-10-28T12:00:00Z",
+        "attempt_id": "attempt-000002",
+        "returned_records": 1,
+        "source_url": None,
+    }
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.reconcile_attempt(doc, "attempt-000002", receipt, evidence_verified=True)
+    assert doc == before

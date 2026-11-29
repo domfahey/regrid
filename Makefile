@@ -10,7 +10,7 @@ help:
 	@echo "lint          Check Python lint rules"
 	@echo "format        Format Python source and tests"
 	@echo "format-check  Check formatting without modifying files"
-	@echo "typecheck     Check SDK and CLI types (alias: type)"
+	@echo "typecheck     Check types across SDK, CLI, scripts, evals, and skill helpers (alias: type)"
 	@echo "test          Run mocked tests with a 95% overall and per-module line/branch coverage gate"
 	@echo "e2e           Run local HTTPS and CLI subprocess tests"
 	@echo "live          Explicit live Regrid smoke test (may incur one parcel charge)"
