@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from regrid import cli
+from regrid import cli, paging
 from regrid.client import RegridClient
 
 POINT = ["point", "--lat", "30", "--lon", "-90"]
@@ -981,7 +981,7 @@ def test_merge_ignores_key_on_later_pages_after_shape_mismatch(monkeypatch, caps
 
 def test_drop_trimmed_siblings_skips_kept_scan_when_nothing_trimmed(monkeypatch):
     calls = []
-    monkeypatch.setattr(cli.parcel_map, "feature_uuid", lambda f: calls.append(f) or "u1")
+    monkeypatch.setattr(paging, "_feature_uuid", lambda f: calls.append(f) or "u1")
     merged = {"buildings": {"type": "FeatureCollection", "features": [_building(["u1"])]}}
     cli._drop_trimmed_siblings(merged, [_uuid_feature(1, "u1")], [])
     assert calls == []
@@ -989,13 +989,13 @@ def test_drop_trimmed_siblings_skips_kept_scan_when_nothing_trimmed(monkeypatch)
 
 def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
     calls = []
-    real_identity = cli._identity
+    real_identity = paging._identity
 
     def counting_identity(item):
         calls.append(item)
         return real_identity(item)
 
-    monkeypatch.setattr(cli, "_identity", counting_identity)
+    monkeypatch.setattr(paging, "_identity", counting_identity)
     bodies = [
         _page([1, 2, 3, 4, 5], buildings=fc(["b1", "b2", "b3", "b4", "b5"])),
         _page([6, 7, 8, 9, 10], buildings=fc(["b5", "b6", "b7", "b8", "b9"])),
@@ -1011,13 +1011,13 @@ def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
 
 def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):
     trim_calls = []
-    real_drop = cli._drop_trimmed_siblings
+    real_drop = paging._drop_trimmed_siblings
 
     def spy_drop(merged, kept, trimmed):
         trim_calls.append((len(kept), len(trimmed)))
         return real_drop(merged, kept, trimmed)
 
-    monkeypatch.setattr(cli, "_drop_trimmed_siblings", spy_drop)
+    monkeypatch.setattr(paging, "_drop_trimmed_siblings", spy_drop)
     install(monkeypatch, [feats(1, 2), feats(3, 4)])
     progress = {}
     with RegridClient(

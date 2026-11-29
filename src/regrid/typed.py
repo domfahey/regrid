@@ -83,6 +83,26 @@ class TypedRegridClient:
         """Close the shared typed/raw HTTP transport."""
         self.raw.close()
 
+    @property
+    def request_count(self) -> int:
+        """Total HTTP requests initiated through the shared transport."""
+        return self.raw.request_count
+
+    @property
+    def base_url(self) -> str:
+        """Configured API base URL."""
+        return self.raw.base_url
+
+    @property
+    def tiles_base_url(self) -> str:
+        """Configured tileserver base URL."""
+        return self.raw.tiles_base_url
+
+    @property
+    def timeout(self) -> float:
+        """Configured request timeout in seconds."""
+        return self.raw.timeout
+
     def point(
         self,
         lat: float | None = None,

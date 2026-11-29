@@ -161,6 +161,39 @@ with RegridClient(os.environ["REGRID_TOKEN"]) as client:
 
 Keep APNs as strings to preserve leading zeros and alphanumeric identifiers. Check the public schema for field names and the API documentation for supported operators.
 
+### Opt-in bounded pagination
+
+Single-request methods (`point()`, `area()`, `query()`) never auto-paginate. When you explicitly want cursor-bounded pagination across multiple pages, use `paged_search` or `paged_search_typed`:
+
+```python
+import os
+from regrid import PagingError, RegridClient, TypedRegridClient, paged_search, paged_search_typed
+
+with RegridClient(os.environ["REGRID_TOKEN"]) as client:
+    progress: dict[str, object] = {}
+    result = paged_search(
+        client,
+        "point",
+        max_records=10,
+        limit=5,
+        args={"lat": 32.7767, "lon": -96.7970, "radius": 10},
+        progress=progress,
+    )
+    print(result["pages"], result["complete"], len(result["parcels"]["features"]))
+
+with TypedRegridClient(os.environ["REGRID_TOKEN"]) as typed_client:
+    typed_result = paged_search_typed(
+        typed_client,
+        "query",
+        max_records=10,
+        limit=5,
+        args={"fields": {"geoid": {"eq": "48113"}}},
+    )
+    print(typed_client.request_count, typed_result.parcels)
+```
+
+`paged_search` requires explicit keyword-only `max_records` and `limit` positive integers, starts at `offset_id=0` for ascending-ID cursor order, rejects `POST` `point` searches, `offset_id`, `return_count=True`, `return_parcels=False`, and incompatible `order` query filters (`PagingError`, a `ValueError`) before sending any request, and updates `progress` after each page so already-fetched pages remain accessible if a later page fails. Pass `on_note` to observe stopping or merge notes (silent by default).
+
 ## Typed responses with Pydantic v2
 
 Use `TypedRegridClient` for typed response attributes and validation at the API boundary:
@@ -187,7 +220,7 @@ with TypedRegridClient(os.environ["REGRID_TOKEN"]) as client:
     raw_usage = client.raw.usage()
 ```
 
-Both clients have the same endpoint arguments, including `validate_query()` for offline query and paging checks without sending a request. `TypedRegridClient` returns parcel/count, usage, metadata, schema, typeahead, report, temporary-token, TileJSON, and UTFGrid models. Import model types from `regrid.models`. The original `RegridClient` and the CLI continue returning unchanged JSON dictionaries; adopting typed responses is opt-in.
+Both clients have the same endpoint arguments, including `validate_query()` for offline query and paging checks without sending a request, and expose the same read-only `base_url`, `tiles_base_url`, `timeout`, and `request_count` properties. `TypedRegridClient` returns parcel/count, usage, metadata, schema, typeahead, report, temporary-token, TileJSON, and UTFGrid models. Import model types from `regrid.models`. The original `RegridClient` and the CLI continue returning unchanged JSON dictionaries; adopting typed responses is opt-in.
 
 Request validation uses strict types and endpoint-specific models with forbidden extra options. For example, `limit="5"`, `limit=True`, and `return_count="true"` are rejected rather than coerced. Numeric coordinate inputs must be finite and within range; APNs remain strings. Endpoint models are cached and reused. Invalid SDK inputs raise sanitized `ValueError` (some existing argument checks use `TypeError`).
 
@@ -250,7 +283,7 @@ UTFGrid discovery makes one metadata request and one grid request. Pass previous
 
 ## Cost and credentials
 
-The SDK client performs no automatic retries or pagination. The CLI's opt-in `--max-records` pages only up to a precomputed request cap and reports every request on stderr. Parcel retrieval can incur charges per returned record. Applications should enforce call and record budgets, use geographic restrictions for broad searches, and handle cursors explicitly where supported. Usage responses describe consumption, not a documented remaining account balance.
+The SDK client's single-request methods perform no automatic retries or pagination; explicit bounded pagination is available opt-in via `paged_search` / `paged_search_typed` (`regrid.paging`) and CLI `--max-records`, which page only up to a precomputed request cap. Parcel retrieval can incur charges per returned record. Applications should enforce call and record budgets, use geographic restrictions for broad searches, and handle cursors explicitly where supported. Usage responses describe consumption, not a documented remaining account balance.
 
 Premium dataset defaults depend on API behavior and account access. Set supported flags such as `return_zoning`, `return_matched_buildings`, `return_matched_addresses`, and `return_enhanced_ownership` explicitly when controlling returned datasets. The SDK sends `return_parcels=True` by default on endpoints supporting that option because the supplied specification has conflicting defaults; pass `return_parcels=False` explicitly when needed. These controls do not guarantee billing outcomes. Count-request billing and retrieval behavior require verification before relying on them as cost controls.
 
