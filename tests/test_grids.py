@@ -107,6 +107,9 @@ NOT_OBJECT = "UTFGrid metadata must be a TileJSON object"
         ({"grid": "http://tiles.regrid.com/{z}/{x}/{y}"}, UNSAFE),
         ({"grid": "https://tiles.regrid.com:8443/{z}/{x}/{y}"}, UNSAFE),
         ({"grid": "https://secret-marker@tiles.regrid.com/{z}/{x}/{y}"}, UNSAFE),
+        ({"grid": "https://@tiles.regrid.com/{z}/{x}/{y}"}, UNSAFE),
+        ({"grid": "https://:@tiles.regrid.com/{z}/{x}/{y}"}, UNSAFE),
+        ({"grid": "//:@tiles.regrid.com/{z}/{x}/{y}"}, UNSAFE),
         ({"grid": "https://tiles.regrid.com/{z}/{x}/{y}#secret-marker"}, UNSAFE),
         ({"grid": "https://tiles.regrid.com/{z}/{x}/{y}#"}, UNSAFE),
         ({"grid": "https://tiles.regrid.com/{z}/{x}/{y}/{unknown}"}, UNSAFE),
@@ -166,6 +169,20 @@ def test_grid_transport_errors_are_safe_and_not_retried(response, error):
             fetch_grid(client, 10, 0, 0, metadata={"grid": "/grid/{z}/{x}/{y}"})
     assert len(seen) == 1
     assert TOKEN not in str(caught.value)
+
+
+def test_path_at_symbol_allowed_in_netloc_check():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        assert str(request.url) == f"https://tiles.regrid.com/utf/10/0/1@2x.json?token={TOKEN}"
+        return httpx.Response(200, json=GRID)
+
+    metadata = {"grid": "https://tiles.regrid.com/utf/{z}/{x}/{y}@2x.json"}
+    with RegridClient(TOKEN, transport=httpx.MockTransport(handler)) as client:
+        assert fetch_grid(client, 10, 0, 1, metadata=metadata) == GRID
+    assert len(seen) == 1
 
 
 def test_null_grid_falls_back_to_grids_advertised_by_tilejson():

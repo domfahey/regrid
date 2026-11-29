@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, Protocol
-from urllib.parse import unquote, urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 
@@ -62,7 +62,8 @@ def _grid_request(
         raise ValueError("Unsafe UTFGrid endpoint in TileJSON")
     try:
         base = httpx.URL(base_url)
-        url = httpx.URL(urljoin(base_url.rstrip("/") + "/", template))
+        resolved = urljoin(base_url.rstrip("/") + "/", template)
+        url = httpx.URL(resolved)
     except (ValueError, httpx.InvalidURL):
         pass
     else:
@@ -73,6 +74,8 @@ def _grid_request(
             and not url.username
             and not url.password
             and not url.fragment
+            and "@" not in urlsplit(resolved).netloc
+            and "@" not in urlsplit(str(url)).netloc
         ):
             params: dict[str, Any] = {}
             for key, value in url.params.multi_items():
