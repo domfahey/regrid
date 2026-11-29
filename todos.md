@@ -12,51 +12,92 @@ features/polish (`P2`–`P3`).
 
 *No open P0 items.*
 
-### P1 — Map & host verification after `0.9.7` `map.py` hardening
+### P1 — Map & host verification after `map.py` hardening
 
-1. [ ] **Synthetic plain-browser map render check for `0.9.8`** *(zero API cost, unblocked)*:
+1. [ ] **Synthetic plain-browser map render check** *(zero API cost, unblocked; opt-in Playwright harness proposed in `docs/proposals/020-headless-map-qa-and-p2-commands.md`)*:
    render a synthetic US response + neighbours via `regrid map --neighbours` and confirm
    Leaflet, Esri imagery, outlines, info panel, attribution, and clean console in a local
-   browser. Unlike `0.9.4`–`0.9.6`, `0.9.7` modified `map.py` on the `render()` path
-   (`_load_json`, `_check_and_prune`, `_json_for_script`; unchanged in `0.9.8`), so the
-   `0.9.3` browser baseline no longer covers identical code.
+   browser (or approve the opt-in `@pytest.mark.browser` Playwright harness in Proposal 020).
+   Both `0.9.7` and the current `Unreleased` hardening (`_write_atomic_bytes`, `_csv_cell`,
+   `_check_and_prune_with_area`, `check_output_path`) touched `map.py`, so the `0.9.3`
+   browser baseline no longer covers identical code.
 2. [ ] **Real-host plugin & map checks** *(manual host apps; **authorization** for live lookup)*:
    verify plugin loading, MCP host connector auth, and `/regrid-research:address-map` once
    each in Claude Code, the Claude apps, and Cowork (confirming `unpkg.com` Leaflet and Esri
    imagery load under each host's CSP/sandbox), and record `verified` or `failed` in
    `plugins/regrid-research/evals/results/map-hosts-0.9.8.json` (all three hosts remain
    `not_run`). Direct Streamable HTTP `/mcp` transport (`GET /usage` + `POST /parcels/area`
-   `return_parcels=true`) and SDK `0.5.0` `make live` were verified on 2026-11-24; host UI
-   import and Cowork header support remain unverified.
+   `return_parcels=true`) and SDK `0.5.0` `make live` were verified on 2026-11-24, and
+   `make live-full` passed on 2026-11-25 and 2026-11-26; host UI import and Cowork header
+   support remain unverified.
 
-### P2 — Optional feature additions (when wanted)
+### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
 
-3. [ ] **`owner-portfolio` command** (**decision**):
+3. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
    count matching parcels first, then page results to CSV within an agreed budget.
    *Constraint:* `/parcels/owner` supports neither `return_count` nor `offset_id` paging, so
    this command must use `/parcels/query` with `fields[owner][ilike]` (queryable in
    `parcel_fields.json`) plus a geographic scope (`path` or `geojson`). Confirm whether
    substring matching via `/parcels/query` (`owner` is partially standardized) matches the
    intended workflow before building.
-4. [ ] **Offline field catalogs for non-parcel schemas**:
-   snapshot `/schemas/zoning` (26 fields), `/schemas/building` (19 fields), `/schemas/address`
-   (37 fields), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
-   so `fields.py` / `regrid fields` can answer addon field questions without spending a
-   `/schemas/*` request (4 public schema fetches at snapshot time; no parcel charges).
-5. [ ] **`county-freshness` command** (**decision**):
+4. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
+   fill verified metadata gaps across the 169 US parcel fields and snapshot `/schemas/zoning`
+   (26 fields), `/schemas/building` (19 fields), `/schemas/address` (36 fields observed live
+   2026-11-25/26), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
+   so `fields.py` / `regrid fields --schema ...` can answer addon field questions without
+   spending a `/schemas/*` request (4 public schema fetches at snapshot time; no parcel charges).
+5. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
    wrap county freshness lookup as a plugin command.
    *Constraint:* `/verse` is CLI-only (`regrid freshness`) and forbidden over MCP, while
    `plugins/regrid-research/commands/` ships in both Claude Code and Cowork archives. Decide
-   whether a Cowork-shared command is worth adding (offline-only via a user-supplied `/verse`
-   JSON on Cowork; `regrid freshness` on Claude Code).
+   between Option A (shared command with host branching), Option B (Claude Code-only packaging
+   in `build_claude_plugins.py`), or Option C (defer — `SKILL.md` + `cli.md` already pass
+   `freshness_mcp_only`).
+6. [ ] **Evaluate `x-regrid-token` header auth for Parcel API v2** (**authorization** + **decision** — see `docs/proposals/019-header-auth-parcel-api-v2.md`):
+   run the bounded 3-request zero-charge live probe (`GET /api/v2/usage`, `GET /api/v1/parcels?format=mvt`,
+   and `GET /api/v2/parcels/point?return_count=true`) with `x-regrid-token` header auth to
+   confirm Parcel API v2 and Tileserver v1 support, and pick Option A (default-on with
+   Tileserver fallback) vs Option B (opt-in `auth_mode="header"`).
 
 ### P3 — Optional directory polish
 
-6. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
+7. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
    add a square PNG (512–2048 px, <2 MB) at `plugins/regrid-research/.claude-plugin/icon.png`
    to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
 
 ## Recently completed
+
+- [x] **Improvement roadmap `001`–`020` Red-Green TDD implementation & Phase A spikes** (2026-11-29, `live_calls=0`, branch `feat/roadmap-001-020`):
+  implemented Plans `001`–`017` with strict Red-Green TDD and authored Phase A design proposals
+  for Spikes `018`–`020` (tracked in `plans/README.md` and `docs/proposals/`):
+  - Security & correctness (`001`–`003`, `005`–`010`): rejected lone UTF-8 surrogates and
+    sanitized `UnicodeError` in `RegridClient._send`; rejected empty userinfo delimiters in
+    UTFGrid TileJSON URLs; rejected `return_parcels=false` before billing in CLI/SDK paging;
+    hardened `workflow.py` bool/int equality, pre-`deepcopy` nesting, and atomic-write
+    fallbacks (`workflow.py` & `offline/map.py`); hardened `evals/run.py:packet()` and
+    `build_claude_plugins.py` against symlinks and nested secret/credential directories;
+    neutralized leading `\n` and whitespace-prefixed CSV formulas; ignored `<synthetic>`
+    placeholder models and preserved Windows env vars in discovery evals; hardened
+    `offline/fields.py` (`RecursionError`), `offline/freshness.py` (relative cache env),
+    `cli._run_fields` (`as_file()`), LF code generators, ISO calendar date validation,
+    `logging.disable` restoration in `live*.py`, and `check_module_coverage.py` thresholds.
+  - SDK/CLI architecture, perf, CI, DX & docs (`004`, `011`–`017`): added opt-in bounded SDK
+    pagination (`regrid.paging.paged_search`, `paged_search_typed`, `PagingError`),
+    `TypedRegridClient` read-only property parity (`request_count`, `base_url`,
+    `tiles_base_url`, `timeout`), and delegated CLI `_paged_search`; widened `mypy` to
+    `scripts/`, `evals/`, and `workflow.py`; eliminated quadratic JSON serialization and
+    decomposed `_validate()` in `workflow.py`; cached `SchemaResponse.field_definitions` and
+    eliminated redundant paging slicing, geometry JSON dumps, and map ring-area passes;
+    consolidated `check_output_path`, removed dead helpers, made `discovery.py` allowlist
+    dynamic, de-brittled plugin tests, and added `make sync`/`generate`/`plugin-build`/`eval-validate`;
+    raised minimum Python to `>=3.11`, added Python `3.14` + full non-e2e Windows CI +
+    SHA-pinned `astral-sh/setup-uv` caching; fixed stale `ll_last_refresh` and `README.md`
+    method signature docs with an automated `inspect.signature` check.
+- [x] **Per-module 95% coverage gate & live read-only smoke checks** (2026-11-25/26, PR #36, `d891122`):
+  enforced `>= 95%` combined line+branch coverage per module in `src/regrid/` via
+  `scripts/check_module_coverage.py`; verified `make e2e`, `make doctor`, authorized
+  `make live`, and authorized `make live-full` (26 requests, `PASS`, `/schemas/address`
+  returned 36 definitions).
 
 - [x] **P0 eval follow-up fixes & targeted Claude CLI retests** (2026-11-24, authorized,
   `live_calls=0`, Claude CLI `2.1.331`, retest model cost `$1.5228`):

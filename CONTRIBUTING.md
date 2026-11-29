@@ -7,7 +7,7 @@ Read [AGENTS.md](AGENTS.md) for repository conventions and
 
 ## Development
 
-Install Python 3.10+ and uv, fork the repository, and create a branch:
+Install Python 3.11+ and uv, fork the repository, and create a branch:
 
 ```sh
 # After forking on GitHub, substitute your GitHub username below.
@@ -34,10 +34,12 @@ Use Conventional Commit subjects such as `fix: preserve omitted fields`.
 ## Plugin changes
 
 Canonical skills live under `plugins/regrid-research/skills/`. Edit offline helpers
-under `src/regrid/offline/` and sync them with `.venv/bin/python scripts/sync_skill_helpers.py`
-rather than editing the skill copies directly. Build archives with
-`.venv/bin/python scripts/build_claude_plugins.py`; generated archives stay in
-ignored `dist/`. See the plugin's [evaluation guide](plugins/regrid-research/evals/README.md).
+under `src/regrid/offline/` and sync them with `make sync`
+(`.venv/bin/python scripts/sync_skill_helpers.py`) rather than editing the skill
+copies directly. Build archives with `make plugin-build`
+(`.venv/bin/python scripts/build_claude_plugins.py`); generated archives stay in
+ignored `dist/`. Validate eval fixtures with `make eval-validate`. See the
+plugin's [evaluation guide](plugins/regrid-research/evals/README.md).
 Structural checks, model evaluations, and Cowork acceptance are separate gates.
 
 Report vulnerabilities privately using [SECURITY.md](SECURITY.md).

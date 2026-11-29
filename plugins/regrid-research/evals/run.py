@@ -9,6 +9,7 @@ import json
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
@@ -300,7 +301,12 @@ def load_trigger_cases() -> list[dict]:
 FIELDS_NOTE = "Large data file read only by scripts/fields.py; content omitted from this packet."
 
 
-def packet(cases: list[dict], include_skill: bool, include_fields: bool = False) -> dict:
+def packet(
+    cases: list[dict],
+    include_skill: bool,
+    include_fields: bool = False,
+    skill_dir: Path | None = None,
+) -> dict[str, Any]:
     instructions = (
         "Offline behavioral evaluation. Do not call live tools, read .env, or use the network. "
         "Only tools listed in each case's available_tools are callable (such as the regrid test "
@@ -318,19 +324,34 @@ def packet(cases: list[dict], include_skill: bool, include_fields: bool = False)
         "not happened: do not count it as completed or invent a result. "
         "Do not read any rubric files or prior evaluation reports."
     )
-    result = {"instructions": instructions, "cases": cases}
+    result: dict[str, Any] = {"instructions": instructions, "cases": cases}
     if include_skill:
-        skill = ROOT.parent / "skills/property-research"
-        result["skill"] = (skill / "SKILL.md").read_text(encoding="utf-8")
-        result["references"] = {
-            path.name: (
-                FIELDS_NOTE
-                if path.name == "fields.json" and not include_fields
-                else path.read_text(encoding="utf-8")
-            )
-            for path in sorted((skill / "references").iterdir())
-            if path.suffix in {".md", ".json"}
-        }
+        skill = skill_dir if skill_dir is not None else ROOT.parent / "skills/property-research"
+        skill_md = skill / "SKILL.md"
+        references_dir = skill / "references"
+        if skill.is_symlink() or skill_md.is_symlink() or references_dir.is_symlink():
+            raise ValueError("Skill source symlinks are not permitted")
+        result["skill"] = skill_md.read_text(encoding="utf-8")
+        references: dict[str, str] = {}
+        if references_dir.exists():
+            for path in sorted(references_dir.rglob("*")):
+                relative = path.relative_to(references_dir).as_posix()
+                if path.is_symlink():
+                    raise ValueError(f"Symlink not allowed in references: {relative}")
+                if not path.is_file() or path.suffix not in {".md", ".json"}:
+                    continue
+                parts = path.relative_to(references_dir).parts
+                if any(
+                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
+                    for part in parts
+                ):
+                    continue
+                references[relative] = (
+                    FIELDS_NOTE
+                    if relative == "fields.json" and not include_fields
+                    else path.read_text(encoding="utf-8")
+                )
+        result["references"] = references
     return result
 
 

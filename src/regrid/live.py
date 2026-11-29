@@ -1,4 +1,4 @@
-"""Explicit, bounded live-service smoke test; never imported by ordinary checks."""
+"""Explicit, bounded live-service smoke test; ordinary checks exercise this module only with mocked transports."""
 
 from __future__ import annotations
 
@@ -101,6 +101,7 @@ def main() -> int:
         print("NOT RUN: set REGRID_TOKEN in your environment")
         return 2
     # HTTPX logging can reveal query-string credentials. Suppress it for this process.
+    previous_level = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
         with RegridClient(token, max_limit=1, default_limit=1) as client:
@@ -108,6 +109,8 @@ def main() -> int:
     except Exception:
         print("FAIL live smoke test initialization")
         return 1
+    finally:
+        logging.disable(previous_level)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from regrid import cli
+from regrid import cli, paging
 from regrid.client import RegridClient
 
 POINT = ["point", "--lat", "30", "--lon", "-90"]
@@ -382,6 +382,31 @@ def test_return_count_with_max_records_rejected(monkeypatch, capsys):
     assert "requests made: 0" in err
 
 
+@pytest.mark.parametrize("command", ["point", "area", "query"])
+def test_return_parcels_false_with_max_records_rejected(monkeypatch, capsys, command):
+    seen = install(monkeypatch, [feats(1, 2)])
+    geo = '{"type":"Point","coordinates":[1,2]}'
+    extra = {
+        "point": POINT,
+        "area": ["area", "--geojson", geo],
+        "query": ["query", "--fields", '{"geoid":{"eq":"48113"}}'],
+    }[command]
+    opts = '{"limit":2,"return_parcels":false}'
+    assert cli.main([*extra, "--max-records", "4", "--options", opts]) == 1
+    err = capsys.readouterr().err
+    assert seen == [] and err.count("regrid: requests made:") == 1
+    assert "--max-records conflicts with return_parcels=false" in err
+    assert "requests made: 0" in err
+
+
+def test_return_parcels_true_with_max_records_allowed(monkeypatch, capsys):
+    seen = install(monkeypatch, [feats(1, 2)])
+    opts = '{"limit":2,"return_parcels":true}'
+    assert cli.main([*POINT, "--max-records", "4", "--options", opts]) == 0
+    capsys.readouterr()
+    assert len(seen) == 2 and seen[0].url.params["return_parcels"] == "true"
+
+
 def test_paging_option_with_max_records_rejected(monkeypatch, capsys):
     seen = install(monkeypatch, [feats(1, 2)])
     argv = ["query", "--fields", '{"geoid":{"eq":"48113"}}']
@@ -726,7 +751,7 @@ def test_building_ll_uuids_list_links_siblings(monkeypatch, capsys):
 
 def test_extend_new_skips_duplicates_within_incoming_page():
     current = [{"id": 1}]
-    cli._extend_new(current, [{"id": 1}, {"id": 2}, {"id": 2}, {"id": 3}])
+    paging._extend_new(current, [{"id": 1}, {"id": 2}, {"id": 2}, {"id": 3}])
     assert current == [{"id": 1}, {"id": 2}, {"id": 3}]
 
 
@@ -758,7 +783,7 @@ def test_first_page_is_deduplicated_like_later_pages(monkeypatch, capsys):
 
 def test_later_pages_keep_repeated_non_dict_items():
     current = ["a"]
-    cli._extend_new(current, ["a", "b", {"id": 1}, {"id": 1}])
+    paging._extend_new(current, ["a", "b", {"id": 1}, {"id": 1}])
     assert current == ["a", "a", "b", {"id": 1}]
 
 
@@ -768,7 +793,7 @@ def _building(uuid_list):
 
 def _trim_siblings(buildings, kept, trimmed):
     merged = {"buildings": {"type": "FeatureCollection", "features": list(buildings)}}
-    cli._drop_trimmed_siblings(merged, kept, trimmed)
+    paging._drop_trimmed_siblings(merged, kept, trimmed)
     return merged["buildings"]["features"]
 
 
@@ -956,21 +981,21 @@ def test_merge_ignores_key_on_later_pages_after_shape_mismatch(monkeypatch, caps
 
 def test_drop_trimmed_siblings_skips_kept_scan_when_nothing_trimmed(monkeypatch):
     calls = []
-    monkeypatch.setattr(cli.parcel_map, "feature_uuid", lambda f: calls.append(f) or "u1")
+    monkeypatch.setattr(paging, "_feature_uuid", lambda f: calls.append(f) or "u1")
     merged = {"buildings": {"type": "FeatureCollection", "features": [_building(["u1"])]}}
-    cli._drop_trimmed_siblings(merged, [_uuid_feature(1, "u1")], [])
+    paging._drop_trimmed_siblings(merged, [_uuid_feature(1, "u1")], [])
     assert calls == []
 
 
 def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
     calls = []
-    real_identity = cli._identity
+    real_identity = paging._identity
 
     def counting_identity(item):
         calls.append(item)
         return real_identity(item)
 
-    monkeypatch.setattr(cli, "_identity", counting_identity)
+    monkeypatch.setattr(paging, "_identity", counting_identity)
     bodies = [
         _page([1, 2, 3, 4, 5], buildings=fc(["b1", "b2", "b3", "b4", "b5"])),
         _page([6, 7, 8, 9, 10], buildings=fc(["b5", "b6", "b7", "b8", "b9"])),
@@ -982,3 +1007,64 @@ def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
     data = json.loads(capsys.readouterr().out)
     assert len(data["buildings"]["features"]) == 17
     assert len(calls) == 40
+
+
+def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):
+    trim_calls = []
+    real_drop = paging._drop_trimmed_siblings
+
+    def spy_drop(merged, kept, trimmed):
+        trim_calls.append((len(kept), len(trimmed)))
+        return real_drop(merged, kept, trimmed)
+
+    monkeypatch.setattr(paging, "_drop_trimmed_siblings", spy_drop)
+    install(monkeypatch, [feats(1, 2), feats(3, 4)])
+    progress = {}
+    with RegridClient(
+        token="secret",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": feats(1, 2)
+                        if r.url.params["offset_id"] == "0"
+                        else feats(3, 4),
+                    }
+                },
+            )
+        ),
+    ) as client:
+        result = cli._paged_search(
+            client, "point", {"lat": 30.0, "lon": -90.0}, {"limit": 2}, 4, progress
+        )
+    assert trim_calls == []
+    assert [f["id"] for f in result["parcels"]["features"]] == [1, 2, 3, 4]
+    assert progress["features"] == result["parcels"]["features"]
+    assert progress["features"] is not result["parcels"]["features"]
+
+    trim_calls.clear()
+    progress_over = {}
+    with RegridClient(
+        token="secret",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": feats(1, 2)
+                        if r.url.params["offset_id"] == "0"
+                        else feats(3, 4, 5),
+                    }
+                },
+            )
+        ),
+    ) as client:
+        trimmed_result = cli._paged_search(
+            client, "point", {"lat": 30.0, "lon": -90.0}, {"limit": 2}, 4, progress_over
+        )
+    assert trim_calls == [(4, 1)]
+    assert [f["id"] for f in trimmed_result["parcels"]["features"]] == [1, 2, 3, 4]
+    assert len(progress_over["features"]) == 4

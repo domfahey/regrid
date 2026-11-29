@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -556,7 +557,7 @@ def test_upgrade_workflow_on_1_1_validates_once(monkeypatch):
 
 def _spy_validation_and_dumps(monkeypatch):
     counts = {"validate": 0, "dumps": 0}
-    real_validate = workflow._validate
+    real_validate = workflow.validate
     real_dumps = workflow.json.dumps
 
     def spy_validate(*args, **kwargs):
@@ -567,29 +568,43 @@ def _spy_validation_and_dumps(monkeypatch):
         counts["dumps"] += 1
         return real_dumps(*args, **kwargs)
 
-    monkeypatch.setattr(workflow, "_validate", spy_validate)
+    monkeypatch.setattr(workflow, "validate", spy_validate)
     monkeypatch.setattr(workflow.json, "dumps", spy_dumps)
     return counts
 
 
-def test_reserve_attempt_validates_twice(monkeypatch):
+def test_reserve_attempt_validates_once_without_dumps(monkeypatch):
     doc = state()
     counts = _spy_validation_and_dumps(monkeypatch)
     workflow.reserve_attempt(doc, ["input-000001"], 1)
-    assert counts["validate"] == 2
-    assert counts["dumps"] == 2
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
 
 
-def test_reuse_result_validates_twice(monkeypatch):
-    doc = workflow.new_workflow("supplied", [request(), request()], 1, 1)
-    doc = workflow.set_result(doc, success(doc["results"][0]))
+def test_complete_attempt_validates_once_without_dumps(monkeypatch):
+    doc = workflow.reserve_attempt(state(), ["input-000001"], 1)
     counts = _spy_validation_and_dumps(monkeypatch)
+    workflow.complete_attempt(doc, "attempt-000001", "success", 1)
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+
+def test_set_result_and_reuse_result_validate_once_without_dumps(monkeypatch):
+    doc = workflow.new_workflow("supplied", [request(), request()], 1, 1)
+    row = success(doc["results"][0])
+    counts = _spy_validation_and_dumps(monkeypatch)
+    doc = workflow.set_result(doc, row)
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+    counts["validate"] = 0
+    counts["dumps"] = 0
     workflow.reuse_result(doc, "input-000001", "input-000002")
-    assert counts["validate"] == 2
-    assert counts["dumps"] == 2
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
 
 
-def test_reconcile_attempt_dumps_twice(monkeypatch):
+def test_reconcile_attempt_validates_once_without_dumps(monkeypatch):
     doc = workflow.upgrade_workflow(
         workflow.complete_attempt(
             workflow.reserve_attempt(state(), ["input-000001"], 1),
@@ -607,8 +622,124 @@ def test_reconcile_attempt_dumps_twice(monkeypatch):
     }
     counts = _spy_validation_and_dumps(monkeypatch)
     workflow.reconcile_attempt(doc, "attempt-000001", proof, evidence_verified=True)
-    assert counts["validate"] == 3
-    assert counts["dumps"] == 2
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+
+def test_load_and_cli_validate_do_not_dump_json(tmp_path, monkeypatch, capsys):
+    expected = state()
+    path = tmp_path / "checkpoint.json"
+    workflow.save_checkpoint(expected, path, requested=True)
+    counts = _spy_validation_and_dumps(monkeypatch)
+    loaded = workflow.load_checkpoint(path)
+    assert loaded == expected
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+    counts["validate"] = 0
+    counts["dumps"] = 0
+    code, output = run_cli(monkeypatch, capsys, "validate", path)
+    assert code == 0 and "Valid handoff/checkpoint" in output
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+
+def test_batch_workflow_does_not_serialize_json_until_save_checkpoint(tmp_path, monkeypatch):
+    n = 100
+    requests = [request(f"{i} Example Ave") for i in range(n)]
+    counts = _spy_validation_and_dumps(monkeypatch)
+
+    doc = workflow.new_workflow("batch-100", requests, n, n)
+    for i in range(n):
+        input_id = f"input-{i + 1:06}"
+        doc = workflow.reserve_attempt(doc, [input_id], 1)
+        doc = workflow.complete_attempt(doc, f"attempt-{i + 1:06}", "success", 1)
+        row = success(doc["results"][i])
+        row["candidates"][0]["provenance"]["evidence_id"] = f"e-{i + 1}"
+        doc = workflow.set_result(doc, row)
+
+    workflow.validate(doc)
+    assert counts["dumps"] == 0
+    assert workflow.pending_input_ids(doc) == []
+
+    dest = tmp_path / "batch.json"
+    workflow.save_checkpoint(doc, dest, requested=True)
+    assert counts["dumps"] == 1
+    assert workflow.load_checkpoint(dest) == doc
+    assert counts["dumps"] == 1
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        object(),
+        {1, 2},
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        {1: "x"},
+        "\ud800",
+        {"\ud800": "x"},
+    ],
+)
+def test_non_json_values_rejected_without_calling_dumps(monkeypatch, bad_value):
+    doc = workflow.new_workflow("non-json", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"bad": bad_value}
+
+    counts = _spy_validation_and_dumps(monkeypatch)
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.set_result(doc, row)
+    assert counts["dumps"] == 0
+
+    doc["results"][0] = row
+    counts["dumps"] = 0
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.validate(doc)
+    assert counts["dumps"] == 0
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_load_checkpoint_rejects_non_finite_json_without_dumps(tmp_path, monkeypatch, constant):
+    doc = workflow.set_result(state(), success(state()["results"][0]))
+    doc["results"][0]["candidates"][0]["facts"] = {"num": "__CONST__"}
+    path = tmp_path / "nonfinite.json"
+    path.write_text(json.dumps(doc).replace('"__CONST__"', constant, 1), encoding="utf-8")
+
+    counts = _spy_validation_and_dumps(monkeypatch)
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.load_checkpoint(path)
+    assert counts["dumps"] == 0
+
+
+def test_json_compatible_edge_types_accepted_and_saved(tmp_path):
+    from enum import IntEnum
+
+    class Code(IntEnum):
+        ONE = 1
+
+    class SubFloat(float):
+        pass
+
+    doc = workflow.new_workflow("edge-json", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {
+        "tuple_val": ("a", [1, True, None]),
+        "enum_val": Code.ONE,
+        "float_sub": SubFloat(2.5),
+    }
+    doc = workflow.set_result(doc, row)
+    workflow.validate(doc)
+    dest = tmp_path / "edge.json"
+    workflow.save_checkpoint(doc, dest, requested=True)
+    loaded = workflow.load_checkpoint(dest)
+    assert loaded["results"][0]["candidates"][0]["facts"]["tuple_val"] == ["a", [1, True, None]]
 
 
 def test_save_checkpoint_dumps_once(tmp_path, monkeypatch):
@@ -628,3 +759,521 @@ def test_cli_save_validates_and_dumps_once(tmp_path, monkeypatch, capsys):
     assert code == 0 and "Saved checkpoint" in output
     assert counts["validate"] == 1
     assert counts["dumps"] == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test")
+@pytest.mark.parametrize("replace", [False, True])
+def test_save_checkpoint_and_cli_refuse_symlink_destination(tmp_path, monkeypatch, capsys, replace):
+    target = tmp_path / "target.json"
+    target.write_text("do-not-overwrite", encoding="utf-8")
+    link = tmp_path / "checkpoint-link.json"
+    link.symlink_to(target)
+
+    doc = state()
+    with pytest.raises(workflow.ValidationError, match="symlink"):
+        workflow.save_checkpoint(doc, link, requested=True, replace=replace)
+    assert target.read_text(encoding="utf-8") == "do-not-overwrite"
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(doc), encoding="utf-8")
+    args = ["save", source, link, *(["--replace"] if replace else [])]
+    code, output = run_cli(monkeypatch, capsys, *args)
+    assert code == 1
+    assert "Cannot save checkpoint:" in output
+    assert "symlink" in output
+    assert target.read_text(encoding="utf-8") == "do-not-overwrite"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test")
+def test_save_checkpoint_refuses_dangling_symlink_destination(tmp_path, monkeypatch, capsys):
+    target = tmp_path / "missing-target.json"
+    link = tmp_path / "dangling-link.json"
+    link.symlink_to(target)
+
+    doc = state()
+    with pytest.raises(workflow.ValidationError, match="symlink"):
+        workflow.save_checkpoint(doc, link, requested=True, replace=True)
+    assert not target.exists()
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(doc), encoding="utf-8")
+    code, output = run_cli(monkeypatch, capsys, "save", source, link, "--replace")
+    assert code == 1
+    assert "Cannot save checkpoint:" in output
+    assert "symlink" in output
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("error_value", "message"),
+    [
+        (None, r"results\[0\]: Invalid error fields"),
+        ({"category": "rate_limit", "message": "429"}, r"results\[0\]: Invalid error fields"),
+        (
+            {
+                "category": "rate_limit",
+                "message": "429",
+                "outcome_uncertain": False,
+                "extra": 1,
+            },
+            r"results\[0\]: Invalid error fields",
+        ),
+        (
+            {"category": "   ", "message": "429", "outcome_uncertain": False},
+            r"results\[0\]: Missing error details",
+        ),
+        (
+            {"category": "rate_limit", "message": "", "outcome_uncertain": False},
+            r"results\[0\]: Missing error details",
+        ),
+        (
+            {"category": "rate_limit", "message": "429", "outcome_uncertain": 1},
+            r"results\[0\]: Missing error details",
+        ),
+        (
+            {"category": "rate_limit", "message": "429", "outcome_uncertain": "false"},
+            r"results\[0\]: Missing error details",
+        ),
+    ],
+)
+def test_error_row_rejects_malformed_error_objects(error_value, message):
+    doc = state()
+    doc["results"][0].update(lookup_status="error", match_status="not_assessed", error=error_value)
+    with pytest.raises(workflow.ValidationError, match=message):
+        workflow.validate(doc)
+
+
+def test_valid_error_row_passes_and_non_error_rows_reject_error_object():
+    valid_error = {
+        "category": "rate_limit",
+        "message": "Upstream returned 429",
+        "outcome_uncertain": False,
+    }
+    doc = state()
+    doc["results"][0].update(lookup_status="error", match_status="not_assessed", error=valid_error)
+    workflow.validate(doc)
+
+    not_attempted = state()
+    not_attempted["results"][0]["error"] = valid_error
+    with pytest.raises(
+        workflow.ValidationError, match=r"results\[0\]: Error details conflict with lookup status"
+    ):
+        workflow.validate(not_attempted)
+
+    succeeded = workflow.set_result(state(), success(state()["results"][0]))
+    succeeded["results"][0]["error"] = valid_error
+    with pytest.raises(
+        workflow.ValidationError, match=r"results\[0\]: Error details conflict with lookup status"
+    ):
+        workflow.validate(succeeded)
+
+
+def test_reuse_result_error_guards():
+    base = workflow.new_workflow("reuse-guards", [request(), request()], 2, 2)
+    with pytest.raises(workflow.ValidationError, match="Unknown input ID"):
+        workflow.reuse_result(base, "missing-src", "input-000002")
+
+    with_success = workflow.set_result(base, success(base["results"][0]))
+    with pytest.raises(workflow.ValidationError, match="Unknown input ID"):
+        workflow.reuse_result(with_success, "input-000001", "missing-dst")
+
+    with pytest.raises(workflow.ValidationError, match="Only successful evidence can be reused"):
+        workflow.reuse_result(base, "input-000001", "input-000002")
+
+    errored = deepcopy(base)
+    errored["results"][0].update(
+        lookup_status="error",
+        match_status="not_assessed",
+        error={"category": "timeout", "message": "timed out", "outcome_uncertain": True},
+    )
+    with pytest.raises(workflow.ValidationError, match="Only successful evidence can be reused"):
+        workflow.reuse_result(errored, "input-000001", "input-000002")
+
+    reserved = workflow.reserve_attempt(with_success, ["input-000002"], 1)
+    with pytest.raises(workflow.ValidationError, match="Target already attempted or resolved"):
+        workflow.reuse_result(reserved, "input-000001", "input-000002")
+
+    with pytest.raises(workflow.ValidationError, match="Target already attempted or resolved"):
+        workflow.reuse_result(with_success, "input-000001", "input-000001")
+
+
+def test_cli_unicode_missing_and_unwritable_save_error_exits(tmp_path, monkeypatch, capsys):
+    bad_utf8 = tmp_path / "secret-bad.json"
+    bad_utf8.write_bytes(b"\xff\xfe\x00\x00")
+    code, output = run_cli(monkeypatch, capsys, "validate", bad_utf8)
+    assert code == 1
+    assert "Malformed JSON encoding" in output
+    assert "secret-bad" not in output
+
+    missing = tmp_path / "secret-missing.json"
+    code, output = run_cli(monkeypatch, capsys, "pending", missing)
+    assert code == 1
+    assert "Cannot read input" in output
+    assert "secret-missing" not in output
+
+    source = tmp_path / "valid.json"
+    source.write_text(json.dumps(state()), encoding="utf-8")
+    nonexistent_parent = tmp_path / "no-such-dir" / "checkpoint.json"
+    code, output = run_cli(monkeypatch, capsys, "save", source, nonexistent_parent)
+    assert code == 1
+    assert "Cannot write checkpoint" in output
+    assert "no-such-dir" not in output
+
+
+@pytest.mark.parametrize(("old_val", "new_val"), [(1, True), (0, False), (True, 1), (False, 0)])
+def test_validate_and_set_result_reject_bool_int_candidate_mismatches(old_val, new_val):
+    doc = workflow.new_workflow("bool-int", [request()], 1, 1)
+    base_row = success(doc["results"][0])
+    base_row["candidates"][0]["facts"] = {"active": old_val}
+    doc = workflow.set_result(doc, base_row)
+
+    # Same source observation with bool vs int in facts must fail validate().
+    conflicting_doc = deepcopy(doc)
+    duplicate = deepcopy(base_row["candidates"][0])
+    duplicate["facts"] = {"active": new_val}
+    conflicting_doc["results"][0]["candidates"].append(duplicate)
+    with pytest.raises(
+        workflow.ValidationError, match="Conflicting snapshots share one source observation"
+    ):
+        workflow.validate(conflicting_doc)
+
+    # set_result() must not accept mutating candidate facts from int to bool (or vice versa).
+    mutated_row = deepcopy(base_row)
+    mutated_row["candidates"][0]["facts"] = {"active": new_val}
+    with pytest.raises(
+        workflow.ValidationError, match="Cannot discard existing candidate evidence"
+    ):
+        workflow.set_result(doc, mutated_row)
+
+
+def _nested_list(depth: int):
+    value: object = "leaf"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def _nested_tuple(depth: int):
+    value: object = "leaf"
+    for _ in range(depth):
+        value = (value,)
+    return value
+
+
+@pytest.mark.parametrize("depth", [150, 1500])
+def test_set_result_rejects_deeply_nested_row_before_deepcopy(depth):
+    doc = workflow.new_workflow("deep-row", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"nested": _nested_list(depth)}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.set_result(doc, row)
+
+
+def test_tuple_nesting_over_limit_rejected_everywhere(tmp_path):
+    doc = workflow.new_workflow("deep-tuple", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"nested": _nested_tuple(150)}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.set_result(doc, row)
+    doc["results"][0] = row
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.validate(doc)
+    dest = tmp_path / "tuple.json"
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.save_checkpoint(doc, dest, requested=True)
+    assert not dest.exists()
+
+
+def test_load_checkpoint_rejects_recursion_depth_json_with_validation_error(tmp_path, monkeypatch):
+    doc = state()
+    doc["results"][0] = success(doc["results"][0])
+    doc["results"][0]["candidates"][0]["facts"] = {"nested": "__DEEP__"}
+    path = tmp_path / "deep.json"
+    depth = 1500
+    nested_json = "[" * depth + '"leaf"' + "]" * depth
+    path.write_text(json.dumps(doc).replace('"__DEEP__"', nested_json, 1), encoding="utf-8")
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.load_checkpoint(path)
+
+    # On Python versions/parsers where json.load() raises RecursionError directly,
+    # load_checkpoint() must still convert it to ValidationError.
+    def boom(_stream, **_kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(workflow.json, "load", boom)
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.load_checkpoint(path)
+
+
+def test_save_checkpoint_fallback_cleans_up_on_write_failure_and_fsyncs_on_success(
+    tmp_path, monkeypatch
+):
+    import errno
+
+    def exdev_link(src, dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(workflow.os, "link", exdev_link)
+    real_open = os.open
+    real_fdopen = os.fdopen
+    real_fsync = os.fsync
+
+    # 1. Write failure after os.open/os.fdopen must remove partial dest and temp file.
+    dest_fail = tmp_path / "fail.json"
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            self._inner.write(b"partial")
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def fdopen_failing(fd, mode="r", *args, **kwargs):
+        handle = real_fdopen(fd, mode, *args, **kwargs)
+        if mode == "wb" and dest_fail.exists():
+            return FailingHandle(handle)
+        return handle
+
+    monkeypatch.setattr(workflow.os, "fdopen", fdopen_failing)
+    with pytest.raises(OSError, match="no space"):
+        workflow.save_checkpoint(state(), dest_fail, requested=True)
+    assert not dest_fail.exists()
+    assert list(tmp_path.iterdir()) == []
+
+    # 2. Write success must unlink temp file BEFORE os.open(..., 0o600) and call os.fsync.
+    monkeypatch.setattr(workflow.os, "fdopen", real_fdopen)
+    dest_ok = tmp_path / "ok.json"
+    fsync_calls = 0
+    temp_files_at_open = []
+    open_modes = []
+
+    def spy_fsync(fd):
+        nonlocal fsync_calls
+        fsync_calls += 1
+        return real_fsync(fd)
+
+    def open_recording(file, flags, mode=0o777, *args, **kwargs):
+        if Path(file) == dest_ok:
+            open_modes.append(mode)
+            temp_files_at_open.extend(
+                p.name for p in tmp_path.iterdir() if p.name.startswith(".regrid-checkpoint-")
+            )
+        return real_open(file, flags, mode, *args, **kwargs)
+
+    monkeypatch.setattr(workflow.os, "fsync", spy_fsync)
+    monkeypatch.setattr(workflow.os, "open", open_recording)
+    doc = state()
+    workflow.save_checkpoint(doc, dest_ok, requested=True)
+    assert temp_files_at_open == []
+    assert open_modes == [0o600]
+    assert fsync_calls == 2  # once for NamedTemporaryFile, once for fallback handle
+    assert workflow.load_checkpoint(dest_ok) == doc
+    assert list(tmp_path.iterdir()) == [dest_ok]
+
+    # 3. FileExistsError during os.open(..., O_CREAT | O_EXCL) must preserve pre-existing destination.
+    dest_ok.write_bytes(b"existing-checkpoint")
+    with pytest.raises(FileExistsError):
+        workflow.save_checkpoint(doc, dest_ok, requested=True)
+    assert dest_ok.read_bytes() == b"existing-checkpoint"
+
+
+@pytest.mark.parametrize("depth", [94])
+def test_set_result_and_validate_accept_max_nesting_boundary(depth):
+    doc = workflow.new_workflow("boundary-ok", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"nested": _nested_list(depth)}
+    updated = workflow.set_result(doc, row)
+    workflow.validate(updated)
+
+
+@pytest.mark.parametrize("depth", [95, 96])
+def test_set_result_rejects_nesting_that_would_exceed_document_limit(depth):
+    doc = workflow.new_workflow("boundary-fail", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"nested": _nested_list(depth)}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.set_result(doc, row)
+
+
+def test_oversized_int_rejected_in_new_validate_set_result_and_save(tmp_path, monkeypatch):
+    huge = 10**5000
+    msg = r"^\$: Handoff must contain finite JSON values$"
+
+    with pytest.raises(workflow.ValidationError, match=msg):
+        workflow.new_workflow("huge-budget", [request()], huge, 1)
+
+    doc = workflow.new_workflow("huge-fact", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"huge": huge}
+    with pytest.raises(workflow.ValidationError, match=msg):
+        workflow.set_result(doc, row)
+
+    doc["results"][0] = row
+    with pytest.raises(workflow.ValidationError, match=msg):
+        workflow.validate(doc)
+
+    dest = tmp_path / "huge.json"
+    with pytest.raises(workflow.ValidationError, match=msg):
+        workflow.save_checkpoint(doc, dest, requested=True)
+    assert not dest.exists()
+
+    # Even if json.dumps fails directly during serialization, save_checkpoint wraps ValueError.
+    def boom_dumps(*_args, **_kwargs):
+        raise ValueError("Exceeds the limit")
+
+    monkeypatch.setattr(workflow.json, "dumps", boom_dumps)
+    with pytest.raises(workflow.ValidationError, match=msg):
+        workflow.save_checkpoint(state(), dest, requested=True)
+    assert not dest.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file mode test")
+def test_save_checkpoint_fallback_uses_owner_only_permissions(tmp_path, monkeypatch):
+    import errno
+    import stat
+
+    def unsupported_link(src, dst):
+        raise OSError(errno.ENOTSUP, "hard links not supported")
+
+    monkeypatch.setattr(workflow.os, "link", unsupported_link)
+    dest = tmp_path / "fallback.json"
+    workflow.save_checkpoint(state(), dest, requested=True)
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+
+
+def test_save_checkpoint_fallback_suppresses_secondary_unlink_error(tmp_path, monkeypatch):
+    import errno
+
+    def exdev_link(src, dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(workflow.os, "link", exdev_link)
+    dest = tmp_path / "fail.json"
+    real_fdopen = os.fdopen
+    real_unlink = Path.unlink
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def fdopen_failing(fd, mode="r", *args, **kwargs):
+        handle = real_fdopen(fd, mode, *args, **kwargs)
+        if mode == "wb" and dest.exists():
+            return FailingHandle(handle)
+        return handle
+
+    def failing_unlink(self, *args, **kwargs):
+        if self == dest:
+            raise OSError(errno.EIO, "unlink failed")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(workflow.os, "fdopen", fdopen_failing)
+    monkeypatch.setattr(Path, "unlink", failing_unlink)
+    with pytest.raises(OSError, match="no space"):
+        workflow.save_checkpoint(state(), dest, requested=True)
+
+
+def test_set_result_large_multi_candidate_preserves_strictness_and_handles_malformed():
+    doc = workflow.new_workflow("multi-cand", [request()], 1, 1)
+    base_row = success(doc["results"][0])
+    base_cand = base_row["candidates"][0]
+    candidates = []
+    for i in range(260):
+        cand = deepcopy(base_cand)
+        cand["parcel_id"] = f"TEST-{i}"
+        cand["facts"] = {"recorded_owner": f"Owner {i}", "active": 1 if i == 0 else False}
+        candidates.append(cand)
+    base_row["candidates"] = candidates
+    base_row["match_status"] = "ambiguous"
+    doc = workflow.set_result(doc, base_row)
+
+    # Appending an additional candidate preserves all 260 efficiently.
+    added_row = deepcopy(doc["results"][0])
+    extra = deepcopy(base_cand)
+    extra["parcel_id"] = "TEST-260"
+    extra["facts"] = {"recorded_owner": "Owner 260", "active": False}
+    added_row["candidates"].append(extra)
+    updated = workflow.set_result(doc, added_row)
+    assert len(updated["results"][0]["candidates"]) == 261
+
+    # Bool vs int strictness preserved at scale.
+    bool_flipped = deepcopy(added_row)
+    bool_flipped["candidates"][0]["facts"]["active"] = True
+    with pytest.raises(
+        workflow.ValidationError, match="Cannot discard existing candidate evidence"
+    ):
+        workflow.set_result(doc, bool_flipped)
+
+    # Dropping one existing candidate is rejected.
+    dropped = deepcopy(added_row)
+    dropped["candidates"].pop(125)
+    with pytest.raises(
+        workflow.ValidationError, match="Cannot discard existing candidate evidence"
+    ):
+        workflow.set_result(doc, dropped)
+
+    # Malformed candidate entries in incoming row are rejected with ValidationError, not TypeError.
+    for bad_cand in [
+        "not-a-dict",
+        {"parcel_id": "X", "address": None, "facts": {}, "provenance": "not-a-dict"},
+        {
+            "parcel_id": "X",
+            "address": None,
+            "facts": {},
+            "provenance": {"provider": 123, "evidence_id": "e-1"},
+        },
+        {
+            "parcel_id": 999,
+            "address": None,
+            "facts": {},
+            "provenance": {"provider": "Regrid", "evidence_id": "e-1"},
+        },
+    ]:
+        with_bad = deepcopy(added_row)
+        with_bad["candidates"].append(bad_cand)
+        with pytest.raises(workflow.ValidationError):
+            workflow.set_result(doc, with_bad)
+
+        missing_old = deepcopy(doc["results"][0])
+        missing_old["candidates"] = [bad_cand]
+        with pytest.raises(workflow.ValidationError, match="Cannot discard existing candidate"):
+            workflow.set_result(doc, missing_old)
+
+
+def test_complete_attempt_rejects_unhashable_state_and_huge_int():
+    doc = workflow.new_workflow("huge-complete", [request(), request("14 Example Ave")], 2, 2)
+    doc = workflow.reserve_attempt(doc, ["input-000001"], 1)
+    doc = workflow.reserve_attempt(doc, ["input-000002"], 1)
+    before = deepcopy(doc)
+    with pytest.raises(workflow.ValidationError, match="^Invalid completion state$"):
+        workflow.complete_attempt(doc, "attempt-000001", ["success"], 1)  # type: ignore[arg-type]
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.complete_attempt(doc, "attempt-000001", "success", 10**5000)
+    assert doc == before
+
+    # Even when individual values fit within 4300 digits, a sum crossing the limit is rejected.
+    doc = workflow.complete_attempt(doc, "attempt-000001", "success", 10**4300 - 1)
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.complete_attempt(doc, "attempt-000002", "success", 1)

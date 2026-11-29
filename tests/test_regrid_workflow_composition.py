@@ -87,6 +87,31 @@ def test_legacy_version_is_preserved_until_explicit_upgrade(tmp_path):
             },
             "Scoped filters required",
         ),
+        ({"query_type": "unknown"}, "Invalid requested query type"),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {}},
+            "Scoped filters required",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": "owner=Example"},
+            "Scoped filters required",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"  ": {"eq": "Example"}}},
+            "Invalid filter fields or operators",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"owner": "Example LLC"}},
+            "Invalid filter fields or operators",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"owner": {}}},
+            "Invalid filter fields or operators",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"owner": {"  ": "Example"}}},
+            "Invalid filter fields or operators",
+        ),
     ],
 )
 def test_query_rejects_unbounded_or_invalid_input(query, message):
@@ -472,3 +497,212 @@ def test_parcels_path_refresh_of_a_resolved_input_needs_authorized_retry():
     doc = workflow.complete_attempt(doc, "attempt-000002", "success", 1)
     workflow.validate(doc)
     assert doc["budget"]["attempted_requests"] == 2
+
+
+def test_diagnostic_reconciliation_accepts_zero_and_rejects_nonzero_records():
+    doc = workflow.new_workflow("diag-reconcile", [QUERIES[0]], 1, 1, schema_version="1.1")
+    doc = workflow.reserve_attempt(doc, [], 0, kind="diagnostic")
+    doc = workflow.complete_attempt(doc, "attempt-000001", "uncertain")
+    before = deepcopy(doc)
+
+    with pytest.raises(workflow.ValidationError, match="Diagnostic cannot return property records"):
+        workflow.reconcile_attempt(doc, "attempt-000001", proof(1), evidence_verified=True)
+    assert doc == before
+
+    reconciled = workflow.reconcile_attempt(doc, "attempt-000001", proof(0), evidence_verified=True)
+    assert doc == before
+    assert reconciled["budget"]["returned_records"] == 0
+    assert reconciled["budget"]["uncertain_records"] == 0
+    assert reconciled["reconciliations"] == [{"attempt_id": "attempt-000001", "proof": proof(0)}]
+    assert workflow.pending_input_ids(reconciled) == ["input-000001"]
+
+
+@pytest.mark.parametrize(("src_val", "dst_val"), [(True, 1), (False, 0), (1, True), (0, False)])
+def test_reuse_and_set_result_distinguish_bool_and_int_in_filter_queries(src_val, dst_val):
+    q_src = {
+        "query_type": "filter",
+        "scope": "us/nj/camden",
+        "filters": {"active": {"eq": src_val}},
+    }
+    q_dst = {
+        "query_type": "filter",
+        "scope": "us/nj/camden",
+        "filters": {"active": {"eq": dst_val}},
+    }
+    doc = workflow.new_workflow("bool-int-query", [q_src, q_dst], 1, 1, schema_version="1.1")
+    row = deepcopy(doc["results"][0])
+    row.update(lookup_status="success", match_status="confirmed")
+    row["candidates"] = [
+        {
+            "parcel_id": "TEST-1",
+            "address": "12 Example Ave",
+            "facts": {"active": src_val},
+            "provenance": {
+                "provider": "Regrid",
+                "retrieved_at": "2026-10-27T18:00:00Z",
+                "source_refreshed_at": None,
+                "source_url": None,
+                "evidence_id": "e-1",
+            },
+        }
+    ]
+    doc = workflow.set_result(doc, row)
+
+    with pytest.raises(workflow.ValidationError, match="Cannot reuse different requested identity"):
+        workflow.reuse_result(doc, "input-000001", "input-000002")
+
+    mutated = deepcopy(doc["results"][1])
+    mutated["requested"] = deepcopy(q_src)
+    with pytest.raises(workflow.ValidationError, match="Cannot change requested identity"):
+        workflow.set_result(doc, mutated)
+
+
+@pytest.mark.parametrize("depth", [150, 1500])
+def test_new_workflow_and_reconcile_reject_deep_nesting_before_deepcopy(depth):
+    nested: object = "leaf"
+    for _ in range(depth):
+        nested = [nested]
+
+    deep_query = {
+        "query_type": "filter",
+        "scope": "us/nj/camden",
+        "filters": {"owner": {"eq": nested}},
+    }
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.new_workflow("deep-query", [deep_query], 1, 1, schema_version="1.1")
+
+    doc = workflow.upgrade_workflow(uncertain())
+    deep_proof = {**proof(), "extra": nested}
+    with pytest.raises(workflow.ValidationError, match="nesting"):
+        workflow.reconcile_attempt(doc, "attempt-000001", deep_proof, evidence_verified=True)
+
+
+def test_v11_upgrade_tighten_and_reconcile_avoid_dumps_and_redundant_validation(monkeypatch):
+    doc = uncertain()
+    counts = {"validate": 0, "dumps": 0}
+    real_validate = workflow.validate
+    real_dumps = workflow.json.dumps
+
+    def spy_validate(*args, **kwargs):
+        counts["validate"] += 1
+        return real_validate(*args, **kwargs)
+
+    def spy_dumps(*args, **kwargs):
+        counts["dumps"] += 1
+        return real_dumps(*args, **kwargs)
+
+    monkeypatch.setattr(workflow, "validate", spy_validate)
+    monkeypatch.setattr(workflow.json, "dumps", spy_dumps)
+
+    upgraded = workflow.upgrade_workflow(doc)
+    assert counts == {"validate": 1, "dumps": 0}
+
+    counts["validate"] = 0
+    narrowed = workflow.tighten_budget(upgraded, max_requests=2, max_records=2)
+    assert counts == {"validate": 1, "dumps": 0}
+
+    counts["validate"] = 0
+    reconciled = workflow.reconcile_attempt(
+        narrowed, "attempt-000001", proof(), evidence_verified=True
+    )
+    assert counts == {"validate": 1, "dumps": 0}
+    assert reconciled["budget"]["returned_records"] == 1
+    assert reconciled["budget"]["uncertain_records"] == 0
+
+    before = deepcopy(narrowed)
+    counts["validate"] = 0
+    for bad_proof in (
+        {**proof(), "extra": float("nan")},
+        {**proof(), "extra": object()},
+        {**proof(), "extra": {1: "bad-key"}},
+    ):
+        with pytest.raises(
+            workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+        ):
+            workflow.reconcile_attempt(
+                narrowed, "attempt-000001", bad_proof, evidence_verified=True
+            )
+    assert narrowed == before
+    assert counts["dumps"] == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "action_state", "record_limit", "returned_records", "input_ids", "expected_pending"),
+    [
+        ("lookup", "success", 3, 2, ["input-000001"], ["input-000002"]),
+        ("lookup", "error", 3, 0, ["input-000001"], ["input-000002"]),
+        ("lookup", "error", 3, 1, ["input-000001"], ["input-000002"]),
+        ("diagnostic", "success", 0, 0, [], ["input-000001", "input-000002"]),
+        ("diagnostic", "error", 0, 0, [], ["input-000001", "input-000002"]),
+    ],
+)
+def test_attempt_ledger_kind_and_completion_matrix(
+    kind, action_state, record_limit, returned_records, input_ids, expected_pending
+):
+    doc = workflow.new_workflow(
+        "ledger-matrix",
+        [
+            {"address": "12 Example Ave", "parcel_id": None, "scope": None},
+            {"address": "14 Example Ave", "parcel_id": None, "scope": None},
+        ],
+        3,
+        5,
+        schema_version="1.1",
+    )
+    reserved = workflow.reserve_attempt(doc, input_ids, record_limit, kind=kind)
+    before = deepcopy(reserved)
+
+    settled = workflow.complete_attempt(reserved, "attempt-000001", action_state, returned_records)
+
+    assert reserved == before
+    assert settled["attempts"] == [
+        {
+            "attempt_id": "attempt-000001",
+            "input_ids": input_ids,
+            "state": action_state,
+            "record_limit": record_limit,
+            "returned_records": returned_records,
+            "kind": kind,
+        }
+    ]
+    assert settled["budget"] == {
+        "max_requests": 3,
+        "max_records": 5,
+        "attempted_requests": 1,
+        "returned_records": returned_records,
+        "uncertain_records": 0,
+    }
+    assert settled["results"] == before["results"]
+    assert workflow.pending_input_ids(settled) == expected_pending
+    workflow.validate(settled)
+
+
+def test_reconcile_attempt_rejects_sum_exceeding_json_int_limit():
+    doc = workflow.new_workflow(
+        "reconcile-overflow",
+        [
+            {"address": "12 Example Ave", "parcel_id": None, "scope": None},
+            {"address": "14 Example Ave", "parcel_id": None, "scope": None},
+        ],
+        2,
+        2,
+        schema_version="1.1",
+    )
+    doc = workflow.reserve_attempt(doc, ["input-000001"], 1)
+    doc = workflow.reserve_attempt(doc, ["input-000002"], 1)
+    doc = workflow.complete_attempt(doc, "attempt-000001", "success", 10**4300 - 1)
+    doc = workflow.complete_attempt(doc, "attempt-000002", "uncertain")
+    before = deepcopy(doc)
+    receipt = {
+        "provider": "Regrid",
+        "evidence_id": "receipt-overflow",
+        "retrieved_at": "2026-10-28T12:00:00Z",
+        "attempt_id": "attempt-000002",
+        "returned_records": 1,
+        "source_url": None,
+    }
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.reconcile_attempt(doc, "attempt-000002", receipt, evidence_verified=True)
+    assert doc == before

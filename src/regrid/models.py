@@ -6,9 +6,18 @@ not manufactured by ``to_dict``; absent and explicitly null values stay distinct
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any, Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    ValidationError,
+    model_validator,
+)
 
 from .parcel_fields import ParcelFields
 
@@ -373,10 +382,35 @@ class SchemaField(RegridModel):
     examples: list[Any] | None = None
 
 
+def _schema_extras_fingerprint(extra: dict[str, Any]) -> str | None:
+    try:
+        return json.dumps(extra, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None
+
+
+def _copy_schema_field(field: SchemaField, raw: Any) -> SchemaField:
+    try:
+        return field.model_copy(deep=True)
+    except RecursionError:
+        return SchemaField.model_validate(json.loads(json.dumps(raw)))
+
+
 class SchemaResponse(RegridModel):
     """Schema envelopes and direct schema maps both retain their original keys."""
 
     schema_: dict[str, SchemaField] | None = Field(default=None, alias="schema")
+    _direct_fields: dict[str, SchemaField] = PrivateAttr(default_factory=dict)
+    _direct_snapshot: str | None = PrivateAttr(default=None)
+
+    def _refresh_direct_fields(self) -> None:
+        extra = self.model_extra or {}
+        self._direct_fields = {
+            key: SchemaField.model_validate(value)
+            for key, value in extra.items()
+            if isinstance(value, dict)
+        }
+        self._direct_snapshot = _schema_extras_fingerprint(extra)
 
     @property
     def field_definitions(self) -> dict[str, SchemaField]:
@@ -387,15 +421,22 @@ class SchemaResponse(RegridModel):
         """
         if self.schema_ is not None:
             return self.schema_
+        extra = self.model_extra or {}
+        if (
+            self._direct_snapshot is None
+            or _schema_extras_fingerprint(extra) != self._direct_snapshot
+        ):
+            self._refresh_direct_fields()
+        if self._direct_snapshot is None:
+            return dict(self._direct_fields)
         return {
-            key: SchemaField.model_validate(value)
-            for key, value in (self.model_extra or {}).items()
-            if isinstance(value, dict)
+            key: _copy_schema_field(field, extra[key]) for key, field in self._direct_fields.items()
         }
 
     @model_validator(mode="after")
     def validate_direct_fields(self) -> SchemaResponse:
-        self.field_definitions
+        if self.schema_ is None:
+            self._refresh_direct_fields()
         return self
 
 

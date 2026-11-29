@@ -2,6 +2,7 @@ import json
 
 import httpx
 import pytest
+from json_depth import DEEP_DUMPS_DEPTH, DEEP_LOADS_DEPTH
 from map_fixtures import good_feature
 
 from regrid import cli
@@ -33,7 +34,7 @@ def _install(monkeypatch, handler):
 
 # Deep enough to exceed the recursion limit on every supported Python: 3.10 fails near 1000
 # frames, while 3.12/3.13 only fail past the ~10k C-stack limit for the parser and encoder.
-DEEP_LEVELS = 20_000
+DEEP_LEVELS = DEEP_LOADS_DEPTH
 
 
 def _deep_body(depth, wrap='{"parcels":{"features":[]},"x":%s}'):
@@ -62,13 +63,13 @@ def _assert_clean_failure(capsys, requests_made, message):
 
 
 def test_decode_deep_json_raises_decode_error():
-    response = httpx.Response(200, content=_deep_body(100_000))
+    response = httpx.Response(200, content=_deep_body(DEEP_LOADS_DEPTH))
     with pytest.raises(RegridDecodeError) as info:
         RegridClient._decode(response)
     assert info.value.__context__ is None
 
 
-@pytest.mark.parametrize("depth", [DEEP_LEVELS, 100_000])
+@pytest.mark.parametrize("depth", [DEEP_LOADS_DEPTH, DEEP_LOADS_DEPTH + 10_000])
 @pytest.mark.parametrize(
     "argv",
     [
@@ -100,7 +101,7 @@ def test_deep_response_body(monkeypatch, capsys, tmp_path, argv, depth):
 def test_deep_decoded_result_fails_at_output(monkeypatch, capsys, tmp_path, argv):
     """A result that decodes but cannot be serialized still fails cleanly."""
     seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
-    deep = {"parcels": {"features": [{"id": 1, "properties": {"x": _nested(DEEP_LEVELS)}}]}}
+    deep = {"parcels": {"features": [{"id": 1, "properties": {"x": _nested(DEEP_DUMPS_DEPTH)}}]}}
     monkeypatch.setattr(RegridClient, "_decode", staticmethod(lambda response: deep))
     argv = [str(tmp_path / "m.html") if a == "OUTPATH" else a for a in argv]
     assert cli.main(argv) == 1
@@ -109,7 +110,9 @@ def test_deep_decoded_result_fails_at_output(monkeypatch, capsys, tmp_path, argv
 
 
 def test_freshness_deep_verse_cache_failure_is_a_warning(monkeypatch, capsys, tmp_path):
-    verse = {"features": [{"properties": {"path": "/us/nj/camden", "x": _nested(100_000)}}]}
+    verse = {
+        "features": [{"properties": {"path": "/us/nj/camden", "x": _nested(DEEP_DUMPS_DEPTH)}}]
+    }
     seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
     monkeypatch.setattr(RegridClient, "_decode", staticmethod(lambda response: verse))
     cache = tmp_path / "c.json"
@@ -132,7 +135,7 @@ def test_map_recursion_error_fails_cleanly(monkeypatch, capsys, tmp_path):
 
 
 @pytest.mark.parametrize("flag", ["--options", "--fields", "--geojson"])
-@pytest.mark.parametrize("depth", [DEEP_LEVELS, 100_000])
+@pytest.mark.parametrize("depth", [DEEP_LOADS_DEPTH, DEEP_LOADS_DEPTH + 10_000])
 def test_deep_json_argument_makes_no_request(monkeypatch, capsys, flag, depth):
     seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
     deep = "[" * depth + "]" * depth
@@ -204,3 +207,12 @@ def test_paging_dedupe_distinguishes_id_types(monkeypatch, capsys):
     ids = [f["id"] for f in data["parcels"]["features"]]
     assert ids == [True, 1, 1.0, 5]
     assert [type(i) for i in ids] == [bool, int, float, int]
+
+
+def test_cli_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch, capsys):
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
+    deep = {"parcels": {"features": [{"id": 1, "properties": {"x": _nested(1_100)}}]}}
+    monkeypatch.setattr(RegridClient, "_decode", staticmethod(lambda response: deep))
+    assert cli.main(POINT) == 1
+    _assert_clean_failure(capsys, 1, DEEP)
+    assert len(seen) == 1

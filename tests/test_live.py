@@ -239,3 +239,41 @@ def test_module_entrypoint(monkeypatch, capsys):
         runpy.run_module("regrid.live", run_name="__main__")
     assert exc.value.code == 2
     assert "NOT RUN" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("succeed", [True, False])
+def test_main_restores_previous_logging_disable_level(monkeypatch, capsys, succeed):
+    monkeypatch.setenv("REGRID_TOKEN", "private-token")
+    if succeed:
+
+        def handle(request):
+            if request.url.path.endswith("/schemas/parcel"):
+                return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "text"}}})
+            if request.url.path.endswith("/usage"):
+                return httpx.Response(200, json={"usage": {"cycle_usage": {"results": 1}}})
+            return httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": [{"properties": {"fields": {"parcelnumb": "00123"}}}],
+                    }
+                },
+            )
+
+        transport = httpx.MockTransport(handle)
+        real_client = live.RegridClient
+        monkeypatch.setattr(
+            live, "RegridClient", lambda *a, **kw: real_client(*a, transport=transport, **kw)
+        )
+    else:
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("private-token")
+
+        monkeypatch.setattr(live, "RegridClient", boom)
+
+    logging.disable(logging.WARNING)
+    assert live.main() == (0 if succeed else 1)
+    assert logging.root.manager.disable == logging.WARNING
+    capsys.readouterr()

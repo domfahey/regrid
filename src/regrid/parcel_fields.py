@@ -35,9 +35,7 @@ def _timestamp_string(value: str) -> str:
     if fraction:
         base += "." + fraction[:6].ljust(6, "0")
     offset = "+00:00" if zulu else hours + ":" + (minutes or "00")
-    parsed = datetime.fromisoformat(base + offset)
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError("Expected a timestamp with time zone")
+    datetime.fromisoformat(base + offset)
     return value
 
 

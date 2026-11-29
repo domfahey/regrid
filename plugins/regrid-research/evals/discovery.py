@@ -12,27 +12,42 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 SKILL = ROOT.parent / "skills/property-research"
+
+
 # Must equal the property-research files scripts/build_claude_plugins.py packages
 # (SKILL.md, references/*.md|json, and the four helper scripts); tests enforce this.
-ALLOWLIST = (
-    "SKILL.md",
-    "references/answers.md",
-    "references/batch.md",
-    "references/cli.md",
-    "references/composition.md",
-    "references/endpoints.json",
-    "references/fields.json",
-    "references/map.md",
-    "references/mcp-tools.md",
-    "references/premium.md",
-    "references/result-example.json",
-    "references/result.schema.json",
-    "references/tools.json",
-    "scripts/workflow.py",
-    "scripts/map.py",
-    "scripts/fields.py",
-    "scripts/freshness.py",
-)
+def skill_allowlist(skill_root: Path = SKILL) -> tuple[str, ...]:
+    """Derive staged property-research files, mirroring scripts/build_claude_plugins.py."""
+    if skill_root.is_symlink():
+        raise ValueError("Skill source symlinks are not permitted")
+    files = ["SKILL.md"]
+    references = skill_root / "references"
+    if references.is_symlink():
+        raise ValueError("Skill source symlinks are not permitted")
+    if references.exists():
+        for path in sorted(references.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("Skill source symlinks are not permitted")
+            if path.is_file() and path.suffix in {".md", ".json"}:
+                parts = path.relative_to(references).parts
+                if any(
+                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
+                    for part in parts
+                ):
+                    continue
+                files.append(path.relative_to(skill_root).as_posix())
+    scripts = skill_root / "scripts"
+    if scripts.is_symlink():
+        raise ValueError("Skill source symlinks are not permitted")
+    for helper in ("workflow.py", "map.py", "fields.py", "freshness.py"):
+        files.append(f"scripts/{helper}")
+    for relative in files:
+        if (skill_root / relative).is_symlink():
+            raise ValueError("Skill source symlinks are not permitted")
+    return tuple(files)
+
+
+ALLOWLIST: tuple[str, ...] = skill_allowlist()
 DISTRACTORS = {
     "editing-spreadsheets": "Edits spreadsheet files and formats cells. Use when creating or changing spreadsheet files.",
     "planning-meetings": "Plans meeting agendas. Use for meeting preparation and discussion topics.",
@@ -73,7 +88,8 @@ def stage(
     if output.exists():
         raise ValueError("Output directory already exists")
     # Check all sources before creating any workspace; never follow symlinks.
-    for relative in ALLOWLIST:
+    allowlist = skill_allowlist(SKILL)
+    for relative in allowlist:
         source = SKILL / relative
         if source.is_symlink() or any(p.is_symlink() for p in source.parents):
             raise ValueError("Skill source symlinks are not permitted")
@@ -82,7 +98,7 @@ def stage(
     output.mkdir(parents=True)
     catalog = []
     if variant == "skill":
-        for relative in ALLOWLIST:
+        for relative in allowlist:
             destination = output / "skills/property-research" / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(SKILL / relative, destination)
@@ -140,8 +156,10 @@ def extract_calls(events: list[dict[str, Any]]) -> tuple[set[str], list[dict[str
         if not isinstance(message, dict):
             continue
         model = message.get("model")
-        if isinstance(model, str) and model:
-            models.add(model)
+        if isinstance(model, str):
+            cleaned = model.strip()
+            if cleaned and not (cleaned.startswith("<") and cleaned.endswith(">")):
+                models.add(cleaned)
         content = message.get("content")
         for block in content if isinstance(content, list) else []:
             if isinstance(block, dict) and block.get("type") == "tool_use":

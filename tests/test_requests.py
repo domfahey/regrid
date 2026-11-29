@@ -177,3 +177,84 @@ def test_known_path_and_dates_require_strings(client):
     with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
         sdk.usage(begin_date=20261027)
     assert not calls
+
+
+@pytest.mark.parametrize(
+    "model,data",
+    [
+        (
+            GeometryInput,
+            {"geojson": {"type": "Point", "coordinates": [0, 0], "note": "bad-\ud800"}},
+        ),
+        (QueryRequest, {"fields": {"owner": {"eq": "bad-\ud800"}}}),
+    ],
+)
+def test_request_models_reject_lone_surrogates_without_context(model, data):
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+        safe_validate(model, data)
+    assert "bad-" not in str(caught.value)
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "method,kwargs",
+    [
+        (
+            "area",
+            {
+                "geojson": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [0, 1], [1, 1], [0, 0]]],
+                    "note": "bad-\ud800",
+                },
+                "method": "POST",
+            },
+        ),
+        ("query", {"fields": {"owner": {"eq": "bad-\ud800"}}}),
+    ],
+)
+def test_sdk_endpoints_reject_lone_surrogates_before_transport(method, kwargs):
+    def fail_transport(request):
+        pytest.fail("Lone surrogate input reached transport")
+
+    with RegridClient("placeholder", transport=httpx.MockTransport(fail_transport)) as sdk:
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+            getattr(sdk, method)(**kwargs)
+    assert "bad-" not in str(caught.value)
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+def test_valid_non_ascii_utf8_strings_are_accepted(client):
+    sdk, calls = client
+    sdk.query({"owner": {"eq": "José García"}})
+    sdk.area(
+        geojson={"type": "Point", "coordinates": [0, 0], "note": "Montréal"},
+        method="POST",
+    )
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("field_name", ["begin_date", "end_date"])
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ("2024-02-29", True),
+        ("2026-11-29", True),
+        ("2026-02-30", False),
+        ("2026-13-01", False),
+        ("2026-00-10", False),
+        ("٢٠٢٦-٠١-٠١", False),
+    ],
+)
+def test_usage_dates_require_valid_ascii_iso_calendar_dates(client, field_name, value, accepted):
+    sdk, calls = client
+    if accepted:
+        assert sdk.usage(detailed=True, **{field_name: value}) == {"ok": True}
+        assert len(calls) == 1
+        assert calls[0].url.params[field_name] == value
+    else:
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
+            sdk.usage(detailed=True, **{field_name: value})
+        assert calls == []

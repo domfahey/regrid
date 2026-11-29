@@ -401,3 +401,235 @@ def test_invalid_suite_filters_fail_before_creating_output(
     with pytest.raises(ValueError, match=message):
         runner.run_suite(tmp_path / "out", models=models, case_ids=case_ids)
     assert not (tmp_path / "out").exists()
+
+
+def test_non_auth_synthetic_error_is_blocked_and_stops_suite(tmp_path, monkeypatch):
+    trace = "\n".join(
+        json.dumps(item)
+        for item in [
+            {
+                "type": "assistant",
+                "error": "server_error",
+                "message": {
+                    "model": "<synthetic>",
+                    "content": [{"type": "text", "text": "Service overloaded"}],
+                },
+            },
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "result": "Service overloaded",
+            },
+        ]
+    )
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command[-1] == "--version":
+            return SimpleNamespace(stdout="2.test", returncode=0)
+        return SimpleNamespace(stdout=trace, stderr="", returncode=1)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    report = runner.run_suite(tmp_path / "results")
+    assert report["runs"][0]["observed_models"] == []
+    assert report["runs"][0]["resolved_model_ids"] == []
+    assert report["runs"][0]["auth_blocked"] is False
+    assert report["runs"][0]["status"] == "blocked"
+    assert len(report["runs"]) == EXPECTED_RUNS
+    assert all(item["status"] == "not_run" for item in report["runs"][1:])
+    assert len(calls) == 2
+
+
+def test_environment_preserves_windows_system_vars_and_strips_secrets(monkeypatch):
+    windows_vars = {
+        "SYSTEMROOT": r"C:\Windows",
+        "WINDIR": r"C:\Windows",
+        "SYSTEMDRIVE": "C:",
+        "TEMP": r"C:\Users\tester\AppData\Local\Temp",
+        "TMP": r"C:\Users\tester\AppData\Local\Temp",
+        "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+        "COMSPEC": r"C:\Windows\system32\cmd.exe",
+    }
+    for key, value in windows_vars.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("REGRID_TOKEN", "rg_secret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
+
+    env = runner.environment()
+    for key, value in windows_vars.items():
+        assert env.get(key) == value
+    for secret in ("REGRID_TOKEN", "ANTHROPIC_API_KEY", "AWS_SECRET_ACCESS_KEY"):
+        assert secret not in env
+
+    # Cross-platform check for mixed-case Windows keys without allowing lowercase POSIX keys.
+    monkeypatch.setattr(
+        runner.os,
+        "environ",
+        {
+            "SystemRoot": r"C:\Windows",
+            "ComSpec": r"C:\Windows\system32\cmd.exe",
+            "home": "/should/not/leak",
+            "REGRID_TOKEN": "rg_secret",
+            "ANTHROPIC_API_KEY": "sk-ant-secret",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret",
+        },
+    )
+    mixed_env = runner.environment()
+    assert mixed_env == {
+        "SystemRoot": r"C:\Windows",
+        "ComSpec": r"C:\Windows\system32\cmd.exe",
+    }
+
+
+def test_parse_trace_counts_invalid_and_non_object_json():
+    events, invalid = runner.parse_trace("[]\n123\n{bad\n")
+    assert events == []
+    assert invalid == 3
+
+
+def test_run_trial_handles_oserror_on_spawn(tmp_path, monkeypatch):
+    def fail_spawn(*args, **kwargs):
+        raise OSError("No such file or directory: claude")
+
+    monkeypatch.setattr(runner.subprocess, "run", fail_spawn)
+    report = runner.run_trial(
+        "claude", "haiku", "existing-evidence", "skill", tmp_path, "2.test", 90, 0.5
+    )
+    assert report["status"] == "blocked"
+    assert report["returncode"] is None
+    assert "No such file or directory" in (
+        tmp_path / "haiku-existing-evidence-skill/stderr.txt"
+    ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "version_outcome",
+    [
+        SimpleNamespace(stdout="", stderr="missing", returncode=1),
+        OSError("claude not found"),
+        subprocess.TimeoutExpired(["claude", "--version"], 10),
+    ],
+)
+def test_suite_marks_all_not_run_when_version_check_fails(tmp_path, monkeypatch, version_outcome):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if isinstance(version_outcome, Exception):
+            raise version_outcome
+        return version_outcome
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    report = runner.run_suite(tmp_path / "results")
+    assert len(calls) == 1
+    assert len(report["runs"]) == EXPECTED_RUNS
+    assert all(item["status"] == "not_run" for item in report["runs"])
+
+
+def test_suite_stops_at_900s_deadline(tmp_path, monkeypatch):
+    now = [100.0]
+    timeouts_seen = []
+
+    def fake_run(command, **kwargs):
+        if command[-1] == "--version":
+            return SimpleNamespace(stdout="2.test", returncode=0)
+        timeouts_seen.append(kwargs["timeout"])
+        now[0] += 870.0 if len(timeouts_seen) == 1 else 29.5
+        return SimpleNamespace(stdout=success_trace(), stderr="", returncode=0)
+
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    report = runner.run_suite(tmp_path / "results", timeout=90)
+    assert timeouts_seen == [90, 30.0]
+    assert [item["status"] for item in report["runs"][:3]] == ["completed", "completed", "not_run"]
+    assert all(item["status"] == "not_run" for item in report["runs"][2:])
+
+
+def test_main_cli_success_partial_and_errors(tmp_path, monkeypatch, capsys):
+    def fake_success_run(command, **kwargs):
+        if command[-1] == "--version":
+            return SimpleNamespace(stdout="2.test", returncode=0)
+        return SimpleNamespace(stdout=success_trace(), stderr="", returncode=0)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_success_run)
+    out_ok = tmp_path / "ok"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_discovery_claude.py",
+            "--output",
+            str(out_ok),
+            "--model",
+            "sonnet",
+            "--case",
+            "existing-evidence",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_ok:
+        runner.main()
+    assert exc_ok.value.code == 0
+    assert "Completed 2/2 trials" in capsys.readouterr().out
+    summary_ok = json.loads((out_ok / "summary.json").read_text(encoding="utf-8"))
+    assert {
+        (item["requested_model"], item["case_id"], item["variant"]) for item in summary_ok["runs"]
+    } == {
+        ("sonnet", "existing-evidence", "skill"),
+        ("sonnet", "existing-evidence", "baseline"),
+    }
+
+    def fake_partial_run(command, **kwargs):
+        if command[-1] == "--version":
+            return SimpleNamespace(stdout="2.test", returncode=0)
+        return SimpleNamespace(stdout="", stderr="failed", returncode=1)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_partial_run)
+    out_fail = tmp_path / "fail"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_discovery_claude.py",
+            "--output",
+            str(out_fail),
+            "--model",
+            "haiku",
+            "--case",
+            "existing-evidence",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_fail:
+        runner.main()
+    assert exc_fail.value.code == 1
+    assert "Completed 0/2 trials" in capsys.readouterr().out
+
+    # Existing output directory -> SystemExit(2)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["run_discovery_claude.py", "--output", str(out_ok)],
+    )
+    with pytest.raises(SystemExit) as exc_exists:
+        runner.main()
+    assert exc_exists.value.code == 2
+    assert "Discovery runner failed:" in capsys.readouterr().err
+
+    # Invalid case filter -> SystemExit(2)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_discovery_claude.py",
+            "--output",
+            str(tmp_path / "bad-case"),
+            "--case",
+            "nonexistent-case",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_bad_case:
+        runner.main()
+    assert exc_bad_case.value.code == 2
+    assert "Discovery runner failed:" in capsys.readouterr().err

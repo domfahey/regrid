@@ -170,7 +170,7 @@ completed merely because its first request and continuation plan were prepared.
 
 ## Optional offline helper
 
-Run `<skill>/scripts/workflow.py` with Python 3.10+ (stdlib only, no API calls or
+Run `<skill>/scripts/workflow.py` with Python 3.11+ (stdlib only, no API calls or
 credential reads) for validation and persistence; read its source only when integrating
 into a batch runner.
 

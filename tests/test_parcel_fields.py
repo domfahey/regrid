@@ -1,5 +1,6 @@
 """Opt-in parcel validation must not alter the raw response contract."""
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -175,3 +176,31 @@ def test_ll_updated_at_rejects_naive_date_only_and_garbage(value):
 def test_parcel_fields_validates_live_ll_updated_at_shape():
     fields = ParcelFields.model_validate({"ll_updated_at": "2025-03-14 09:26:53 -0400"})
     assert fields.to_dict() == {"ll_updated_at": "2025-03-14 09:26:53 -0400"}
+
+
+def test_generator_checks_missing_stale_crlf_and_writes_lf(tmp_path, capsys):
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "generate_parcel_fields", root / "scripts/generate_parcel_fields.py"
+    )
+    assert spec and spec.loader
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+
+    assert generator.main(["--check"], root=tmp_path) == 1
+    assert "stale" in capsys.readouterr().out
+
+    assert generator.main([], root=tmp_path) == 0
+    target = tmp_path / "src/regrid/parcel_fields.py"
+    lf_bytes = target.read_bytes()
+    assert b"\r\n" not in lf_bytes
+    assert lf_bytes == (root / "src/regrid/parcel_fields.py").read_bytes()
+    assert generator.main(["--check"], root=tmp_path) == 0
+
+    target.write_text("# stale\n", encoding="utf-8")
+    assert generator.main(["--check"], root=tmp_path) == 1
+    assert "stale" in capsys.readouterr().out
+
+    target.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+    assert generator.main(["--check"], root=tmp_path) == 1
+    assert "stale" in capsys.readouterr().out

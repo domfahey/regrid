@@ -6,9 +6,22 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Added
+
+- SDK (`regrid.paging`, `regrid.typed`): added explicit opt-in bounded cursor pagination helpers `paged_search()`, `paged_search_typed()`, `partial_paged_result()`, and `PagingError` (re-exported from `regrid`; single-request `point()`/`area()`/`query()` methods never auto-paginate) and added read-only `request_count`, `base_url`, `tiles_base_url`, and `timeout` properties on `TypedRegridClient` mirroring `RegridClient`.
+- Development (`Makefile`): added `make sync`, `make generate`, `make plugin-build`, and `make eval-validate` targets honoring `PYTHON`, and widened `make typecheck` to check `scripts/`, `plugins/regrid-research/evals/`, and `plugins/regrid-research/skills/property-research/scripts/`.
+
 ### Changed
 
+- Packaging & CI (`pyproject.toml`, `.github/workflows/ci.yml`): raised minimum Python version from `>=3.10` to `>=3.11` (matching `[tool.mypy] python_version = "3.11"`), updated the Ubuntu CI matrix to `['3.11', '3.12', '3.13', '3.14']`, expanded the Windows CI job to the full mocked non-e2e suite (`pytest -m "not e2e"`), switched CI uv setup to SHA-pinned `astral-sh/setup-uv` with dependency caching, removed the unused `build>=1` dev dependency, and simplified `tests/test_claude_plugins.py` to use stdlib `tomllib`.
 - Development & CI (`Makefile`, `scripts/check_module_coverage.py`): `make test` and `make check` now enforce at least 95% combined line and branch coverage for every individual module in `src/regrid` alongside the 95% overall gate; added mocked unit tests bringing `doctor.py`, `live.py`, `live_full.py`, and `offline/fields.py` above 95% coverage.
+- Performance & maintainability (`workflow.py`, `models.py`, `cli.py`, `endpoints.py`, `offline/map.py`, `offline/fields.py`, `evals/discovery.py`): eliminated quadratic JSON serialization and decomposed `_validate()` in `workflow.py`; cached `SchemaResponse.field_definitions`, avoided redundant paging list slicing, geometry JSON serialization, and duplicate map ring-area passes; consolidated output-path prechecks in `offline/map.py:check_output_path`, lazy-loaded `fields.DEFAULT_CATALOG`, delegated CLI paging to `regrid.paging`, and derived `discovery.py`'s skill allowlist dynamically.
+- Docs (`README.md`, `docs/parcel-schema-guidance.md`): aligned `README.md` SDK method signatures with `RegridClient` (backed by an `inspect.signature` test), clarified `ll_last_refresh` as per-parcel in `docs/parcel-schema-guidance.md`, and resolved the stale live-verification note in `README.md`.
+
+### Fixed
+
+- SDK & CLI security/validation (`config.py`, `client.py`, `requests.py`, `grids.py`, `cli.py`, `live.py`, `live_full.py`): rejected lone Unicode surrogates in tokens/GeoJSON/query filters and sanitized `UnicodeError` inside `RegridClient._send`; rejected empty userinfo delimiters (`@` / `:@`) in UTFGrid TileJSON URLs; rejected `return_parcels=false` before billing in paged search; enforced real calendar dates on `begin_date`/`end_date`; restored prior `logging.disable` levels in `live.py`/`live_full.py`; loaded packaged `parcel_fields.json` via `importlib.resources.as_file()` in `regrid fields`.
+- Offline helpers, plugin builder & evals (`offline/map.py`, `offline/fields.py`, `offline/freshness.py`, `workflow.py`, `build_claude_plugins.py`, `evals/run.py`, `evals/discovery.py`, `evals/run_discovery_claude.py`, `scripts/generate_*.py`, `scripts/check_module_coverage.py`): neutralized leading `\n` and whitespace-prefixed CSV formula cells; fixed bool/int equality, pre-`deepcopy` nesting checks, and atomic-write fallback cleanup; hardened plugin packaging and eval packets against symlinks and nested secret/credential directories; ignored `<synthetic>` placeholder models and preserved Windows system env vars in discovery evals; handled `RecursionError` in `fields.py`, ignored relative cache env paths in `freshness.py`, enforced LF line endings in code generators, and rejected negative/non-finite coverage thresholds.
 
 ## [SDK 0.5.1][sdk-v0.5.1] and [Regrid Research 0.9.8][regrid-research-v0.9.8] - 2026-11-24
 

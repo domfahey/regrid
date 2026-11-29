@@ -6,7 +6,13 @@ import traceback
 import httpx
 import pytest
 
-from regrid import AuthenticationError, QueryPagingError, RegridDecodeError, RegridHTTPError
+from regrid import (
+    AuthenticationError,
+    QueryPagingError,
+    RegridDecodeError,
+    RegridHTTPError,
+    paged_search_typed,
+)
 from regrid.models import (
     ClientTokenResponse,
     CountResponse,
@@ -409,3 +415,98 @@ def test_typed_validate_query_sends_nothing_and_checks_paging():
                 {"yearbuilt": {"order": "ASC"}}, paging=True, validate_fields=True
             )
     assert seen == []
+
+
+def test_typed_client_property_parity_and_read_only():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=PARCELS)
+
+    with TypedRegridClient(
+        "test-auth-token",
+        base_url="https://example.test/api/v2",
+        tiles_base_url="https://tiles.example.test",
+        timeout=12.5,
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        assert client.base_url == client.raw.base_url == "https://example.test/api/v2"
+        assert client.tiles_base_url == client.raw.tiles_base_url == "https://tiles.example.test"
+        assert client.timeout == client.raw.timeout == 12.5
+        assert client.request_count == client.raw.request_count == 0
+
+        client.point(40.5, -105.2)
+        assert client.request_count == client.raw.request_count == 1
+        client.raw.area(POINT)
+        assert client.request_count == client.raw.request_count == 2
+
+        for attr, value in (
+            ("base_url", "https://other.test/api/v2"),
+            ("tiles_base_url", "https://other-tiles.test"),
+            ("timeout", 99.0),
+            ("request_count", 0),
+        ):
+            with pytest.raises(AttributeError):
+                setattr(client, attr, value)
+
+
+def test_typed_client_paged_search_typed():
+    pages = [
+        {"parcels": {"type": "FeatureCollection", "features": [{"type": "Feature", "id": 1}]}},
+        {"parcels": {"type": "FeatureCollection", "features": [{"type": "Feature", "id": 2}]}},
+    ]
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=pages[min(len(seen), len(pages)) - 1])
+
+    with TypedRegridClient("test-auth-token", transport=httpx.MockTransport(handler)) as client:
+        result = paged_search_typed(
+            client,
+            "query",
+            max_records=2,
+            limit=1,
+            args={"fields": {"geoid": {"eq": "48113"}}},
+        )
+        assert client.request_count == 2
+    assert isinstance(result, ParcelResponse)
+    assert result.parcels is not None
+    assert [f.id for f in result.parcels.features] == [1, 2]
+    assert result.to_dict()["pages"] == 2
+    assert result.to_dict()["complete"] is True
+
+
+def test_typed_client_paged_search_typed_requires_dataset() -> None:
+    with TypedRegridClient(
+        "test-auth-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"unexpected": 1})),
+    ) as client:
+        with pytest.raises(RegridDecodeError, match="response failed schema validation"):
+            paged_search_typed(
+                client,
+                "query",
+                max_records=2,
+                limit=1,
+                args={"fields": {"geoid": {"eq": "48113"}}},
+            )
+
+
+def test_typed_validate_converts_recursion_error_to_sanitized_decode_error(monkeypatch) -> None:
+    def boom(*_args, **_kwargs):
+        raise RecursionError("sensitive-recursion-secret")
+
+    monkeypatch.setattr(UsageResponse, "model_validate", classmethod(boom))
+    with TypedRegridClient(
+        "test-auth-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"usage": {}})),
+    ) as client:
+        with pytest.raises(RegridDecodeError, match="response failed schema validation") as caught:
+            client.usage()
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert "sensitive-recursion-secret" not in str(caught.value)
+    assert "sensitive-recursion-secret" not in rendered
+    assert "test-auth-token" not in rendered
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None

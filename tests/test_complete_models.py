@@ -306,3 +306,125 @@ def test_country_metadata_includes_remaining_documented_fields():
     assert result.properties.admin2_center is None
     assert result.properties.shapefile_size_flag == "large"
     assert result.to_dict() == payload
+
+
+def test_schema_response_caches_direct_field_definitions(monkeypatch):
+    calls = 0
+    real_validate = SchemaField.model_validate
+
+    def spy_validate(cls, obj, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_validate(obj, *args, **kwargs)
+
+    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
+    payload = {f"field_{i}": {"type": "text", "human": f"Field {i}"} for i in range(5)}
+    payload["revision"] = 3
+    result = SchemaResponse.model_validate(payload)
+    assert calls == 5
+
+    for _ in range(5):
+        defs = result.field_definitions
+        assert len(defs) == 5
+        assert defs["field_0"].type == "text"
+    assert calls == 5
+    assert result.to_dict() == payload
+    assert result.model_extra == payload
+
+
+def test_schema_response_invalidates_cache_when_model_extra_mutates(monkeypatch):
+    calls = 0
+    real_validate = SchemaField.model_validate
+
+    def spy_validate(cls, obj, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_validate(obj, *args, **kwargs)
+
+    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
+    result = SchemaResponse.model_validate({"a": {"type": "text"}, "revision": 1})
+    assert calls == 1
+    assert result.field_definitions["a"].type == "text"
+    assert calls == 1
+
+    # In-place nested mutation and top-level addition must invalidate the cache.
+    result.model_extra["a"]["type"] = "integer"
+    result.model_extra["b"] = {"type": "boolean"}
+    defs = result.field_definitions
+    assert defs["a"].type == "integer"
+    assert defs["b"].type == "boolean"
+    assert calls == 3
+
+    # Repeated unchanged reads remain cached.
+    assert result.field_definitions["a"].type == "integer"
+    assert calls == 3
+
+    # Key deletion must also invalidate the cache.
+    del result.model_extra["a"]
+    defs_after_delete = result.field_definitions
+    assert "a" not in defs_after_delete
+    assert list(defs_after_delete) == ["b"]
+
+
+def test_schema_response_deep_examples_does_not_hit_recursion_error():
+    nested: dict[str, object] = {}
+    for _ in range(500):
+        nested = {"child": nested}
+    payload = {"owner": {"type": "text", "examples": [nested]}}
+
+    with TypedRegridClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
+    ) as client:
+        result = client.schema()
+
+    first_read = result.field_definitions
+    assert first_read["owner"].type == "text"
+    assert isinstance(first_read["owner"].examples, list)
+    first_read["owner"].examples.append("POISONED")
+    assert len(result.field_definitions["owner"].examples or []) == 1
+
+
+def test_schema_response_distinguishes_int_and_bool_on_cache_invalidation():
+    result = SchemaResponse.model_validate({"owner": {"type": "text", "examples": [1]}})
+    assert result.field_definitions["owner"].examples == [1]
+    assert type(result.field_definitions["owner"].examples[0]) is int
+
+    result.model_extra["owner"]["examples"][0] = True
+    owner_def = result.field_definitions["owner"]
+    assert owner_def.examples is not None
+    assert owner_def.examples[0] is True
+
+
+def test_schema_response_field_definitions_copy_prevents_cache_poisoning():
+    result = SchemaResponse.model_validate(
+        {"owner": {"type": "text", "examples": ["Alice"], "meta": {"tags": ["a"]}}}
+    )
+    first_read = result.field_definitions
+    first_read["owner"].type = "mutated"
+    assert first_read["owner"].examples is not None
+    first_read["owner"].examples.append("POISONED")
+
+    second_read = result.field_definitions
+    assert second_read["owner"].type == "text"
+    assert second_read["owner"].examples == ["Alice"]
+
+    second_read["owner"].model_extra["meta"]["tags"].append("POISONED")
+    third_read = result.field_definitions
+    assert third_read["owner"].model_extra["meta"]["tags"] == ["a"]
+    assert result.to_dict()["owner"]["meta"]["tags"] == ["a"]
+
+
+def test_schema_response_uncacheable_extras_recomputes_without_error(monkeypatch):
+    calls = 0
+    real_validate = SchemaField.model_validate
+
+    def spy_validate(cls, obj, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_validate(obj, *args, **kwargs)
+
+    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
+    result = SchemaResponse.model_validate({"owner": {"type": "text", "examples": [object()]}})
+    assert calls == 1
+    assert result.field_definitions["owner"].type == "text"
+    assert calls == 2

@@ -2,6 +2,8 @@
 
 import json
 import os
+import zipfile
+from pathlib import Path
 
 import pytest
 from map_fixtures import good_feature, write_response
@@ -77,6 +79,19 @@ def test_regrid_fields_search_cli(capsys):
     assert cli.main(["fields", "search", "ASSESSMENT"]) == 0
     matches = json.loads(capsys.readouterr().out)["matches"]
     assert [m["name"] for m in matches] == ASSESSMENT_HITS
+
+
+def test_regrid_fields_cli_supports_zipimport_resource(tmp_path, monkeypatch, capsys):
+    archive = tmp_path / "regrid.zip"
+    source = Path(__file__).resolve().parents[1] / "src/regrid/data/parcel_fields.json"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.write(source, "data/parcel_fields.json")
+    monkeypatch.setattr(cli, "files", lambda _pkg: zipfile.Path(archive))
+    assert cli.main(["fields", "explain", "owner"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    out = json.loads(captured.out)
+    assert [f["name"] for f in out["found"]] == ["owner"] and out["unknown"] == []
 
 
 def test_export_cli_offline(tmp_path, monkeypatch, capsys):

@@ -206,3 +206,59 @@ def test_decode_error_does_not_retain_response_body_context():
             client.address("1 Main St")
     assert excinfo.value.__context__ is None
     assert excinfo.value.__cause__ is None
+
+
+def test_send_sanitizes_unicode_encode_error_from_transport():
+    import traceback
+
+    def handler(request):
+        raise UnicodeEncodeError("utf-8", "secret-token", 0, 1, "surrogates not allowed")
+
+    with client_for(handler) as client:
+        with pytest.raises(RegridError, match="^Regrid transport request failed$") as excinfo:
+            client.address("1 Main St")
+    assert "secret-token" not in str(excinfo.value)
+    assert "secret-token" not in "".join(traceback.format_exception(excinfo.value))
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+
+
+def test_send_sanitizes_unicode_error_on_unvalidated_surrogate_param():
+    import traceback
+
+    def handler(request):
+        pytest.fail("Request with lone surrogate should fail during encoding before handler")
+
+    bad_params = {"query": "bad-\ud800-payload"}
+    with client_for(handler) as client:
+        with pytest.raises(RegridError, match="^Regrid transport request failed$") as excinfo:
+            client._send(
+                "GET",
+                client.base_url + "/parcels/address",
+                params=bad_params,
+            )
+    rendered = "".join(traceback.format_exception(excinfo.value))
+    assert "bad-" not in str(excinfo.value)
+    assert TOKEN not in str(excinfo.value)
+    assert "bad-" not in rendered
+    assert TOKEN not in rendered
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+
+
+def test_send_sanitizes_invalid_url_without_leaking_token(monkeypatch):
+    import traceback
+
+    with client_for(lambda request: httpx.Response(200, json={})) as client:
+
+        def raise_invalid_url(*args, **kwargs):
+            raise httpx.InvalidURL(f"Bad URL https://app.regrid.com/?token={TOKEN}")
+
+        monkeypatch.setattr(client._http, "request", raise_invalid_url)
+        with pytest.raises(RegridError, match="^Regrid transport request failed$") as excinfo:
+            client.address("1 Main St")
+    rendered = "".join(traceback.format_exception(excinfo.value))
+    assert TOKEN not in str(excinfo.value)
+    assert TOKEN not in rendered
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None

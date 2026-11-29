@@ -25,7 +25,7 @@ Processing APIs are out of scope and not implemented.
 
 ## Installation
 
-Requires Python 3.10 or later, Git, Make, and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11 or later, Git, Make, and [uv](https://docs.astral.sh/uv/).
 Clone the source and try the CLI without credentials or API calls:
 
 ```sh
@@ -85,10 +85,11 @@ uv add /absolute/path/to/regrid
 | `make e2e` | Run subprocess and real local HTTPS tests |
 | `make check` | Run lint, format-check, typecheck, and the coverage-gated mocked suite |
 | `uv build` | Build wheel and allowlisted source archives into `dist/` |
-| `.venv/bin/python scripts/build_claude_plugins.py` | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
-| `.venv/bin/python scripts/sync_skill_helpers.py [--check]` | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
-| `.venv/bin/python scripts/generate_parcel_fields.py [--check]` | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` |
+| `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
+| `make sync` (`.venv/bin/python scripts/sync_skill_helpers.py [--check]`) | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
+| `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py [--check]`) | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` (and skill `references/fields.json`) |
 | `.venv/bin/python scripts/generate_skill_fields.py [--check]` | Regenerate the skill's compact `references/fields.json` from the packaged field catalog |
+| `make eval-validate` (`.venv/bin/python plugins/regrid-research/evals/run.py validate --suite all`) | Validate plugin eval fixtures, schemas, and rubrics |
 
 Coverage includes every SDK and CLI module; XML output is written to ignored `coverage.xml`. E2E tests are separate from `make check`: they require `openssl` and permission to bind a localhost port, generate temporary TLS keys, and verify TLS using a temporary trusted certificate. They do not contact Regrid or incur API charges. Run `make check && make e2e` for the full offline suite. `make live` is a separate, explicitly invoked service check that can incur a parcel charge. Override `PYTHON` if using a virtual environment other than `.venv`.
 
@@ -118,7 +119,7 @@ Coverage includes every SDK and CLI module; XML output is written to ignored `co
 .venv/bin/regrid export parcel.json --csv parcel.csv --geojson parcel.geojson   # offline export
 ```
 
-Every API command prints `regrid: requests made: N` to stderr (JSON on stdout is unchanged); SDK users can read `RegridClient.request_count`. `--max-records N` on `point`, `area` and `query` follows `offset_id` cursors for up to N records and requires a positive integer `limit` in `--options`. Output is the first page's response with `parcels.features` replaced by the merged, de-duplicated features (other list-valued keys and FeatureCollection keys are merged; a key first seen on a later page is added, and a key whose shape changes keeps page 1's value with a `regrid: paging note` on stderr), plus `pages` and `complete`. A truthy `return_count` is rejected with `--max-records`. Paging starts at `offset_id=0`: verified live, point and area return their first page in spatial order without an `offset_id` but in ascending id order with one, so starting at 0 gives id-ordered pages with no gaps. The `offset_id` cursor is exclusive (verified live), so each page starts after the previous one and requests at most the remaining records; the printed cap is `ceil(N / limit)`: 300 records at `limit` 100 prints `up to 3 requests`. If a server repeats the cursor record anyway, repeats are de-duplicated in every merged collection, and sibling features of parcels trimmed to N (matched by `properties.ll_uuid`) are dropped. A cursor id may be a non-negative integer or a string of ASCII digits. `complete` is true only when results ended (a short page) or N records were reached; it is false if paging stops for any other reason. If a later page fails or is malformed, the partial result is printed with `"complete": false` and the command exits 1. Paging also stops with `complete: false` and `regrid: paging stopped: results not in cursor order` if a page's numeric feature ids are not strictly ascending or not all above the previous cursor (non-numeric ids are skipped by this check), so records are never skipped silently. It also stops with `complete: false` if a page has no usable cursor (`regrid: paging stopped: no cursor in response`) or adds only already-seen records (`regrid: paging stopped: cursor did not advance`). `address-map --neighbours` draws neighbouring outlines within 100 m, capped at 25 records. `regrid export RESPONSE` writes core columns to CSV and GeoJSON properties (`--all-fields` appends the rest to both; IDs are exported as given) and never overwrites without `--replace`.
+Every API command prints `regrid: requests made: N` to stderr (JSON on stdout is unchanged); SDK users can read `RegridClient.request_count`. `--max-records N` on `point`, `area` and `query` follows `offset_id` cursors for up to N records and requires a positive integer `limit` in `--options`. Output is the first page's response with `parcels.features` replaced by the merged, de-duplicated features (other list-valued keys and FeatureCollection keys are merged; a key first seen on a later page is added, and a key whose shape changes keeps page 1's value with a `regrid: paging note` on stderr), plus `pages` and `complete`. A truthy `return_count` or `return_parcels=false` is rejected with `--max-records`. Paging starts at `offset_id=0`: verified live, point and area return their first page in spatial order without an `offset_id` but in ascending id order with one, so starting at 0 gives id-ordered pages with no gaps. The `offset_id` cursor is exclusive (verified live), so each page starts after the previous one and requests at most the remaining records; the printed cap is `ceil(N / limit)`: 300 records at `limit` 100 prints `up to 3 requests`. If a server repeats the cursor record anyway, repeats are de-duplicated in every merged collection, and sibling features of parcels trimmed to N (matched by `properties.ll_uuid`) are dropped. A cursor id may be a non-negative integer or a string of ASCII digits. `complete` is true only when results ended (a short page) or N records were reached; it is false if paging stops for any other reason. If a later page fails or is malformed, the partial result is printed with `"complete": false` and the command exits 1. Paging also stops with `complete: false` and `regrid: paging stopped: results not in cursor order` if a page's numeric feature ids are not strictly ascending or not all above the previous cursor (non-numeric ids are skipped by this check), so records are never skipped silently. It also stops with `complete: false` if a page has no usable cursor (`regrid: paging stopped: no cursor in response`) or adds only already-seen records (`regrid: paging stopped: cursor did not advance`). `address-map --neighbours` draws neighbouring outlines within 100 m, capped at 25 records. `regrid export RESPONSE` writes core columns to CSV and GeoJSON properties (`--all-fields` appends the rest to both; IDs are exported as given) and never overwrites without `--replace`.
 
 `regrid map RESPONSE OUTPUT [--feature N] [--all-candidates] [--retrieved-at ISO] [--neighbours FILE] [--replace]` renders offline with no request (the output may not be the response or neighbours file). `regrid freshness` reuses its `/verse` cache for 30 days (`--max-age-days N`) and only for the same `--base-url`; an older cache is refetched with one request and a stderr note. `regrid address-map ADDRESS OUTPUT [--path SCOPE] [--save-response FILE] [--retrieved-at ISO] [--neighbours] [--replace]` makes one address request (up to two requests with `--neighbours`), saves the response next to the page unless `--save-response` is given, and—like `regrid freshness`—prints `regrid: requests made: N` to stderr before its note or error lines (unlike other API commands, where it is the last stderr line). Pages load Leaflet and Esri imagery in the viewer's browser.
 
@@ -160,6 +161,47 @@ with RegridClient(os.environ["REGRID_TOKEN"]) as client:
 
 Keep APNs as strings to preserve leading zeros and alphanumeric identifiers. Check the public schema for field names and the API documentation for supported operators.
 
+### Opt-in bounded pagination
+
+Single-request methods (`point()`, `area()`, `query()`) never auto-paginate. When you explicitly want cursor-bounded pagination across multiple pages, use `paged_search` or `paged_search_typed`:
+
+```python
+import os
+from regrid import (
+    PagingError,
+    RegridClient,
+    TypedRegridClient,
+    paged_search,
+    paged_search_typed,
+    partial_paged_result,
+)
+
+with RegridClient(os.environ["REGRID_TOKEN"]) as client:
+    progress: dict[str, object] = {}
+    result = paged_search(
+        client,
+        "point",
+        max_records=10,
+        limit=5,
+        args={"lat": 32.7767, "lon": -96.7970},
+        options={"radius": 10},
+        progress=progress,
+    )
+    print(result["pages"], result["complete"], len(result["parcels"]["features"]))
+
+with TypedRegridClient(os.environ["REGRID_TOKEN"]) as typed_client:
+    typed_result = paged_search_typed(
+        typed_client,
+        "query",
+        max_records=10,
+        limit=5,
+        args={"fields": {"geoid": {"eq": "48113"}}},
+    )
+    print(typed_client.request_count, typed_result.parcels)
+```
+
+`paged_search` requires explicit keyword-only `max_records` and `limit` positive integers, starts at `offset_id=0` for ascending-ID cursor order, rejects `POST` `point` searches, `offset_id`, `return_count=True`, `return_parcels=False`, and incompatible `order` query filters (`PagingError`, a `ValueError` with an optional `.code`) before sending any request, and clears then updates `progress` after each page with `merged`, `features`, and `pages` so already-fetched pages can be reconstructed via `partial_paged_result(progress, on_note=...)` if a later page fails. Pass `on_note` to observe stopping or merge notes (silent by default).
+
 ## Typed responses with Pydantic v2
 
 Use `TypedRegridClient` for typed response attributes and validation at the API boundary:
@@ -186,7 +228,7 @@ with TypedRegridClient(os.environ["REGRID_TOKEN"]) as client:
     raw_usage = client.raw.usage()
 ```
 
-Both clients have the same endpoint arguments, including `validate_query()` for offline query and paging checks without sending a request. `TypedRegridClient` returns parcel/count, usage, metadata, schema, typeahead, report, temporary-token, TileJSON, and UTFGrid models. Import model types from `regrid.models`. The original `RegridClient` and the CLI continue returning unchanged JSON dictionaries; adopting typed responses is opt-in.
+Both clients have the same endpoint arguments, including `validate_query()` for offline query and paging checks without sending a request, and expose the same read-only `base_url`, `tiles_base_url`, `timeout`, and `request_count` properties. `TypedRegridClient` returns parcel/count, usage, metadata, schema, typeahead, report, temporary-token, TileJSON, and UTFGrid models. Import model types from `regrid.models`. The original `RegridClient` and the CLI continue returning unchanged JSON dictionaries; adopting typed responses is opt-in.
 
 Request validation uses strict types and endpoint-specific models with forbidden extra options. For example, `limit="5"`, `limit=True`, and `return_count="true"` are rejected rather than coerced. Numeric coordinate inputs must be finite and within range; APNs remain strings. Endpoint models are cached and reused. Invalid SDK inputs raise sanitized `ValueError` (some existing argument checks use `TypeError`).
 
@@ -222,24 +264,24 @@ The catalog is packaged with the library, so imports and validation never fetch 
 
 | Method | API resource |
 | --- | --- |
-| `point(lat=None, lon=None, geojson=None, country="us", method="GET", **options)` | `/parcels/point`; GeoJSON takes precedence over coordinates |
-| `area(geojson, country="us", method="GET", **options)` | `/parcels/area` |
-| `address(query, **options)` | `/parcels/address` |
-| `apn(parcelnumb, **options)` | `/parcels/apn` |
-| `owner(owner, **options)` | `/parcels/owner` |
-| `query(fields, **options)` | `/parcels/query`; nested field → operator → value mapping |
-| `validate_query(fields, *, paging=False, **options)` | Validates a query exactly as `query()` would, without sending a request; with `paging=True`, raises `QueryPagingError` (a `ValueError`) for filters that can't be used with `offset_id` paging |
-| `parcel(ll_uuid, **options)` | `/parcels/{ll_uuid}` |
-| `parcel_path(path, **options)` | `/parcels/path` |
-| `typeahead(query)` | `/parcels/typeahead` |
+| `point(lat=None, lon=None, *, geojson=None, country='us', method='GET', **options)` | `/parcels/point`; GeoJSON takes precedence over coordinates |
+| `area(geojson, *, country='us', method='GET', **options)` | `/parcels/area` |
+| `address(query, *, country='us', **options)` | `/parcels/address` |
+| `apn(parcelnumb, *, country='us', **options)` | `/parcels/apn` |
+| `owner(owner, *, country='us', **options)` | `/parcels/owner` |
+| `query(fields, *, country='us', validate_fields=False, allow_unknown_fields=False, **options)` | `/parcels/query`; nested field → operator → value mapping |
+| `validate_query(fields, *, country='us', paging=False, validate_fields=False, allow_unknown_fields=False, **options)` | Validates a query exactly as `query()` would, without sending a request; with `paging=True`, raises `QueryPagingError` (a `ValueError`) for filters that can't be used with `offset_id` paging |
+| `parcel(ll_uuid, *, country='us', **options)` | `/parcels/{ll_uuid}` |
+| `parcel_path(path, *, country='us', **options)` | `/parcels/path` |
+| `typeahead(query, *, country='us')` | `/parcels/typeahead` |
 | `client_token_typeahead(exp=None)` | `/client_token/typeahead`; expiration duration in seconds |
-| `schema(name="parcel", **options)` | `/schemas/{name}`; public request without a token |
-| `verse(country="us", **options)` | `/verse` |
-| `usage(country="us", detailed=False, **options)` | `/usage` or `/usage/detailed` |
-| `report(comment=None, path=None, ll_uuid=None, details=None)` | POST `/report`; creates an external data issue report |
-| `tilejson(format="mvt")` | Tileserver metadata; `mvt` or `png` |
-| `tile(z, x, y, format="mvt", retina=False)` | Tile bytes; retina applies to PNG |
-| `grid(z, x, y, metadata=None)` | UTFGrid JSON from the raster TileJSON-advertised endpoint |
+| `schema(name='parcel', **options)` | `/schemas/{name}`; public request without a token |
+| `verse(*, country='us', **options)` | `/verse` |
+| `usage(*, country='us', detailed=False, **options)` | `/usage` or `/usage/detailed` |
+| `report(comment=None, *, path=None, ll_uuid=None, details=None)` | POST `/report`; creates an external data issue report |
+| `tilejson(*, format='mvt')` | Tileserver metadata; `mvt` or `png` |
+| `tile(z, x, y, *, format='mvt', retina=False)` | Tile bytes; retina applies to PNG |
+| `grid(z, x, y, *, metadata=None)` | UTFGrid JSON from the raster TileJSON-advertised endpoint |
 
 Use `country="ca"` on applicable parcel searches, metadata, and usage methods to select Canadian endpoints. Owner search and typeahead are US-only; detailed usage uses the global US-base route. Endpoint availability and options differ by country. Point and area support `method="POST"` for larger GeoJSON payloads; POST point requires GeoJSON. Additional keyword options become API request parameters; unsupported options raise `ValueError`.
 
@@ -249,7 +291,7 @@ UTFGrid discovery makes one metadata request and one grid request. Pass previous
 
 ## Cost and credentials
 
-The SDK client performs no automatic retries or pagination. The CLI's opt-in `--max-records` pages only up to a precomputed request cap and reports every request on stderr. Parcel retrieval can incur charges per returned record. Applications should enforce call and record budgets, use geographic restrictions for broad searches, and handle cursors explicitly where supported. Usage responses describe consumption, not a documented remaining account balance.
+The SDK client's single-request methods perform no automatic retries or pagination; explicit bounded pagination is available opt-in via `paged_search` / `paged_search_typed` (`regrid.paging`) and CLI `--max-records`, which page only up to a precomputed request cap. Parcel retrieval can incur charges per returned record. Applications should enforce call and record budgets, use geographic restrictions for broad searches, and handle cursors explicitly where supported. Usage responses describe consumption, not a documented remaining account balance.
 
 Premium dataset defaults depend on API behavior and account access. Set supported flags such as `return_zoning`, `return_matched_buildings`, `return_matched_addresses`, and `return_enhanced_ownership` explicitly when controlling returned datasets. The SDK sends `return_parcels=True` by default on endpoints supporting that option because the supplied specification has conflicting defaults; pass `return_parcels=False` explicitly when needed. These controls do not guarantee billing outcomes. Count-request billing and retrieval behavior require verification before relying on them as cost controls.
 
@@ -257,7 +299,7 @@ Tokens are sent as query parameters. Keep them server-side and redact request UR
 
 ## Reference status
 
-All 33 normalized operations and their parameters from the supplied US/Canada OpenAPI specification are implemented, along with TileJSON, raster/vector/retina tiles, and UTFGrid discovery. This is coverage of the supplied contract, not a claim to implement every subsequent addition to Regrid’s live API. Live service behavior, account entitlements, prices, and billing have not been verified. The source specification contains inconsistencies around defaults, geometry descriptions, examples, types, and nullability; raw responses remain available when upstream behavior differs from the opt-in response models.
+All 33 normalized operations and their parameters from the supplied US/Canada OpenAPI specification are implemented, along with TileJSON, raster/vector/retina tiles, and UTFGrid discovery. This is coverage of the supplied contract, not a claim to implement every subsequent addition to Regrid’s live API. Account entitlements, prices, billing semantics, write endpoints, and Enterprise typeahead have not been verified; see Verification status below for the bounded live read-only checks performed. The source specification contains inconsistencies around defaults, geometry descriptions, examples, types, and nullability; raw responses remain available when upstream behavior differs from the opt-in response models.
 
 See [REFERENCE.md](REFERENCE.md) for the supplied condensed reference, [Regrid API documentation](https://support.regrid.com/api), and the [documentation index](https://support.regrid.com/llms.txt) for upstream guidance.
 
@@ -333,7 +375,7 @@ metadata-first discovery/baseline evaluations, direct resource links, qualified
 MCP tool names, and actionable validation. See the
 [composition guide](plugins/regrid-research/skills/property-research/references/composition.md)
 and [checkpoint commands](plugins/regrid-research/skills/property-research/references/batch.md#optional-offline-helper).
-The helper needs Python 3.10+ and no third-party packages.
+The helper needs Python 3.11+ and no third-party packages.
 
 Offline real-model evaluations for `0.9.7` (trigger routing, blinded research/composition/feature packets, and the 24-trial Haiku/Sonnet/Opus discovery suite, `live_calls: 0`) are recorded with unedited transcripts and independent rubric grades in [model-eval-0.9.7-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-report.json), with targeted post-fix retests in [model-eval-0.9.7-retest-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-retest-report.json). To run the 24-trial discovery suite locally with an authenticated Claude CLI:
 

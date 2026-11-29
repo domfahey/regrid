@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from json_depth import DEEP_DUMPS_DEPTH
 from map_fixtures import expected_sqft, feature, good_feature, square, write_response
 
 from regrid.offline import map as parcel_map
@@ -548,7 +549,7 @@ def test_render_rejects_bad_geometry(tmp_path, geometry):
 def test_render_accepts_numeric_string_area(tmp_path):
     doc = {"parcels": {"features": [good_feature(ll_gissqft=str(expected_sqft()))]}}
     assert _render_doc(tmp_path, doc)["area_checks"][0]["status"] == "ok"
-    assert parcel_map._parse_finite("abc") is None
+    assert parcel_map.parse_finite("abc") is None
 
 
 def test_write_falls_back_without_hard_links(tmp_path, monkeypatch):
@@ -856,10 +857,22 @@ def test_export_main_subcommand(tmp_path, capsys):
         ("-1e3", "-1e3"),
         (-75.03, "-75.03"),
         ("+.5", "+.5"),
+        (" -42.5", "' -42.5"),
+        ("\t-42", "'\t-42"),
+        ("\n-42", "'\n-42"),
+        ("\nplain", "'\nplain"),
+        ("  Normal LLC", "  Normal LLC"),
+        ("", ""),
+        (None, ""),
         ("-SUM(A1)", "'-SUM(A1)"),
         ("+1-2", "'+1-2"),
         ("\t=x", "'\t=x"),
         ("\r=x", "'\r=x"),
+        ("\n=1+1", "'\n=1+1"),
+        (" =1+1", "' =1+1"),
+        ("\u00a0=1+1", "'\u00a0=1+1"),
+        (" +1+1", "' +1+1"),
+        ("\r\n@SUM(A1)", "'\r\n@SUM(A1)"),
         ("=1", "'=1"),
         ("@a", "'@a"),
         ("-nan", "'-nan"),
@@ -886,11 +899,18 @@ def test_export_precheck_leaves_no_partial_csv(tmp_path):
 
 
 def test_export_all_fields_header_is_formula_guarded(tmp_path):
-    response = write_response(tmp_path / "r.json", good_feature(**{"=cmd": "x", "plain": "y"}))
+    response = write_response(
+        tmp_path / "r.json",
+        good_feature(**{"=cmd": "x", " =evil": "z", "\n+bad": "w", "plain": "y"}),
+    )
     out = tmp_path / "o.csv"
     parcel_map.export(response, csv_path=out, all_fields=True)
-    header = next(csv.reader(out.read_text(encoding="utf-8-sig").splitlines()))
-    assert "'=cmd" in header and "=cmd" not in header and "plain" in header
+    with out.open(encoding="utf-8-sig", newline="") as handle:
+        header = next(csv.reader(handle))
+    assert "'=cmd" in header and "=cmd" not in header
+    assert "' =evil" in header and " =evil" not in header
+    assert "'\n+bad" in header and "\n+bad" not in header
+    assert "plain" in header
 
 
 def test_export_non_finite_reports_one_line_and_writes_nothing(tmp_path, capsys):
@@ -1296,14 +1316,14 @@ def test_render_output_under_a_regular_file_reports_missing_directory(tmp_path):
 
 def test_render_prunes_geometry_once_per_feature(tmp_path, monkeypatch):
     calls = 0
-    real_prune = parcel_map.prune_geometry
+    real_prune = parcel_map._prune_geometry_with_area
 
     def spy_prune(geometry):
         nonlocal calls
         calls += 1
         return real_prune(geometry)
 
-    monkeypatch.setattr(parcel_map, "prune_geometry", spy_prune)
+    monkeypatch.setattr(parcel_map, "_prune_geometry_with_area", spy_prune)
     response = write_response(tmp_path / "r.json", good_feature())
     parcel_map.render(response, tmp_path / "m.html")
     assert calls == 1
@@ -1324,7 +1344,7 @@ def test_export_hoists_fields_once_per_feature(tmp_path, monkeypatch):
     assert calls == 1
 
 
-def _deep_list(depth: int = 20_000) -> list:
+def _deep_list(depth: int = DEEP_DUMPS_DEPTH) -> list:
     value: list = []
     for _ in range(depth):
         value = [value]
@@ -1440,3 +1460,184 @@ def test_json_for_script_rejects_nan_and_deep_nesting():
         parcel_map._json_for_script({"bad": float("nan")})
     with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
         parcel_map._json_for_script(_deep_list())
+
+
+def test_write_atomic_fallback_cleans_up_partial_target_and_temp_before_open(tmp_path, monkeypatch):
+    import builtins
+    import errno
+
+    def exdev_link(_src, _dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(parcel_map.os, "link", exdev_link)
+    real_open = builtins.open
+
+    # 1. Temp file must be unlinked before open(path, "xb"), and write failure must unlink target.
+    target = tmp_path / "out.html"
+    temp_files_at_open: list[str] = []
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            self._inner.write(b"truncated")
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def open_failing(file, mode="r", *args, **kwargs):
+        if Path(file) == target and mode == "xb":
+            temp_files_at_open.extend(
+                p.name for p in tmp_path.iterdir() if p.name.startswith(".map-")
+            )
+            return FailingHandle(real_open(file, mode, *args, **kwargs))
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(parcel_map, "open", open_failing, raising=False)
+    with pytest.raises(OSError, match="no space"):
+        parcel_map.write_atomic_bytes(target, b"hello", replace=False)
+    assert temp_files_at_open == []
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+    # 2. FileExistsError during open(path, "xb") must raise MapError(EXISTS) and keep target.
+    target.write_bytes(b"keep-existing")
+    monkeypatch.setattr(parcel_map, "open", real_open, raising=False)
+    monkeypatch.setattr(parcel_map.os.path, "lexists", lambda _p: False)
+    with pytest.raises(MapError, match="exists"):
+        parcel_map.write_atomic_bytes(target, b"overwrite", replace=False)
+    assert target.read_bytes() == b"keep-existing"
+
+
+def test_render_computes_ring_areas_once_and_matches_geometry_area_sqft(tmp_path, monkeypatch):
+    outer = square()
+    hole = square(lon=-75.03 + 0.00025, lat=39.9 + 0.00025, size=0.0005)["coordinates"][0]
+    with_hole = {"type": "Polygon", "coordinates": [outer["coordinates"][0], hole]}
+    expected = parcel_map.geometry_area_sqft(with_hole)
+    response = write_response(tmp_path / "r.json", feature(with_hole, ll_gissqft=expected))
+
+    ring_calls = 0
+    real_ring_area = parcel_map._ring_area_m2
+
+    def spy_ring_area(ring):
+        nonlocal ring_calls
+        ring_calls += 1
+        return real_ring_area(ring)
+
+    monkeypatch.setattr(parcel_map, "_ring_area_m2", spy_ring_area)
+    summary = parcel_map.render(response, tmp_path / "m.html")
+    assert ring_calls == 2
+    assert summary["area_checks"][0]["computed_sqft"] == expected
+    assert summary["area_checks"][0]["status"] == "ok"
+
+
+def test_check_output_path_validates_target(tmp_path):
+    with pytest.raises(MapError, match="Output path cannot be empty"):
+        parcel_map.check_output_path("")
+
+    with pytest.raises(MapError, match="Output directory does not exist"):
+        parcel_map.check_output_path(tmp_path / "missing" / "out.html")
+
+    dir_target = tmp_path / "dir"
+    dir_target.mkdir()
+    with pytest.raises(MapError, match="Output path is a directory"):
+        parcel_map.check_output_path(dir_target)
+
+    existing = tmp_path / "existing.html"
+    existing.write_text("keep", encoding="utf-8")
+    with pytest.raises(MapError, match="exists; pass --replace"):
+        parcel_map.check_output_path(existing)
+    assert parcel_map.check_output_path(existing, replace=True) == existing
+    assert parcel_map.check_output_path(existing, check_exists=False) == existing
+
+    fresh = tmp_path / "fresh.html"
+    assert parcel_map.check_output_path(fresh) == fresh
+
+
+def test_check_output_path_rejects_nul_and_surrogates(tmp_path, monkeypatch):
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.check_output_path(tmp_path / "tile\x00.mvt")
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.check_output_path(tmp_path / "tile\ud800.mvt")
+
+    def bad_fsencode(_path):
+        raise UnicodeEncodeError("ascii", "x", 0, 1, "cannot encode")
+
+    monkeypatch.setattr(parcel_map.os, "fsencode", bad_fsencode)
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.check_output_path(tmp_path / "ok.mvt")
+
+
+def test_render_export_and_same_file_key_reject_nul_and_surrogates(tmp_path):
+    response = write_response(tmp_path / "r.json", good_feature())
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.render(response, tmp_path / "out\x00.html")
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.render(response, tmp_path / "out\ud800.html")
+    with pytest.raises(MapError, match="^Invalid output path$"):
+        parcel_map.export(response, csv_path=tmp_path / "out\x00.csv")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.same_file_key("bad\x00path")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.same_file_key(tmp_path / "bad\ud800.json")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.render(tmp_path / "r\x00.json", tmp_path / "out.html")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.render(response, tmp_path / "out.html", neighbours_path=tmp_path / "n\x00.json")
+    with pytest.raises(MapError, match="^Invalid path$"):
+        parcel_map.export(tmp_path / "r\x00.json", csv_path=tmp_path / "out.csv")
+
+
+def test_csv_cell_long_number_prefix_with_trailing_char_is_linear():
+    assert r"\d+\.?\d*" not in parcel_map._PLAIN_NUMBER.pattern
+    text = "-" + "1" * 20_000 + "x"
+    assert parcel_map._csv_cell(text) == "'" + text
+
+
+def test_write_atomic_fallback_suppresses_secondary_unlink_oserror(tmp_path, monkeypatch):
+    import builtins
+    import errno
+
+    def exdev_link(_src, _dst):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(parcel_map.os, "link", exdev_link)
+    real_open = builtins.open
+    target = tmp_path / "out.html"
+
+    class FailingHandle:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self._inner.close()
+            return False
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "no space left on device")
+
+    def open_failing(file, mode="r", *args, **kwargs):
+        if Path(file) == target and mode == "xb":
+            return FailingHandle(real_open(file, mode, *args, **kwargs))
+        return real_open(file, mode, *args, **kwargs)
+
+    real_unlink = Path.unlink
+
+    def unlink_failing_on_target(self, *args, **kwargs):
+        if self == target:
+            raise OSError(errno.EIO, "unlink failed")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(parcel_map, "open", open_failing, raising=False)
+    monkeypatch.setattr(Path, "unlink", unlink_failing_on_target)
+    with pytest.raises(OSError, match="no space left on device"):
+        parcel_map.write_atomic_bytes(target, b"hello", replace=False)

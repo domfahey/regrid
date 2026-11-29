@@ -7,16 +7,25 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
-from importlib.resources import files
+from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any
 
 from .client import RegridClient, RegridError
-from .config import validate_limit
-from .endpoints import QueryPagingError
 from .offline import fields as parcel_fields
 from .offline import freshness as county_freshness
 from .offline import map as parcel_map
+from .paging import (
+    PAGING_ERR_INCOMPATIBLE_QUERY,
+    PAGING_ERR_INVALID_BOUNDS,
+    PAGING_ERR_OFFSET_ID_CONFLICT,
+    PAGING_ERR_POST_POINT,
+    PAGING_ERR_RETURN_COUNT,
+    PAGING_ERR_RETURN_PARCELS,
+    PagingError,
+    paged_search,
+    partial_paged_result,
+)
 
 
 def _max_age_days(value: str) -> float:
@@ -45,6 +54,24 @@ def _object(value: str) -> dict[str, Any]:
     return result
 
 
+_MAX_JSON_DEPTH = 1_000
+
+
+def _dumps_indented(value: Any) -> str:
+    """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
+    stack: list[tuple[Any, int]] = [(value, 0)] if isinstance(value, (dict, list, tuple)) else []
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+
+
 def _run_map(args: dict[str, Any]) -> None:
     if not args["response"]:
         raise ValueError("Response path cannot be empty")
@@ -62,7 +89,7 @@ def _run_map(args: dict[str, Any]) -> None:
         replace=args["replace"],
         neighbours_path=Path(neighbours) if neighbours is not None else None,
     )
-    print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+    print(_dumps_indented(summary))
 
 
 def _run_export(args: dict[str, Any]) -> None:
@@ -79,18 +106,18 @@ def _run_export(args: dict[str, Any]) -> None:
         all_fields=args["all_fields"],
         replace=args["replace"],
     )
-    print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+    print(_dumps_indented(summary))
 
 
 def _run_fields(args: dict[str, Any]) -> None:
-    catalog = parcel_fields.load_catalog(
-        Path(str(files("regrid").joinpath("data/parcel_fields.json")))
-    )
+    resource = files("regrid").joinpath("data/parcel_fields.json")
+    with as_file(resource) as catalog_path:
+        catalog = parcel_fields.load_catalog(catalog_path)
     if args["action"] == "explain":
         result: dict[str, Any] = parcel_fields.explain(catalog, args["names"])
     else:
         result = {"matches": parcel_fields.search(catalog, args["term"])}
-    print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+    print(_dumps_indented(result))
 
 
 def _client(args: dict[str, Any]) -> RegridClient:
@@ -148,15 +175,15 @@ def _subject_mappable(subject: Any) -> bool:
 def _address_map(
     args: dict[str, Any], sent: list[int], saved: list[Path], notes: list[str]
 ) -> None:
-    if not args["output"]:
-        raise ValueError("Output path cannot be empty")
-    output = Path(args["output"])
-    if output.is_dir():
-        raise ValueError(f"{output} is a directory")
+    output = parcel_map.check_output_path(
+        args["output"], check_exists=False, dir_error=f"{args['output']} is a directory"
+    )
     if args["save_response"] is not None:
-        if not args["save_response"]:
-            raise ValueError("Output path cannot be empty")
-        response_path = Path(args["save_response"])
+        response_path = parcel_map.check_output_path(
+            args["save_response"],
+            check_exists=False,
+            dir_error=f"{args['save_response']} is a directory",
+        )
     else:
         response_path = output.with_suffix(".json")
     neighbours_path = (
@@ -167,14 +194,12 @@ def _address_map(
     if len({parcel_map.same_file_key(target) for target in targets}) != len(targets):
         raise ValueError("Saved response and map output must be different files")
     for target in targets:
-        if not target.parent.is_dir():
-            raise ValueError("Output directory does not exist")
-    for target in targets:
-        if target.is_dir():
-            raise ValueError(f"{target} is a directory")
-    for target in targets:
-        if not replace and os.path.lexists(target):
-            raise ValueError(f"{target} exists; pass --replace to overwrite it")
+        parcel_map.check_output_path(
+            target,
+            replace=replace,
+            dir_error=f"{target} is a directory",
+            exists_error=f"{target} exists; pass --replace to overwrite it",
+        )
     options: dict[str, Any] = {
         "limit": 1,
         "return_parcels": True,
@@ -190,7 +215,7 @@ def _address_map(
         neighbours_file: Path | None = None
         try:
             result = client.address(args["address"], **options)
-            body = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+            body = _dumps_indented(result) + "\n"
             _save_json(response_path, body, replace=replace)
             saved.append(response_path)
             if neighbours_path is not None:
@@ -219,9 +244,7 @@ def _address_map(
                     except RegridError:
                         notes.append("neighbours skipped: request failed")
                     else:
-                        text = (
-                            json.dumps(around, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-                        )
+                        text = _dumps_indented(around) + "\n"
                         _save_json(neighbours_path, text, replace=replace)
                         neighbours_file = neighbours_path
                         saved.append(neighbours_path)
@@ -236,15 +259,12 @@ def _address_map(
         neighbours_path=neighbours_file,
     )
     print(
-        json.dumps(
+        _dumps_indented(
             {
                 "response": str(response_path),
                 **({"neighbours_response": str(neighbours_file)} if neighbours_file else {}),
                 **summary,
-            },
-            indent=2,
-            ensure_ascii=False,
-            allow_nan=False,
+            }
         )
     )
 
@@ -279,289 +299,47 @@ def _run_address_map(args: dict[str, Any]) -> int:
     return 0
 
 
-class _PagingError(ValueError):
-    """Fixed, credential-free paging usage message."""
+_CLI_PAGING_MESSAGES = {
+    PAGING_ERR_INVALID_BOUNDS: (
+        "--max-records requires a positive count and an integer limit in --options"
+    ),
+    PAGING_ERR_POST_POINT: "--max-records is not supported for POST point searches",
+    PAGING_ERR_OFFSET_ID_CONFLICT: "--max-records conflicts with offset_id",
+    PAGING_ERR_RETURN_COUNT: "--max-records conflicts with return_count",
+    PAGING_ERR_RETURN_PARCELS: "--max-records conflicts with return_parcels=false",
+    PAGING_ERR_INCOMPATIBLE_QUERY: "--max-records is incompatible with these query filters",
+}
 
 
-def _parse_page(result: Any) -> list[Any]:
-    """Return a page's features, or raise _PagingError when its shape is unusable."""
-    parcels = result.get("parcels") if isinstance(result, dict) else None
-    if isinstance(result, dict) and parcels is None:
-        return []
-    page = parcels.get("features") if isinstance(parcels, dict) else None
-    if page is None and isinstance(parcels, dict):
-        return []
-    if not isinstance(page, list):
-        raise _PagingError("paging stopped: malformed page in response")
-    return page
-
-
-def _is_collection(value: Any) -> bool:
-    return isinstance(value, dict) and isinstance(value.get("features"), list)
-
-
-def _identity(item: Any) -> str:
-    """A feature's id when it has one, else the item's JSON form."""
-    if isinstance(item, dict) and item.get("id") is not None:
-        return "id:" + json.dumps(item["id"], sort_keys=True, default=str)
-    return "json:" + json.dumps(item, sort_keys=True, default=str)
-
-
-def _extend_new(current: list[Any], incoming: list[Any], known: set[str] | None = None) -> None:
-    """Append items not already merged; a misbehaving cursor may repeat the previous page's tail.
-
-    Only dict items (features, objects) are de-duplicated; other items are always kept.
-    """
-    if known is None:
-        known = {_identity(item) for item in current if isinstance(item, dict)}
-    for item in incoming:
-        if isinstance(item, dict):
-            identity = _identity(item)
-            if identity in known:
-                continue
-            known.add(identity)
-        current.append(item)
-
-
-def _dedupe(items: list[Any], known: set[str] | None = None) -> list[Any]:
-    unique: list[Any] = []
-    _extend_new(unique, items, known)
-    return unique
-
-
-def _merge_page(
-    merged: dict[str, Any],
-    result: dict[str, Any],
-    noted: set[str],
-    seen: dict[str, set[str]],
-) -> None:
-    """Fold a later page's top-level lists and FeatureCollections into the merged response."""
-    for key, value in result.items():
-        if key == "parcels" or key in noted or value is None:
-            continue
-        current = merged.get(key)
-        if isinstance(value, list):
-            if current is None:
-                merged[key] = _dedupe(value, seen.setdefault(key, set()))
-            elif isinstance(current, list):
-                _extend_new(current, value, seen.setdefault(key, set()))
-            else:
-                _shape_note(key, noted)
-        elif _is_collection(value):
-            if current is None:
-                merged[key] = {
-                    **value,
-                    "features": _dedupe(value["features"], seen.setdefault(key, set())),
-                }
-            elif _is_collection(current):
-                _extend_new(current["features"], value["features"], seen.setdefault(key, set()))
-            else:
-                _shape_note(key, noted)
-        elif isinstance(current, list) or _is_collection(current):
-            _shape_note(key, noted)
-
-
-def _shape_note(key: str, noted: set[str]) -> None:
-    if key not in noted:
-        noted.add(key)
-        print(
-            f"regrid: paging note: {key} shape changed; later pages ignored for it",
-            file=sys.stderr,
-        )
-
-
-def _copy_first_page(result: dict[str, Any], seen: dict[str, set[str]]) -> dict[str, Any]:
-    merged: dict[str, Any] = {}
-    for key, value in result.items():
-        if key != "parcels" and isinstance(value, list):
-            merged[key] = _dedupe(value, seen.setdefault(key, set()))
-        elif key != "parcels" and _is_collection(value):
-            merged[key] = {
-                **value,
-                "features": _dedupe(value["features"], seen.setdefault(key, set())),
-            }
-        else:
-            merged[key] = value
-    return merged
-
-
-def _validate_paging(
-    client: RegridClient, command: str, args: dict[str, Any], options: dict[str, Any]
-) -> None:
-    """Run page 2's validation up front so it cannot fail after page 1 is billed."""
-    if "paging" in options:
-        raise _PagingError("Invalid Regrid request parameters")
-    if options.get("return_count"):
-        raise _PagingError("--max-records conflicts with return_count")
-    try:
-        validate_limit(options.get("limit"), client.max_limit)
-    except ValueError as exc:
-        raise _PagingError(_error_message(exc, os_error="", type_error="")) from None
-    if command == "query":
-        try:
-            client.validate_query(**args, paging=True, **options)
-        except QueryPagingError:
-            raise _PagingError("--max-records is incompatible with these query filters") from None
-        except ValueError as exc:
-            raise _PagingError(_error_message(exc, os_error="", type_error="")) from None
-
-
-def _cursor(feature: Any) -> int | None:
-    """A usable offset_id from a feature id: a non-negative int or ASCII decimal digits."""
-    value = _feature_id(feature)
-    if type(value) is int and value >= 0:
-        return value
-    if isinstance(value, str) and value.isascii() and value.isdigit():
-        return int(value)
-    return None
-
-
-def _drop_trimmed_siblings(merged: dict[str, Any], kept: list[Any], trimmed: list[Any]) -> None:
-    """Remove sibling features that belong to parcels trimmed off the end."""
-    if not trimmed:
-        return
-
-    def uuids(features: list[Any]) -> set[Any]:
-        found = set()
-        for feature in features:
-            if (own := parcel_map.feature_uuid(feature)) is not None:
-                found.add(own)
-            properties = feature.get("properties") if isinstance(feature, dict) else None
-            many = properties.get("ll_uuids") if isinstance(properties, dict) else None
-            if isinstance(many, list):
-                found.update(u for u in many if isinstance(u, str) and u)
-        return found
-
-    kept_uuids = uuids(kept)
-    dropped = uuids(trimmed) - kept_uuids
-    if not dropped:
-        return
-    for key, value in merged.items():
-        if key != "parcels" and _is_collection(value):
-            value["features"] = [
-                f for f in value["features"] if not _only_dropped(uuids([f]), dropped, kept_uuids)
-            ]
-
-
-def _only_dropped(referenced: set[Any], dropped: set[Any], kept: set[Any]) -> bool:
-    """True when a feature references a dropped parcel and no kept one."""
-    return bool(referenced & dropped) and not referenced & kept
-
-
-def _feature_id(feature: Any) -> Any:
-    return feature.get("id") if isinstance(feature, dict) else None
+def _cli_paging_note(message: str) -> None:
+    print(f"regrid: {message}", file=sys.stderr)
 
 
 def _paged_search(
     client: RegridClient,
-    command: str,
+    command: Any,
     args: dict[str, Any],
     options: dict[str, Any],
     total: int,
     progress: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Follow the last feature's id as offset_id until total records, a short page or no cursor."""
+    """Delegate CLI --max-records pagination to the SDK bounded pager."""
     limit = options.get("limit")
-    if total < 1 or type(limit) is not int or limit < 1:
-        raise _PagingError(
-            "--max-records requires a positive count and an integer limit in --options"
+    if type(limit) is not int:
+        raise PagingError(
+            "paged_search requires positive integer max_records and limit",
+            code=PAGING_ERR_INVALID_BOUNDS,
         )
-    if command == "point" and args.get("method") == "POST":
-        raise _PagingError("--max-records is not supported for POST point searches")
-    if "offset_id" in options:
-        raise _PagingError("--max-records conflicts with offset_id")
-    _validate_paging(client, command, args, options)
-    # Verified live: without offset_id, point and area return page 1 in spatial (not id) order,
-    # while any request with offset_id returns features with id > offset_id in ascending id
-    # order (query is id-ordered either way). So page 1 starts at offset_id=0: every page is
-    # id-ordered, the cursor (last id) skips nothing, and each full page adds limit new records,
-    # so the worst case is ceil(total / limit) requests.
-    requests_cap = -(-total // limit)
-    print(f"regrid: up to {requests_cap} requests for {total} records", file=sys.stderr)
-    features: list[Any] = []
-    seen_ids: set[str] = set()
-    seen: dict[str, set[str]] = {}
-    merged: dict[str, Any] = {}
-    noted: set[str] = set()
-    pages = 0
-    cursor: Any = 0
-    complete = False
-    state = progress if progress is not None else {}
-    while pages < requests_cap and len(features) < total:
-        remaining = total - len(features)
-        page_options = {**options, "limit": min(limit, remaining)}
-        page_options["offset_id"] = cursor
-        result = getattr(client, command)(**args, **page_options)
-        page = _parse_page(result)
-        pages += 1
-        if pages == 1:
-            merged = _copy_first_page(result, seen)
-        else:
-            _merge_page(merged, result, noted, seen)
-        new = []
-        for feature in page:
-            if _feature_id(feature) is not None:
-                identity = _identity(feature)
-                if identity in seen_ids:
-                    continue
-                seen_ids.add(identity)
-            new.append(feature)
-        features.extend(new)
-        ordered = _in_cursor_order(page, cursor)
-        _drop_trimmed_siblings(merged, features[:total], features[total:])
-        state.update(merged=merged, features=features[:total], pages=pages)
-        if not ordered:
-            # Never skip silently: with offset_id the API promises ascending ids above it.
-            print("regrid: paging stopped: results not in cursor order", file=sys.stderr)
-            break
-        if not new and page:
-            # Reachable for repeat-only pages with no usable numeric id (skipped by the order check).
-            print("regrid: paging stopped: cursor did not advance", file=sys.stderr)
-            break
-        if len(page) < page_options["limit"] or len(features) >= total:
-            complete = True
-            break
-        last = _cursor(page[-1])
-        if last is None:
-            print("regrid: paging stopped: no cursor in response", file=sys.stderr)
-            break
-        cursor = last
-    return _paged_result(merged, features[:total], pages, complete)
-
-
-def _in_cursor_order(page: list[Any], cursor: int) -> bool:
-    """True unless numeric ids are not strictly ascending or not all above the cursor.
-
-    Features without a usable numeric id are skipped by this check.
-    """
-    numbers = [cursor]
-    for feature in page:
-        value = _cursor(feature)
-        if value is not None:
-            numbers.append(value)
-    return all(a < b for a, b in zip(numbers, numbers[1:]))
-
-
-def _paged_result(
-    merged: dict[str, Any], features: list[Any], pages: int, complete: bool
-) -> dict[str, Any]:
-    """The first page's response with parcels.features replaced by the merged features."""
-    parcels = merged.get("parcels")
-    collection = {**(parcels if isinstance(parcels, dict) else {}), "features": features}
-    collection.setdefault("type", "FeatureCollection")
-    result = {**merged, "parcels": collection}
-    present = [key for key in ("pages", "complete") if key in merged]
-    lost = [key for key in present if f"response_{key}" in merged]
-    moved = [key for key in present if key not in lost]
-    for key in moved:
-        result[f"response_{key}"] = merged[key]
-    for keys, text in ((lost, "not kept"), (moved, "kept")):
-        if keys:
-            names = "/".join(keys)
-            renamed = "/".join(f"response_{key}" for key in keys)
-            detail = f"({renamed} already present)" if keys is lost else f"as {renamed}"
-            print(f"regrid: paging note: response {names} {text} {detail}", file=sys.stderr)
-    return {**result, "pages": pages, "complete": complete}
+    return paged_search(
+        client,
+        command,
+        max_records=total,
+        limit=limit,
+        args=args,
+        options=options,
+        progress=progress,
+        on_note=_cli_paging_note,
+    )
 
 
 def _freshness(args: dict[str, Any], sent: list[int]) -> None:
@@ -600,14 +378,7 @@ def _freshness(args: dict[str, Any], sent: list[int]) -> None:
                 "County not found in cached verse response; use --refresh to refetch"
             ) from exc
         raise
-    print(
-        json.dumps(
-            {**dates, "verse_retrieved_at": retrieved_at, "cache": state},
-            indent=2,
-            ensure_ascii=False,
-            allow_nan=False,
-        )
-    )
+    print(_dumps_indented({**dates, "verse_retrieved_at": retrieved_at, "cache": state}))
 
 
 def _run_freshness(args: dict[str, Any]) -> int:
@@ -899,17 +670,9 @@ def main(argv: list[str] | None = None) -> int:
     count = 0
     progress: dict[str, Any] = {}
     try:
-        output_path: Path | None = None
-        if output is not None:
-            if not output:
-                raise parcel_map.MapError("Output path cannot be empty")
-            output_path = Path(output)
-            if not output_path.parent.is_dir():
-                raise parcel_map.MapError("Output directory does not exist")
-            if output_path.is_dir():
-                raise parcel_map.MapError("Output path is a directory")
-            if not replace and os.path.lexists(output_path):
-                raise parcel_map.MapError(parcel_map.EXISTS)
+        output_path = (
+            parcel_map.check_output_path(output, replace=replace) if output is not None else None
+        )
         options = _object(args.pop("options", "{}"))
         for name in ("geojson", "fields", "details", "metadata"):
             if args.get(name) is not None:
@@ -932,20 +695,20 @@ def main(argv: list[str] | None = None) -> int:
         if output_path is not None:
             parcel_map.write_atomic_bytes(output_path, result, replace=replace)
         else:
-            print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+            print(_dumps_indented(result))
     except (RegridError, ValueError, TypeError, OSError, RecursionError) as exc:
         # SDK messages are sanitized; local messages may contain supplied option names/paths.
         generic = "Invalid input or output file"
-        if isinstance(exc, (RegridError, _PagingError, parcel_map.MapError, RecursionError)):
+        if isinstance(exc, (RegridError, PagingError, parcel_map.MapError, RecursionError)):
             message = _error_message(exc, os_error=generic, type_error=generic)
+            if isinstance(exc, PagingError) and exc.code is not None:
+                message = _CLI_PAGING_MESSAGES.get(exc.code, message)
         else:
             message = generic
-        if isinstance(exc, (RegridError, _PagingError)) and progress.get("pages"):
-            partial = _paged_result(
-                progress["merged"], progress["features"], progress["pages"], False
-            )
+        if isinstance(exc, (RegridError, PagingError)) and progress.get("pages"):
+            partial = partial_paged_result(progress, on_note=_cli_paging_note)
             try:
-                text = json.dumps(partial, indent=2, ensure_ascii=False, allow_nan=False)
+                text = _dumps_indented(partial)
             except (ValueError, RecursionError):
                 text = None
             if text is not None:

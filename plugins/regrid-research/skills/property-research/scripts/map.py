@@ -90,13 +90,23 @@ def parse_finite(value: object) -> float | None:
     return _finite(value)
 
 
-_parse_finite = parse_finite
-
-
 def _in_us(lon: float, lat: float) -> bool:
     return any(
         west <= lon <= east and south <= lat <= north for west, south, east, north in US_BOUNDS
     )
+
+
+def _validate_path_chars(target: Path | str, *, message: str) -> Path:
+    path = Path(target)
+    raw = str(path)
+    if "\x00" in raw:
+        raise MapError(message)
+    try:
+        raw.encode("utf-8")
+        os.fsencode(path)
+    except (UnicodeEncodeError, ValueError):
+        raise MapError(message) from None
+    return path
 
 
 def same_file_key(path: Path | str) -> str:
@@ -104,11 +114,12 @@ def same_file_key(path: Path | str) -> str:
 
     Conservative on case-sensitive filesystems: names differing only by case collide.
     """
+    checked = _validate_path_chars(path, message="Invalid path")
     try:
-        resolved = unicodedata.normalize("NFC", str(Path(path).resolve()))
+        resolved = unicodedata.normalize("NFC", str(checked.resolve()))
         try:
             # Python 3.13+ resolve() no longer raises on a loop, so probe explicitly.
-            os.stat(path)
+            os.stat(checked)
         except (FileNotFoundError, NotADirectoryError):  # missing output; reported by the caller
             pass
     except RuntimeError as exc:  # Python <= 3.12 resolve() on a symlink loop
@@ -169,6 +180,38 @@ def _validate_structure(geometry: object) -> dict:
     return geometry
 
 
+def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]:
+    """Validate a geometry, drop degenerate rings, and return (geometry, warnings, area_m2)."""
+    valid = _validate_structure(geometry)
+    warnings: list[str] = []
+    kept: list[Any] = []
+    polygon_areas: list[float] = []
+    for polygon in _polygons(valid):
+        outer, *holes = polygon
+        outer_area = _ring_area_m2(outer)
+        if outer_area < MIN_RING_AREA_M2:
+            warnings.append(DEGENERATE)
+            continue
+        solid: list[Any] = []
+        hole_areas: list[float] = []
+        for hole in holes:
+            hole_area = _ring_area_m2(hole)
+            if hole_area >= MIN_RING_AREA_M2:
+                solid.append(hole)
+                hole_areas.append(hole_area)
+            else:
+                warnings.append(DEGENERATE)
+        kept.append([outer, *solid])
+        polygon_areas.append(outer_area - sum(hole_areas))
+    if not kept:
+        raise MapError("Polygon ring has zero area")
+    area_m2 = sum(polygon_areas)
+    if not warnings:
+        return valid, [], area_m2
+    coordinates = kept if valid["type"] == "MultiPolygon" else kept[0]
+    return {**valid, "coordinates": coordinates}, warnings, area_m2
+
+
 def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
     """Validate a geometry and drop degenerate rings; returns (geometry, warnings).
 
@@ -176,23 +219,8 @@ def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
     degenerate member polygons are dropped, each with a warning; the geometry fails with
     "Polygon ring has zero area" only when no non-degenerate polygon remains.
     """
-    valid = _validate_structure(geometry)
-    warnings: list[str] = []
-    kept: list[Any] = []
-    for polygon in _polygons(valid):
-        outer, *holes = polygon
-        if _ring_area_m2(outer) < MIN_RING_AREA_M2:
-            warnings.append(DEGENERATE)
-            continue
-        solid = [hole for hole in holes if _ring_area_m2(hole) >= MIN_RING_AREA_M2]
-        warnings.extend([DEGENERATE] * (len(holes) - len(solid)))
-        kept.append([outer, *solid])
-    if not kept:
-        raise MapError("Polygon ring has zero area")
-    if not warnings:
-        return valid, []
-    coordinates = kept if valid["type"] == "MultiPolygon" else kept[0]
-    return {**valid, "coordinates": coordinates}, warnings
+    pruned, warnings, _ = _prune_geometry_with_area(geometry)
+    return pruned, warnings
 
 
 def validate_geometry(geometry: object) -> None:
@@ -226,16 +254,23 @@ def geometry_area_sqft(geometry: dict) -> float:
 
 
 def _recorded_sqft(value: Any) -> float | None:
-    number = _parse_finite(value)
+    number = parse_finite(value)
     return number if number is not None and number > 0 else None
 
 
-def area_check(feature: dict, tolerance: float = 0.05) -> dict[str, Any]:
+def area_check(
+    feature: dict, tolerance: float = 0.05, *, computed_sqft: float | None = None
+) -> dict[str, Any]:
     """Compare computed and recorded area; callers must run validate_geometry first."""
     geometry = feature.get("geometry")
     fields = _fields(feature)
     recorded = _recorded_sqft(fields.get("ll_gissqft"))
-    computed = None if geometry is None else geometry_area_sqft(geometry)
+    if geometry is None:
+        computed = None
+    elif computed_sqft is not None:
+        computed = computed_sqft
+    else:
+        computed = geometry_area_sqft(geometry)
     if computed is None or recorded is None:
         return {
             "status": "unavailable",
@@ -313,7 +348,7 @@ def _text(value: object) -> str:
 def fallback_point(feature: dict) -> list[float] | None:
     """The feature's numeric (lat, lon) fields when inside US bounds, else None."""
     fields = _fields(feature)
-    lat, lon = _parse_finite(fields.get("lat")), _parse_finite(fields.get("lon"))
+    lat, lon = parse_finite(fields.get("lat")), parse_finite(fields.get("lon"))
     if lat is None or lon is None or not _in_us(lon, lat):
         return None
     return [lat, lon]
@@ -588,31 +623,67 @@ def write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
     _write_atomic_bytes(path, data, replace=replace)
 
 
+def check_output_path(
+    target: Path | str,
+    *,
+    replace: bool = False,
+    check_exists: bool = True,
+    dir_error: str = "Output path is a directory",
+    exists_error: str = EXISTS,
+) -> Path:
+    """Validate an output path before parsing inputs or making API requests."""
+    if isinstance(target, str) and not target:
+        raise MapError("Output path cannot be empty")
+    path = _validate_path_chars(target, message="Invalid output path")
+    if not path.parent.is_dir():
+        raise MapError("Output directory does not exist")
+    if path.is_dir():
+        raise MapError(dir_error)
+    if check_exists and not replace and os.path.lexists(path):
+        raise MapError(exists_error)
+    return path
+
+
 def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
     if not replace and os.path.lexists(path):
         raise MapError(EXISTS)
-    fd, temp = _temp_file(path.parent)
+    fd, created = _temp_file(path.parent)
+    temp: Path | None = created
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         if replace:
-            os.replace(temp, path)
+            os.replace(created, path)
+            temp = None
             return
         try:
-            os.link(temp, path)  # atomic and never overwrites
+            os.link(created, path)  # atomic and never overwrites
         except FileExistsError:
             raise MapError(EXISTS) from None
         except OSError:  # hard links unsupported: exclusive create still never overwrites
+            created.unlink(missing_ok=True)
+            temp = None
             try:
-                with open(path, "xb") as handle:
-                    handle.write(data)
+                handle = open(path, "xb")
             except FileExistsError:
                 raise MapError(EXISTS) from None
+            try:
+                with handle:
+                    handle.write(data)
+            except BaseException:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
-def _check_and_prune(feature: dict, *, label: str | None = None) -> tuple[dict, list[str]]:
+def _check_and_prune_with_area(
+    feature: dict, *, label: str | None = None
+) -> tuple[dict, list[str], float | None]:
     prefix = f"{label}: " if label else ""
     properties = feature.get("properties")
     path = properties.get("path") if isinstance(properties, dict) else None
@@ -622,13 +693,13 @@ def _check_and_prune(feature: dict, *, label: str | None = None) -> tuple[dict, 
         raise MapError(f"{prefix}response omits geometry; it was requested without boundaries")
     geometry = feature["geometry"]
     if geometry is not None:
-        pruned, dropped = prune_geometry(geometry)
+        pruned, dropped, area_m2 = _prune_geometry_with_area(geometry)
         if dropped:
-            return {**feature, "geometry": pruned}, dropped
-        return feature, []
+            return {**feature, "geometry": pruned}, dropped, area_m2
+        return feature, [], area_m2
     if fallback_point(feature) is None:
         raise MapError(f"{label or 'Parcel'} has no boundary and no usable coordinates")
-    return feature, []
+    return feature, [], None
 
 
 def check_mappable(feature: dict, *, label: str | None = None) -> None:
@@ -636,7 +707,7 @@ def check_mappable(feature: dict, *, label: str | None = None) -> None:
 
     With ``label`` the path and omitted-geometry messages are prefixed ``label: `` as render does.
     """
-    _check_and_prune(feature, label=label)
+    _check_and_prune_with_area(feature, label=label)
 
 
 def render(
@@ -649,14 +720,13 @@ def render(
     replace: bool = False,
     neighbours_path: Path | None = None,
 ) -> dict[str, Any]:
+    _validate_path_chars(output_path, message="Invalid output path")
     if same_file_key(output_path) == same_file_key(response_path):
         raise MapError("Output must not be the response file")
     if neighbours_path is not None and same_file_key(output_path) == same_file_key(neighbours_path):
         raise MapError("Output must not be the neighbours file")
-    if not Path(output_path).parent.is_dir():
-        raise MapError("Output directory does not exist")
-    if Path(output_path).is_dir():
-        raise MapError("Output path is a directory")
+    # Check existence upfront before parsing/pruning large responses.
+    output = check_output_path(output_path, replace=replace)
     document = _load_json(response_path, "Response file is not valid JSON")
     features = load_features(document)
     if not all(isinstance(feature, dict) for feature in features):
@@ -666,11 +736,12 @@ def render(
     warnings: list[str] = []
     for number, feature in enumerate(chosen, 1):
         name = f"Candidate {number}" if all_candidates else "Parcel"
-        feature, dropped = _check_and_prune(feature, label=name)
+        feature, dropped, area_m2 = _check_and_prune_with_area(feature, label=name)
         if dropped:
             chosen[number - 1] = feature
             warnings.extend(f"{name}: {text}" for text in dropped)
-        check = area_check(feature)
+        computed_sqft = None if area_m2 is None else area_m2 * SQFT_PER_SQM
+        check = area_check(feature, computed_sqft=computed_sqft)
         checks.append(check)
         if check["status"] == "mismatch":
             warnings.append(
@@ -700,7 +771,6 @@ def render(
         warnings=warnings,
         neighbours=neighbours,
     )
-    output = Path(output_path)
     _write_atomic(output, page, replace=replace)
     return {
         "output": str(output),
@@ -728,11 +798,14 @@ _PROPERTY_COLUMNS = frozenset({"headline", "path", "ll_uuid"})
 NO_OUTPUT = "Choose --csv and/or --geojson"
 
 
-_PLAIN_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+_PLAIN_NUMBER = re.compile(r"[+-]?(\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
 
 
 _CSV_NON_JSON_ERROR = "A CSV cell contains a value that is not JSON (NaN or Infinity)"
 _TOO_DEEP_ERROR = "Response or input is nested too deeply"
+
+
+_CSV_FORMULA_PREFIXES = frozenset({"=", "+", "-", "@", "\t", "\r", "\n"})
 
 
 def _csv_cell(value: object) -> str:
@@ -750,7 +823,8 @@ def _csv_cell(value: object) -> str:
             raise MapError(_TOO_DEEP_ERROR) from error
     else:
         text = str(value)
-    if text[:1] not in {"=", "+", "-", "@", "\t", "\r"}:
+    stripped = text.lstrip()
+    if text[:1] not in _CSV_FORMULA_PREFIXES and stripped[:1] not in _CSV_FORMULA_PREFIXES:
         return text
     if _PLAIN_NUMBER.fullmatch(text) and math.isfinite(float(text)):
         return text
@@ -791,16 +865,18 @@ def export(
     """Write a saved parcel response as CSV and/or GeoJSON; makes no requests."""
     if csv_path is None and geojson_path is None:
         raise MapError(NO_OUTPUT)
-    targets = [Path(p) for p in (csv_path, geojson_path) if p is not None]
+    targets = [
+        _validate_path_chars(p, message="Invalid output path")
+        for p in (csv_path, geojson_path)
+        if p is not None
+    ]
     if len({same_file_key(target) for target in targets}) != len(targets):
         raise MapError("CSV and GeoJSON outputs must be different files")
     for target in targets:
-        if not target.parent.is_dir():
-            raise MapError("Output directory does not exist")
-        if target.is_dir():
-            raise MapError("Output path is a directory")
         if same_file_key(target) == same_file_key(response_path):
             raise MapError("Output must not be the response file")
+        # Check existence upfront before loading/validating the response JSON.
+        check_output_path(target, replace=replace)
     document = _load_json(response_path, "Response file is not valid JSON")
     features = load_features(document)
     for number, feature in enumerate(features):
@@ -815,10 +891,6 @@ def export(
             raise MapError(f"{name}: response omits geometry; it was requested without boundaries")
         if feature.get("geometry") is not None:
             validate_geometry(feature["geometry"])
-    if not replace:
-        for target in targets:
-            if os.path.lexists(target):
-                raise MapError(EXISTS)
     columns = list(CORE_COLUMNS)
     if all_fields:
         extras = {key for feature in features for key in _fields(feature)}

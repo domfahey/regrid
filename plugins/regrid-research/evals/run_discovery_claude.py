@@ -66,7 +66,7 @@ def argv(cli: str, model: str, budget: float) -> list[str]:
 
 def environment() -> dict[str, str]:
     # CLI retains its normal OAuth store (including macOS Keychain account lookup via USER/LOGNAME
-    # and Windows profile vars), while project/API credentials are never inherited.
+    # and Windows profile/runtime vars), while project/API credentials are never inherited.
     allowed = {
         "HOME",
         "PATH",
@@ -75,13 +75,26 @@ def environment() -> dict[str, str]:
         "LC_ALL",
         "USER",
         "LOGNAME",
+        "CLAUDE_CONFIG_DIR",
+    }
+    windows_allowed = {
         "USERNAME",
         "USERPROFILE",
         "LOCALAPPDATA",
         "APPDATA",
-        "CLAUDE_CONFIG_DIR",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "TEMP",
+        "TMP",
+        "PATHEXT",
+        "COMSPEC",
     }
-    return {key: value for key, value in os.environ.items() if key in allowed}
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key in allowed or key.upper() in windows_allowed
+    }
 
 
 def text_output(value: str | bytes | None) -> str:

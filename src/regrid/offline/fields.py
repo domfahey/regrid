@@ -11,6 +11,23 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+_MAX_JSON_DEPTH = 1_000
+
+
+def _check_json_depth(value: Any) -> None:
+    """Reject deeply nested containers before str() or indented json.dumps()."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
 
 
 def default_catalog(here: Path | None = None) -> Path:
@@ -24,10 +41,23 @@ def default_catalog(here: Path | None = None) -> Path:
     )
 
 
-try:
-    DEFAULT_CATALOG = default_catalog()
-except FileNotFoundError:
-    DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "references" / "fields.json"
+if TYPE_CHECKING:
+    DEFAULT_CATALOG: Path
+else:
+
+    def __getattr__(name: str) -> Path:
+        if name == "DEFAULT_CATALOG":
+            try:
+                return default_catalog()
+            except FileNotFoundError:
+                return Path(__file__).resolve().parent.parent / "references" / "fields.json"
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), "DEFAULT_CATALOG"})
+
+
 KEYS = ("name", "datatype", "tier", "category", "description")
 
 
@@ -86,11 +116,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1
-    if args.command == "explain":
-        result: dict = explain(catalog, args.names)
-    else:
-        result = {"matches": search(catalog, args.term)}
     try:
+        _check_json_depth(catalog)
+        if args.command == "explain":
+            result: dict = explain(catalog, args.names)
+        else:
+            result = {"matches": search(catalog, args.term)}
         text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
     except (ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)

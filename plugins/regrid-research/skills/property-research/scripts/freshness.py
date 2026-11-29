@@ -14,12 +14,28 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 MAX_AGE_DAYS_LIMIT = 36500
 FUTURE_SKEW = timedelta(minutes=5)
 DATE_KEYS = ("last_refresh", "assessor_data_date", "usps_data_date")
+_MAX_JSON_DEPTH = 1_000
+
+
+def _dumps_indented(value: dict[str, Any]) -> str:
+    """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
 
 
 class FreshnessError(ValueError):
@@ -70,10 +86,23 @@ def county_dates(verse: dict, path: str) -> dict[str, Any]:
 def default_cache_path(env: Mapping[str, str] | None = None, os_name: str | None = None) -> Path:
     """Default verse cache: %LOCALAPPDATA% on Windows, else XDG_CACHE_HOME or ~/.cache."""
     env = os.environ if env is None else env
-    if (os.name if os_name is None else os_name) == "nt":
-        base = env.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    platform_name = os.name if os_name is None else os_name
+    if platform_name == "nt":
+        candidate = env.get("LOCALAPPDATA") or ""
+        pure = PureWindowsPath(candidate)
+        valid = (
+            "\x00" not in candidate
+            and pure.is_absolute()
+            and len(pure.drive) == 2
+            and pure.drive[0].isascii()
+            and pure.drive[0].isalpha()
+            and pure.drive[1] == ":"
+        )
+        base = candidate if valid else str(Path.home() / "AppData" / "Local")
     else:
-        base = env.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        candidate = env.get("XDG_CACHE_HOME") or ""
+        valid = "\x00" not in candidate and PurePosixPath(candidate).is_absolute()
+        base = candidate if valid else str(Path.home() / ".cache")
     return Path(base) / "regrid" / "verse.json"
 
 
@@ -160,7 +189,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError("Verse path cannot be empty")
         document = json.loads(Path(args.verse).read_text(encoding="utf-8"))
         result = county_dates(document, args.path)
-        text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
+        text = _dumps_indented(result)
     except (OSError, ValueError, RecursionError) as exc:
         print(f"freshness: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1

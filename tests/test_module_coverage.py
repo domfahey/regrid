@@ -206,19 +206,247 @@ def test_main_multi_module_config_and_source_dir_completeness(tmp_path, monkeypa
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("COVERAGE_FILE", raising=False)
 
-    # Overall coverage is >95%, but low.py is below the configured 95% threshold.
+    # All 3 modules are measured; low.py fails without 'not measured'.
     assert checker.main(["--source-dir", "pkg"]) == 1
     err = capsys.readouterr().err
     assert "FAIL per-module coverage gate (95.00%)" in err
+    assert "not measured" not in err
+    assert "failed for 1 of 3 module(s)" in err
     assert "low.py" in err
 
     # With an unmeasured module added under pkg/, --source-dir flags it as missing (0.00%).
     (pkg / "unmeasured.py").write_text("x = 1\n", encoding="utf-8")
     assert checker.main(["--fail-under", "50", "--source-dir", "pkg"]) == 1
     err = capsys.readouterr().err
-    assert "unmeasured.py" in err
-    assert "not measured" in err
+    assert "failed for 1 of 4 module(s)" in err
+    assert "unmeasured.py (not measured)" in err
 
     # Missing --source-dir fails cleanly.
     assert checker.main(["--source-dir", "does_not_exist"]) == 1
     assert "Source directory not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad_fail_under", ["-5", "105", "nan"])
+def test_main_rejects_invalid_configured_fail_under(tmp_path, monkeypatch, capsys, bad_fail_under):
+    mod = tmp_path / "sample.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        f"[tool.coverage.report]\nfail_under = {bad_fail_under}\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    assert checker.main([]) == 1
+    assert "Invalid coverage threshold" in capsys.readouterr().err
+
+
+def test_main_rejects_negative_configured_precision_and_evaluate_report(
+    tmp_path, monkeypatch, capsys
+):
+    with pytest.raises(ValueError, match="Invalid coverage precision"):
+        checker.evaluate_report(
+            {
+                "meta": {"branch_coverage": True},
+                "files": {"a.py": {"summary": {"percent_covered": 100.0}}},
+            },
+            95.0,
+            precision=-1,
+        )
+
+    mod = tmp_path / "sample.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.coverage.report]\nfail_under = 80\nprecision = -1\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    assert checker.main([]) == 1
+    assert "Invalid coverage precision" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("precision", "expected_threshold"), [(0, "80%"), (1, "80.0%")])
+def test_main_honors_configured_fail_under_and_precision(
+    tmp_path, monkeypatch, capsys, precision, expected_threshold
+):
+    mod = tmp_path / "sample.py"
+    mod.write_text(
+        "def f(x):\n    if x:\n        return 1\n    return 2\nf(True)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        f"[tool.coverage.report]\nfail_under = 80\nprecision = {precision}\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    assert checker.main([]) == 1
+    err = capsys.readouterr().err
+    assert f"FAIL per-module coverage gate ({expected_threshold})" in err
+
+
+def test_source_dir_empty_and_duplicate_expected_files(tmp_path, monkeypatch, capsys):
+    # Empty existing --source-dir fails cleanly.
+    empty_dir = tmp_path / "empty_pkg"
+    empty_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert checker.main(["--source-dir", str(empty_dir)]) == 1
+    assert "No Python modules found under source directory" in capsys.readouterr().err
+
+    # Duplicate expected_files must not double-count unmeasured modules.
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    report = {
+        "meta": {"branch_coverage": True},
+        "files": {"pkg/high.py": {"summary": {"percent_covered": 100.0}}},
+    }
+    unmeasured = pkg / "unmeasured.py"
+    failures, lowest, count = checker.evaluate_report(
+        report,
+        95.0,
+        expected_files=[unmeasured, pkg / "." / "unmeasured.py"],
+    )
+    assert count == 2
+    assert len(failures) == 1
+    assert lowest[0].endswith("unmeasured.py (not measured)")
+
+
+def test_check_data_file_defaults_to_precision_2_when_pyproject_omits_precision(
+    tmp_path, monkeypatch
+):
+    mod = tmp_path / "near_miss.py"
+    lines = [f"v{i} = {i}" for i in range(32)]
+    lines.extend(["def f(x):", "    if x:", "        return 1", "    return 2", "f(True)"])
+    mod.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    # 37/39 = 94.87%: must fail 95% gate at default precision=2 even when pyproject.toml exists.
+    threshold, precision, failures, lowest, count = checker.check_data_file()
+    assert threshold == 95.0
+    assert precision == 2
+    assert count == 1
+    assert len(failures) == 1
+    assert lowest[2] == "94.87"
+
+    # Explicit precision = 0 in [tool.coverage.report] is still honored (94.87% rounds to 95%).
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.coverage.report]\nprecision = 0\n", encoding="utf-8"
+    )
+    threshold, precision, failures, lowest, count = checker.check_data_file()
+    assert precision == 0
+    assert failures == []
+    assert lowest[2] == "95"
+
+    # setup.cfg without [coverage:report] precision also defaults to precision=2, while
+    # .coveragerc [report] precision = 0 is honored.
+    (tmp_path / "pyproject.toml").unlink()
+    (tmp_path / "setup.cfg").write_text("[report]\nprecision = 0\n", encoding="utf-8")
+    _, precision, failures, _, _ = checker.check_data_file()
+    assert precision == 2
+    assert len(failures) == 1
+
+    (tmp_path / ".coveragerc").write_text("[report]\nprecision = 0\n", encoding="utf-8")
+    _, precision, failures, _, _ = checker.check_data_file()
+    assert precision == 0
+    assert failures == []
+
+
+def test_collect_source_files_allows_pycache_ancestor_and_format_threshold_precision(tmp_path):
+    parent_pycache = tmp_path / "__pycache__" / "pkg"
+    parent_pycache.mkdir(parents=True)
+    mod = parent_pycache / "mod.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    inner_pycache = parent_pycache / "__pycache__"
+    inner_pycache.mkdir()
+    (inner_pycache / "cached.py").write_text("x = 2\n", encoding="utf-8")
+
+    assert checker._collect_source_files(parent_pycache) == [mod]
+    assert checker._format_threshold(95.00001, 2) == "95.00001"
+
+
+def test_precision_detection_respects_case_active_config_and_ini_section_precedence(
+    tmp_path, monkeypatch
+):
+    mod = tmp_path / "near_miss.py"
+    lines = [f"v{i} = {i}" for i in range(32)]
+    lines.extend(["def f(x):", "    if x:", "        return 1", "    return 2", "f(True)"])
+    mod.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    # Uppercase SETUP.CFG without [coverage:report] precision must default to precision=2,
+    # even when bare [report] sets precision = 0.
+    setup_cfg = tmp_path / "SETUP.CFG"
+    setup_cfg.write_text("[report]\nprecision = 0\n", encoding="utf-8")
+    assert checker._has_configured_precision([str(setup_cfg)]) is False
+
+    # Uppercase PYPROJECT.TOML ignores bare [report] precision.
+    pyproject = tmp_path / "PYPROJECT.TOML"
+    pyproject.write_text("[report]\nprecision = 0\n", encoding="utf-8")
+    assert checker._has_configured_precision([str(pyproject)]) is False
+
+    # In .coveragerc, [coverage:report] takes precedence over [report] when present,
+    # matching coverage.py HandyConfigParser.real_section("report").
+    rc = tmp_path / ".coveragerc"
+    rc.write_text("[coverage:report]\nfail_under = 95\n[report]\nprecision = 0\n", encoding="utf-8")
+    _, precision, failures, lowest, _ = checker.check_data_file()
+    assert precision == 2
+    assert lowest[2] == "94.87"
+    assert len(failures) == 1
+
+    # When [coverage:report] defines precision, it is honored.
+    rc.write_text("[coverage:report]\nprecision = 0\n[report]\nfail_under = 80\n", encoding="utf-8")
+    _, precision, failures, lowest, _ = checker.check_data_file()
+    assert precision == 0
+    assert lowest[2] == "95"
+    assert failures == []
+
+    # Active config file preference: ignore precision in non-active config_files_read entries.
+    other = tmp_path / "other.ini"
+    other.write_text("[report]\nprecision = 0\n", encoding="utf-8")
+    rc.write_text("[report]\nfail_under = 80\n", encoding="utf-8")
+    assert checker._has_configured_precision([str(other), str(rc)], active_config=str(rc)) is False
+
+
+def test_main_handles_configparser_error_cleanly(tmp_path, monkeypatch, capsys):
+    import configparser
+
+    mod = tmp_path / "sample.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".coveragerc").write_text("[report]\nfail_under = 80\n", encoding="utf-8")
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    real_read = configparser.ConfigParser.read
+    calls = 0
+
+    def broken_read(self, filenames, encoding=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return real_read(self, filenames, encoding=encoding)
+        raise configparser.ParsingError("broken.cfg")
+
+    monkeypatch.setattr(checker.configparser.ConfigParser, "read", broken_read)
+    assert checker.main([]) == 1
+    assert capsys.readouterr().err.startswith("module-coverage:")

@@ -30,7 +30,7 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 def _validate(model: type[ModelT], data: dict[str, Any]) -> ModelT:
     try:
         return model.model_validate(data)
-    except ValidationError:
+    except (ValidationError, RecursionError):
         pass
     # Raising after the handler also discards the sensitive exception context.
     raise RegridDecodeError("Regrid response failed schema validation")
@@ -39,7 +39,7 @@ def _validate(model: type[ModelT], data: dict[str, Any]) -> ModelT:
 def _parcels(data: dict[str, Any]) -> ParcelSearchResponse:
     try:
         return parse_parcel_response(data)
-    except ValidationError:
+    except (ValidationError, RecursionError):
         pass
     # Raising after the handler also discards the sensitive exception context.
     raise RegridDecodeError("Regrid response failed schema validation")
@@ -82,6 +82,26 @@ class TypedRegridClient:
     def close(self) -> None:
         """Close the shared typed/raw HTTP transport."""
         self.raw.close()
+
+    @property
+    def request_count(self) -> int:
+        """Total HTTP requests initiated through the shared transport."""
+        return self.raw.request_count
+
+    @property
+    def base_url(self) -> str:
+        """Configured API base URL."""
+        return self.raw.base_url
+
+    @property
+    def tiles_base_url(self) -> str:
+        """Configured tileserver base URL."""
+        return self.raw.tiles_base_url
+
+    @property
+    def timeout(self) -> float:
+        """Configured request timeout in seconds."""
+        return self.raw.timeout
 
     def point(
         self,

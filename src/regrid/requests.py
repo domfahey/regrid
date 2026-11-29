@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import date
 from functools import lru_cache
 from typing import Annotated, Any, Literal, TypeVar
 
@@ -89,8 +90,8 @@ class GeometryInput(StrictRequest):
         if not isinstance(value.get("type"), str) or not value["type"]:
             raise ValueError("GeoJSON requires a type")
         try:
-            json.dumps(value, allow_nan=False)
-        except (TypeError, ValueError, OverflowError, RecursionError):
+            json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
             raise ValueError("GeoJSON must contain finite JSON values") from None
         return value
 
@@ -137,10 +138,22 @@ class QueryRequest(StrictRequest):
             if not operators:
                 raise ValueError("Each field requires an operator")
         try:
-            json.dumps(value, allow_nan=False)
-        except (TypeError, ValueError, OverflowError, RecursionError):
+            json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
             raise ValueError("Filters require finite JSON values") from None
         return value
+
+
+def _iso_date(value: str) -> str:
+    date.fromisoformat(value)
+    return value
+
+
+IsoDate = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+    AfterValidator(_iso_date),
+]
 
 
 # Each endpoint's existing allowlist selects an exact model from this registry.
@@ -151,8 +164,8 @@ _OPTION_TYPES: dict[str, Any] = {
     "offset_id": Offset,
     "path": PathText,
     "geojson": Mapping[str, Any] | str,
-    "begin_date": Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$")],
-    "end_date": Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$")],
+    "begin_date": IsoDate,
+    "end_date": IsoDate,
 }
 for _name in (
     "return_custom",

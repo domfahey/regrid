@@ -1,0 +1,914 @@
+"""Tests for opt-in bounded SDK pagination and typed pagination."""
+
+from __future__ import annotations
+
+import traceback
+
+import httpx
+import pytest
+
+from regrid import (
+    PagingError,
+    RegridClient,
+    RegridDecodeError,
+    RegridHTTPError,
+    TypedRegridClient,
+    paged_search,
+    paged_search_typed,
+    paging,
+    partial_paged_result,
+)
+from regrid.models import ParcelResponse
+
+
+def _feats(*ids: object) -> list[dict[str, object]]:
+    return [{"type": "Feature", "id": i, "properties": {}} for i in ids]
+
+
+def _fc(ids: list[object]) -> dict[str, object]:
+    return {"type": "FeatureCollection", "features": _feats(*ids)}
+
+
+def _body(ids: list[object], **extra: object) -> dict[str, object]:
+    return {"parcels": _fc(ids), **extra}
+
+
+def _client_for_bodies(
+    bodies: list[object],
+    *,
+    seen: list[httpx.Request] | None = None,
+    max_limit: int = 1000,
+    fail_on: int | None = None,
+) -> RegridClient:
+    requests = seen if seen is not None else []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if fail_on is not None and len(requests) == fail_on:
+            return httpx.Response(500, text="secret-upstream-body")
+        body = bodies[min(len(requests), len(bodies)) - 1]
+        return httpx.Response(200, json=body)
+
+    return RegridClient(
+        "secret-test-token",
+        max_limit=max_limit,
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def test_paging_error_is_value_error() -> None:
+    assert issubclass(PagingError, ValueError)
+
+
+@pytest.mark.parametrize("operation", ["address", "apn", "owner", "parcel", "unknown"])
+def test_paged_search_rejects_unsupported_operation_before_request(operation: str) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="point, area, and query"):
+            paged_search(client, operation, max_records=5, limit=2)  # type: ignore[arg-type]
+    assert seen == [] and client.request_count == 0
+
+
+@pytest.mark.parametrize("bad_max", [0, -1, True, False, 1.5, "5", None])
+def test_paged_search_rejects_invalid_max_records_before_request(bad_max: object) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="positive integer max_records and limit"):
+            paged_search(
+                client,
+                "point",
+                max_records=bad_max,  # type: ignore[arg-type]
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+    assert seen == [] and client.request_count == 0
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1, True, False, 1.5, "2", None])
+def test_paged_search_rejects_invalid_limit_before_request(bad_limit: object) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="positive integer max_records and limit"):
+            paged_search(
+                client,
+                "point",
+                max_records=5,
+                limit=bad_limit,  # type: ignore[arg-type]
+                args={"lat": 30.0, "lon": -90.0},
+            )
+    assert seen == [] and client.request_count == 0
+
+
+@pytest.mark.parametrize(
+    ("limit", "opt_limit"),
+    [(2, 3), (1, True), (2, "2"), (2, None)],
+)
+def test_paged_search_rejects_conflicting_options_limit(limit: int, opt_limit: object) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="options\\['limit'\\]"):
+            paged_search(
+                client,
+                "point",
+                max_records=5,
+                limit=limit,
+                args={"lat": 30.0, "lon": -90.0},
+                options={"limit": opt_limit},
+            )
+    assert seen == []
+
+
+def test_paged_search_rejects_overlapping_args_and_options() -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="conflicting keys"):
+            paged_search(
+                client,
+                "point",
+                max_records=5,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                options={"lat": 31.0},
+            )
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("args", "options"),
+    [
+        ({"geojson": {"type": "Point", "coordinates": [0, 0]}, "method": "POST"}, {}),
+        ({"geojson": {"type": "Point", "coordinates": [0, 0]}}, {"method": "POST"}),
+    ],
+)
+def test_paged_search_rejects_post_point_before_request(
+    args: dict[str, object], options: dict[str, object]
+) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="POST point"):
+            paged_search(client, "point", max_records=5, limit=2, args=args, options=options)
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("operation", "args", "options", "match"),
+    [
+        ("point", {"lat": 30.0, "lon": -90.0}, {"offset_id": 0}, "offset_id"),
+        ("point", {"lat": 30.0, "lon": -90.0}, {"paging": False}, "Invalid Regrid request"),
+        ("point", {"lat": 30.0, "lon": -90.0}, {"return_count": True}, "return_count"),
+        ("point", {"lat": 30.0, "lon": -90.0}, {"return_parcels": False}, "return_parcels=False"),
+        (
+            "query",
+            {"fields": {"yearbuilt": {"order": "ASC"}}},
+            {},
+            "incompatible with these query filters",
+        ),
+        (
+            "query",
+            {"fields": {"nope_field": {"eq": "x"}}, "validate_fields": True},
+            {},
+            "Field is not queryable",
+        ),
+    ],
+)
+def test_paged_search_pre_billing_guards(
+    operation: str,
+    args: dict[str, object],
+    options: dict[str, object],
+    match: str,
+) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match=match) as caught:
+            paged_search(
+                client,
+                operation,  # type: ignore[arg-type]
+                max_records=4,
+                limit=2,
+                args=args,
+                options=options,
+            )
+    assert "nope_field" not in str(caught.value)
+    assert seen == [] and client.request_count == 0
+
+
+def test_paged_search_rejects_limit_above_client_max_before_request() -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen, max_limit=10) as client:
+        with pytest.raises(PagingError, match="limit exceeds configured maximum"):
+            paged_search(
+                client,
+                "point",
+                max_records=20,
+                limit=50,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+    assert seen == [] and client.request_count == 0
+
+
+def test_paged_search_point_area_query_and_silent_default_notes() -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1, 10]), _body([11, 20]), _body([21])], seen=seen) as client:
+        result = paged_search(
+            client,
+            "point",
+            max_records=5,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            options={"return_count": False, "return_parcels": True},
+        )
+    assert result["pages"] == 3 and result["complete"] is True
+    assert [f["id"] for f in result["parcels"]["features"]] == [1, 10, 11, 20, 21]
+    assert [r.url.params["offset_id"] for r in seen] == ["0", "10", "20"]
+    assert [r.url.params["limit"] for r in seen] == ["2", "2", "1"]
+
+    area_seen: list[httpx.Request] = []
+    notes: list[str] = []
+    with _client_for_bodies([_body([1, 2]), _body([3])], seen=area_seen) as client:
+        area_res = paged_search(
+            client,
+            "area",
+            max_records=5,
+            limit=2,
+            args={"geojson": {"type": "Point", "coordinates": [1, 2]}},
+            options={"limit": 2},
+            on_note=notes.append,
+        )
+    assert area_res["pages"] == 2 and area_res["complete"] is True
+    assert [f["id"] for f in area_res["parcels"]["features"]] == [1, 2, 3]
+    assert notes == ["up to 3 requests for 5 records"]
+
+    query_seen: list[httpx.Request] = []
+    with _client_for_bodies([_body(["10", "11"])], seen=query_seen) as client:
+        query_res = paged_search(
+            client,
+            "query",
+            max_records=2,
+            limit=2,
+            args={"fields": {"geoid": {"eq": "48113"}}},
+        )
+    assert query_seen[0].url.path == "/api/v2/parcels/query"
+    assert query_res["complete"] is True
+
+
+def test_paged_search_stopping_conditions_and_notes() -> None:
+    notes: list[str] = []
+    with _client_for_bodies([_body([1, 7]), _body([7, 8])]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out["complete"] is False and out["pages"] == 2
+    assert [f["id"] for f in out["parcels"]["features"]] == [1, 7, 8]
+    assert "paging stopped: results not in cursor order" in notes
+
+    notes.clear()
+    with _client_for_bodies([_body(["abc", 5]), _body(["abc", "abc"])]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=6,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out["complete"] is False and out["pages"] == 2
+    assert "paging stopped: cursor did not advance" in notes
+
+    notes.clear()
+    with _client_for_bodies([_body([1, "bad"]), _body([2, 3])]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out["complete"] is False and out["pages"] == 1
+    assert "paging stopped: no cursor in response" in notes
+
+
+def test_paged_search_merges_siblings_trims_and_preserves_reserved_keys() -> None:
+    def uuid_feat(fid: object, uuid: str) -> dict[str, object]:
+        return {"type": "Feature", "id": fid, "properties": {"ll_uuid": uuid}}
+
+    def building(bid: str, uuids: list[str]) -> dict[str, object]:
+        return {"type": "Feature", "id": bid, "properties": {"ll_uuids": uuids}}
+
+    first = {
+        "parcels": {
+            "type": "FeatureCollection",
+            "features": [uuid_feat(1, "u1"), uuid_feat(2, "u2")],
+        },
+        "buildings": {"type": "FeatureCollection", "features": [building("b1", ["u1"])]},
+        "extras": [1],
+        "pages": "server-pages",
+        "response_pages": "existing",
+        "complete": "server-complete",
+    }
+    second = {
+        "parcels": {
+            "type": "FeatureCollection",
+            "features": [uuid_feat(3, "u3"), uuid_feat(4, "u4")],
+        },
+        "buildings": {
+            "type": "FeatureCollection",
+            "features": [
+                building("b3", ["u3"]),
+                building("b4", ["u4"]),
+                building("straddle", ["u3", "u4"]),
+            ],
+        },
+        "extras": {"shape": "changed"},
+    }
+    notes: list[str] = []
+    with _client_for_bodies([first, second]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=3,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert [f["id"] for f in out["parcels"]["features"]] == [1, 2, 3]
+    assert [f["id"] for f in out["buildings"]["features"]] == ["b1", "b3", "straddle"]
+    assert out["extras"] == [1]
+    assert out["pages"] == 2 and out["complete"] is True
+    assert out["response_pages"] == "existing"
+    assert out["response_complete"] == "server-complete"
+    assert "paging note: extras shape changed; later pages ignored for it" in notes
+    assert "paging note: response pages not kept (response_pages already present)" in notes
+    assert "paging note: response complete kept as response_complete" in notes
+
+
+def test_paged_search_mid_stream_error_preserves_progress() -> None:
+    progress: dict[str, object] = {}
+    with _client_for_bodies([_body([1, 10]), _body([11, 20])], fail_on=2) as client:
+        with pytest.raises(RegridHTTPError) as caught:
+            paged_search(
+                client,
+                "point",
+                max_records=6,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                progress=progress,
+            )
+    assert caught.value.status_code == 500
+    assert "secret-test-token" not in str(caught.value)
+    assert "secret-upstream-body" not in str(caught.value)
+    assert progress["pages"] == 1
+    assert [f["id"] for f in progress["features"]] == [1, 10]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "bad_page",
+    [{"parcels": "oops"}, {"parcels": {"features": "oops"}}, {"parcels": []}],
+)
+def test_paged_search_malformed_page_raises_paging_error(bad_page: object) -> None:
+    progress: dict[str, object] = {}
+    with _client_for_bodies([_body([1, 2]), bad_page]) as client:
+        with pytest.raises(PagingError, match="malformed page"):
+            paged_search(
+                client,
+                "point",
+                max_records=4,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                progress=progress,
+            )
+    assert progress["pages"] == 1
+
+
+def test_paged_search_non_dict_body_raises_decode_error_and_parse_page_guards() -> None:
+    progress: dict[str, object] = {}
+    with _client_for_bodies([_body([1, 2]), ["not-a-dict"]]) as client:
+        with pytest.raises(RegridDecodeError, match="JSON object"):
+            paged_search(
+                client,
+                "point",
+                max_records=4,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                progress=progress,
+            )
+    assert progress["pages"] == 1
+    with pytest.raises(PagingError, match="malformed page"):
+        paging._parse_page(["not-a-dict"])
+    assert paging._parse_page({"parcels": {"type": "FeatureCollection"}}) == []
+
+
+def test_paged_search_merge_variants_and_cap_exhaustion() -> None:
+    first = {
+        "parcels": _fc(["dup", 1]),
+        "buildings": _fc(["b1"]),
+        "extras": [1],
+        "zoning": None,
+        "notes_list": "not-a-list",
+        "coll_later": "not-a-coll",
+    }
+    second = {
+        "parcels": _fc(["dup", 2]),
+        "buildings": _fc(["b1", "b2"]),
+        "extras": {"changed": True},
+        "zoning": _fc(["z1"]),
+        "later_list": ["a", "a"],
+        "notes_list": [1],
+        "coll_later": _fc(["c1"]),
+    }
+    third = {
+        "parcels": _fc([4, 5]),
+        "extras": [2],
+        "later_list": ["b"],
+    }
+    notes: list[str] = []
+    # max_records=4, limit=2 -> requests_cap=2; "dup" is skipped on page 2 so 3 features < 4.
+    with _client_for_bodies([first, second, third]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out["pages"] == 2 and out["complete"] is False
+    assert [f["id"] for f in out["parcels"]["features"]] == ["dup", 1, 2]
+    assert [f["id"] for f in out["buildings"]["features"]] == ["b1", "b2"]
+    assert [f["id"] for f in out["zoning"]["features"]] == ["z1"]
+    assert out["later_list"] == ["a", "a"]
+    assert "paging note: extras shape changed; later pages ignored for it" in notes
+    assert "paging note: notes_list shape changed; later pages ignored for it" in notes
+    assert "paging note: coll_later shape changed; later pages ignored for it" in notes
+
+    notes.clear()
+    with _client_for_bodies([first, second, third]) as client:
+        out3 = paged_search(
+            client,
+            "point",
+            max_records=5,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out3["pages"] == 3 and out3["complete"] is True
+    assert out3["later_list"] == ["a", "a", "b"]
+    assert sum("extras shape changed" in n for n in notes) == 1
+
+
+def test_paged_search_empty_page_is_complete() -> None:
+    with _client_for_bodies([{}]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+        )
+    assert out["parcels"] == {"type": "FeatureCollection", "features": []}
+    assert out["pages"] == 1 and out["complete"] is True
+
+
+def test_paged_search_typed_returns_model_and_sanitizes_validation_errors() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(200, json=_body([1, 2]))
+        return httpx.Response(200, json=_body([3]))
+
+    with TypedRegridClient(
+        "secret-test-token", transport=httpx.MockTransport(handler)
+    ) as typed_client:
+        result = paged_search_typed(
+            typed_client,
+            "point",
+            max_records=5,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+        )
+    assert isinstance(result, ParcelResponse)
+    assert result.parcels is not None
+    assert [f.id for f in result.parcels.features] == [1, 2, 3]
+    assert result.to_dict()["pages"] == 2
+    assert result.to_dict()["complete"] is True
+    assert typed_client.request_count == 2
+
+    bad_payload = {
+        "parcels": {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "id": 1,
+                    "properties": {"headline": {"sensitive": "secret-field-value"}},
+                }
+            ],
+        }
+    }
+    with TypedRegridClient(
+        "secret-test-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=bad_payload)),
+    ) as typed_client:
+        with pytest.raises(RegridDecodeError, match="response failed schema validation") as caught:
+            paged_search_typed(
+                typed_client,
+                "point",
+                max_records=2,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert "secret-field-value" not in rendered
+    assert "secret-test-token" not in rendered
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+def test_single_request_methods_do_not_auto_paginate() -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1, 2]), _body([3, 4])], seen=seen) as client:
+        res = client.point(30.0, -90.0, limit=2)
+    assert len(seen) == 1
+    assert [f["id"] for f in res["parcels"]["features"]] == [1, 2]
+
+
+def test_feature_uuid_variants() -> None:
+    assert paging._feature_uuid("not-a-dict") is None
+    assert paging._feature_uuid({"properties": None}) is None
+    assert paging._feature_uuid({"properties": {"ll_uuid": "top-u"}}) == "top-u"
+    assert (
+        paging._feature_uuid({"properties": {"ll_uuid": "", "fields": {"ll_uuid": "sub-u"}}})
+        == "sub-u"
+    )
+    assert paging._feature_uuid({"properties": {"fields": {"ll_uuid": ""}}}) is None
+    assert paging._feature_uuid({"properties": {"fields": "bad"}}) is None
+
+
+def test_paging_error_exposes_structured_code() -> None:
+    err = PagingError("boom", code="custom_code")
+    assert err.code == "custom_code"
+    assert hasattr(paging, "PAGING_ERR_INVALID_OPERATION")
+    assert hasattr(paging, "PAGING_ERR_POST_POINT")
+    with _client_for_bodies([_body([1])]) as client:
+        with pytest.raises(PagingError) as caught:
+            paged_search(
+                client,
+                "point",
+                max_records=5,
+                limit=2,
+                args={"geojson": {"type": "Point", "coordinates": [0, 0]}, "method": "POST"},
+            )
+    assert caught.value.code == paging.PAGING_ERR_POST_POINT
+
+
+@pytest.mark.parametrize(
+    ("args", "options"),
+    [
+        (["bad"], {}),
+        ({}, 123),
+        ({1: "x"}, {}),
+        ({}, {1: "x"}),
+    ],
+)
+def test_paged_search_rejects_non_mapping_or_non_str_keys(args: object, options: object) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError) as caught:
+            paged_search(
+                client,
+                "point",
+                max_records=5,
+                limit=2,
+                args=args,  # type: ignore[arg-type]
+                options=options,  # type: ignore[arg-type]
+            )
+    assert caught.value.code == paging.PAGING_ERR_INVALID_MAPPING
+    assert seen == [] and client.request_count == 0
+
+
+@pytest.mark.parametrize(
+    ("operation", "args", "options", "match"),
+    [
+        ("point", {"lat": 30.0, "lon": -90.0, "limit": 2}, {}, "args\\['limit'\\]"),
+        ("point", {"lat": 30.0, "lon": -90.0, "limit": 5}, {}, "args\\['limit'\\]"),
+        ("point", {"lat": 30.0, "lon": -90.0, "offset_id": 0}, {}, "offset_id"),
+        ("point", {"lat": 30.0, "lon": -90.0, "paging": False}, {}, "Invalid Regrid request"),
+        ("point", {"lat": 30.0, "lon": -90.0, "return_count": True}, {}, "return_count"),
+        ("point", {"lat": 30.0, "lon": -90.0, "return_parcels": False}, {}, "return_parcels=False"),
+        (
+            "point",
+            {"geojson": {"type": "Point", "coordinates": [0, 0]}, "method": "post"},
+            {},
+            "POST point",
+        ),
+        (
+            "point",
+            {"geojson": {"type": "Point", "coordinates": [0, 0]}},
+            {"method": "Post"},
+            "POST point",
+        ),
+    ],
+)
+def test_paged_search_validates_args_and_lowercase_post_before_request(
+    operation: str,
+    args: dict[str, object],
+    options: dict[str, object],
+    match: str,
+) -> None:
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match=match):
+            paged_search(
+                client,
+                operation,  # type: ignore[arg-type]
+                max_records=4,
+                limit=2,
+                args=args,
+                options=options,
+            )
+    assert seen == [] and client.request_count == 0
+
+
+def test_paged_search_oversized_digit_cursor_stops_cleanly() -> None:
+    huge_id = "9" * 5000
+    notes: list[str] = []
+    seen: list[httpx.Request] = []
+    with _client_for_bodies([_body([1, huge_id]), _body([2])], seen=seen) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert len(seen) == 1
+    assert out["complete"] is False and out["pages"] == 1
+    assert [f["id"] for f in out["parcels"]["features"]] == [1, huge_id]
+    assert "paging stopped: no cursor in response" in notes
+
+
+def test_paged_search_clears_reused_progress_before_fetch() -> None:
+    progress: dict[str, object] = {
+        "pages": 9,
+        "features": [{"id": 99}],
+        "merged": {"parcels": _fc([99])},
+    }
+    with _client_for_bodies([_body([1])], fail_on=1) as client:
+        with pytest.raises(RegridHTTPError):
+            paged_search(
+                client,
+                "point",
+                max_records=4,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                progress=progress,
+            )
+    assert progress == {}
+
+
+def test_paged_search_does_not_mutate_merged_if_order_check_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    progress: dict[str, object] = {}
+    calls = 0
+    real_order = paging._in_cursor_order
+
+    def failing_order(page: list[object], cursor: int) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("order check failed")
+        return real_order(page, cursor)
+
+    monkeypatch.setattr(paging, "_in_cursor_order", failing_order)
+    first = _body([1, 2])
+    second = _body([3, 4], buildings=_fc(["b3"]), extras=[1])
+    with _client_for_bodies([first, second]) as client:
+        with pytest.raises(RuntimeError, match="order check failed"):
+            paged_search(
+                client,
+                "point",
+                max_records=4,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                progress=progress,
+            )
+    assert progress["pages"] == 1
+    assert [f["id"] for f in progress["features"]] == [1, 2]  # type: ignore[index]
+    assert "buildings" not in progress["merged"]  # type: ignore[operator]
+    assert "extras" not in progress["merged"]  # type: ignore[operator]
+
+
+def test_paged_search_progress_features_not_aliased_to_result() -> None:
+    progress: dict[str, object] = {}
+    with _client_for_bodies([_body([1, 2])]) as client:
+        result = paged_search(
+            client,
+            "point",
+            max_records=2,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            progress=progress,
+        )
+    assert progress["features"] == result["parcels"]["features"]
+    assert progress["features"] is not result["parcels"]["features"]
+    result["parcels"]["features"].append({"type": "Feature", "id": 999, "properties": {}})
+    assert len(progress["features"]) == 2  # type: ignore[arg-type]
+
+
+def test_partial_paged_result_exported_and_reconstructs_partial_response() -> None:
+    progress: dict[str, object] = {}
+    with _client_for_bodies([_body([1, 10], pages="srv"), _body([11, 20])], fail_on=2) as client:
+        with pytest.raises(RegridHTTPError):
+            paged_search(
+                client,
+                "point",
+                max_records=6,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                progress=progress,
+            )
+    notes: list[str] = []
+    partial = partial_paged_result(progress, on_note=notes.append)
+    assert partial["pages"] == 1
+    assert partial["complete"] is False
+    assert partial["response_pages"] == "srv"
+    assert [f["id"] for f in partial["parcels"]["features"]] == [1, 10]
+    assert partial["parcels"]["features"] is not progress["features"]
+    assert notes == ["paging note: response pages kept as response_pages"]
+
+    for bad_progress in ("not-a-mapping", {}, {"merged": {}, "features": [], "pages": 0}):
+        with pytest.raises(PagingError) as caught:
+            partial_paged_result(bad_progress)  # type: ignore[arg-type]
+        assert caught.value.code == paging.PAGING_ERR_INVALID_PROGRESS
+
+
+@pytest.mark.parametrize("empty_body", [{}, {"foo": "bar"}])
+def test_paged_search_typed_rejects_empty_or_non_dataset_responses(
+    empty_body: dict[str, object],
+) -> None:
+    with TypedRegridClient(
+        "secret-test-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=empty_body)),
+    ) as typed_client:
+        with pytest.raises(RegridDecodeError, match="response failed schema validation"):
+            paged_search_typed(
+                typed_client,
+                "point",
+                max_records=2,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+
+
+def test_paged_search_typed_accepts_buildings_only_or_null_parcels() -> None:
+    for body in ({"parcels": None}, {"buildings": _fc([1])}):
+        with TypedRegridClient(
+            "secret-test-token",
+            transport=httpx.MockTransport(lambda _r, b=body: httpx.Response(200, json=b)),
+        ) as typed_client:
+            res = paged_search_typed(
+                typed_client,
+                "point",
+                max_records=2,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+            assert isinstance(res, ParcelResponse)
+
+
+def test_paged_search_clears_reused_progress_on_pre_validation_error() -> None:
+    progress: dict[str, object] = {
+        "pages": 3,
+        "features": [{"id": 99}],
+        "merged": {"parcels": _fc([99])},
+    }
+    with _client_for_bodies([_body([1])]) as client:
+        with pytest.raises(PagingError) as caught:
+            paged_search(
+                client,
+                "point",
+                max_records=4,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+                options={"return_parcels": False},
+                progress=progress,
+            )
+    assert caught.value.code == paging.PAGING_ERR_RETURN_PARCELS
+    assert progress == {}
+
+
+def test_partial_paged_result_snapshot_in_on_note_not_mutated_by_later_pages() -> None:
+    progress: dict[str, object] = {}
+    snapshots: list[dict[str, object]] = []
+    notes: list[str] = []
+
+    def on_note(message: str) -> None:
+        notes.append(message)
+        if "shape changed" in message:
+            snapshots.append(partial_paged_result(progress))
+
+    first = {
+        "parcels": _fc([1, 2]),
+        "buildings": _fc(["b1"]),
+        "extras": [1],
+    }
+    second = {
+        "parcels": _fc([3, 4]),
+        "buildings": _fc(["b2"]),
+        "extras": {"changed": True},
+    }
+    third = {
+        "parcels": _fc([5]),
+        "buildings": _fc(["b3"]),
+        "extras": [3],
+    }
+
+    with _client_for_bodies([first, second, third]) as client:
+        final = paged_search(
+            client,
+            "point",
+            max_records=6,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            progress=progress,
+            on_note=on_note,
+        )
+
+    assert len(snapshots) == 1
+    snap = snapshots[0]
+    assert snap["pages"] == 2
+    assert [f["id"] for f in snap["parcels"]["features"]] == [1, 2, 3, 4]  # type: ignore[index]
+    assert [f["id"] for f in snap["buildings"]["features"]] == ["b1", "b2"]  # type: ignore[index]
+    assert [f["id"] for f in final["buildings"]["features"]] == ["b1", "b2", "b3"]
+
+
+def test_paged_search_sanitizes_control_characters_in_shape_note_key() -> None:
+    bad_key = "extra\nregrid: fake\x1b[31m\x9b31m\x85\u2028\u2029\u202e\x7f"
+    first = {"parcels": _fc([1, 2]), bad_key: [1]}
+    second = {"parcels": _fc([3]), bad_key: {"changed": True}}
+    notes: list[str] = []
+
+    with _client_for_bodies([first, second]) as client:
+        paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+
+    shape_notes = [n for n in notes if "shape changed" in n]
+    assert len(shape_notes) == 1
+    for forbidden in ("\n", "\r", "\x1b", "\x7f", "\x85", "\x9b", "\u2028", "\u2029", "\u202e"):
+        assert forbidden not in shape_notes[0]
+    assert "regrid: fake" in shape_notes[0]
+
+
+def test_paged_search_typed_accepts_null_buildings_or_zoning_on_page_one() -> None:
+    for body in ({"buildings": None}, {"zoning": None}):
+        with TypedRegridClient(
+            "secret-test-token",
+            transport=httpx.MockTransport(lambda _r, b=body: httpx.Response(200, json=b)),
+        ) as typed_client:
+            res = paged_search_typed(
+                typed_client,
+                "point",
+                max_records=2,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+            assert isinstance(res, ParcelResponse)
+
+
+def test_paged_search_typed_converts_recursion_error_to_decode_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(_cls: type[ParcelResponse], _data: object) -> ParcelResponse:
+        raise RecursionError("secret-nested-payload")
+
+    monkeypatch.setattr(ParcelResponse, "model_validate", classmethod(_boom))
+    with TypedRegridClient(
+        "secret-test-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"parcels": _fc([1])})),
+    ) as typed_client:
+        with pytest.raises(RegridDecodeError, match="schema validation") as exc_info:
+            paged_search_typed(
+                typed_client,
+                "point",
+                max_records=2,
+                limit=2,
+                args={"lat": 30.0, "lon": -90.0},
+            )
+    assert "secret-nested-payload" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None

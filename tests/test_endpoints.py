@@ -501,3 +501,113 @@ def test_report_all_parameters_optional():
     # Omitted optionals are not sent as empty values, in the query or in a body.
     assert sorted(request.url.params.multi_items()) == [("token", "test-token")]
     assert request.content == b""
+
+
+def test_geometry_string_skips_plain_json(monkeypatch):
+    import regrid.endpoints as endpoints_mod
+
+    calls = []
+    real_plain = endpoints_mod._plain_json
+
+    def spy_plain(value):
+        calls.append(value)
+        return real_plain(value)
+
+    monkeypatch.setattr(endpoints_mod, "_plain_json", spy_plain)
+    parsed = endpoints_mod._geometry('{"type":"Point","coordinates":[-105.2,40.5]}')
+    assert parsed == POINT
+    assert calls == []
+
+    assert endpoints_mod._geometry(MappingProxyType(POINT)) == POINT
+    assert len(calls) == 1
+
+    for bad in ('{"type":"Point","coordinates":[NaN,0]}', '{"type":"Point","note":"\\ud800"}'):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+            endpoints_mod._geometry(bad)
+        assert excinfo.value.__context__ is None
+        assert excinfo.value.__cause__ is None
+
+
+def test_get_geometry_routes_serialize_geometry_once(recording_client, monkeypatch):
+    client, requests = recording_client
+    dumped_values = []
+    real_dumps = json.dumps
+
+    def spy_dumps(obj, *args, **kwargs):
+        dumped_values.append(obj)
+        return real_dumps(obj, *args, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", spy_dumps)
+
+    for call in (
+        lambda: client.point(geojson=POINT, method="GET"),
+        lambda: client.area(geojson=POINT, method="GET"),
+        lambda: client.query({"geoid": {"eq": "48113"}}, geojson=POINT),
+    ):
+        dumped_values.clear()
+        call()
+        assert sum(1 for item in dumped_values if item == POINT) == 1
+
+    assert len(requests) == 3
+    for req in requests:
+        assert json.loads(req.url.params["geojson"]) == POINT
+
+    # Non-ASCII UTF-8 succeeds on GET geometry routes while lone surrogates and bad values fail cleanly.
+    note_point = {"type": "Point", "coordinates": [0, 0], "note": "Montréal"}
+    client.area(geojson=note_point, method="GET")
+    assert json.loads(requests[-1].url.params["geojson"]) == note_point
+
+    before = len(requests)
+    for bad_geo in (
+        "[]",
+        "{}",
+        123,
+        {"type": 1},
+        {"type": ""},
+        {"type": "Point", "coordinates": [float("nan"), 0]},
+        {"type": "Point", "coordinates": [0, 0], "note": "bad-\ud800"},
+        {"type": "Point", "coordinates": object()},
+    ):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+            client.area(geojson=bad_geo, method="GET")
+        assert excinfo.value.__context__ is None
+        assert excinfo.value.__cause__ is None
+    assert len(requests) == before
+
+
+@pytest.mark.parametrize(
+    "bad_geo",
+    [
+        {1: "bad", "type": "Point", "coordinates": [0, 0]},
+        {"type": "Point", "coordinates": [0, 0], "properties": {1: "bad"}},
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [0, 0]},
+            "properties": {"nested": [{1: "bad"}]},
+        },
+    ],
+)
+def test_geojson_rejects_non_str_keys_top_level_and_nested(recording_client, bad_geo):
+    client, requests = recording_client
+    for call in (
+        lambda: client.point(geojson=bad_geo, method="GET"),
+        lambda: client.point(geojson=bad_geo, method="POST"),
+        lambda: client.area(geojson=bad_geo, method="GET"),
+        lambda: client.area(geojson=bad_geo, method="POST"),
+        lambda: client.query({"geoid": {"eq": "48113"}}, geojson=bad_geo),
+    ):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+            call()
+        assert excinfo.value.__context__ is None
+        assert excinfo.value.__cause__ is None
+    assert requests == []
+
+
+def test_report_details_dict_rejects_lone_surrogate(recording_client):
+    client, requests = recording_client
+    bad_details = {"note": "bad-\ud800-value"}
+    with pytest.raises(ValueError, match="^Invalid Regrid JSON request$") as excinfo:
+        client.report(details=bad_details)
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+    assert requests == []
