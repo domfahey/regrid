@@ -27,7 +27,7 @@ Processing API support unless the user explicitly asks.
 
 ## Coding Style & Naming Conventions
 
-Target Python 3.10+. Use four-space indentation, 100-character lines, and type annotations. Use `snake_case` for functions/modules and `PascalCase` for classes. Let Ruff manage formatting and imports.
+Target Python 3.11+. Use four-space indentation, 100-character lines, and type annotations. Use `snake_case` for functions/modules and `PascalCase` for classes. Let Ruff manage formatting and imports.
 
 Preserve dictionary responses and CLI JSON compatibility. CLI commands that call the API print `regrid: requests made: N` on stderr, counted with `RegridClient.request_count`. It is the last stderr line, except in `address-map` and `freshness`, which print it before their note and error lines; offline commands (`map`, `export`, `fields`) never construct a client. Check output paths before sending any request, never overwrite a response file with its own output, and refuse overwriting existing output files without `--replace` (`map`, `export`, `address-map`, `tile`) using atomic non-symlink writes. Keep strict, endpoint-specific request models separate from forward-compatible response models. Retain unknown response fields and distinguish omitted values from explicit nulls.
 
@@ -35,7 +35,7 @@ Preserve dictionary responses and CLI JSON compatibility. CLI commands that call
 
 Use pytest with `test_*.py` files and `test_*` functions. Add regression tests for behavior changes, especially request serialization, validation, and credential redaction. Use `httpx.MockTransport`; ordinary tests must not contact Regrid.
 
-`make test` requires at least 95% combined line and branch coverage overall and for every individual module in `src/regrid` (`scripts/check_module_coverage.py`). `src/regrid/offline/` counts toward coverage. The skill-only `workflow.py` is tested but excluded. CI runs Python 3.10, 3.12, and 3.13 on Ubuntu (lint, format-check, typecheck, and builds on 3.12; `make test` and `make e2e` on all three) plus Windows Python 3.12 on the offline helper, plugin, discovery, eval, and offline/freshness CLI tests (not `test_cli.py`, paging or address-map). Mark POSIX-only assertions with `skipif(os.name == "nt")`, and keep `tests/test_claude_plugins.py` Python 3.10-compatible (use `tomli` fallback when `tomllib` is absent). Mark HTTPS integration tests `e2e`; they run separately. Report blocked tests explicitly rather than treating them as passed.
+`make test` requires at least 95% combined line and branch coverage overall and for every individual module in `src/regrid` (`scripts/check_module_coverage.py`). `src/regrid/offline/` counts toward coverage. The skill-only `workflow.py` is tested but excluded. CI runs Python 3.11, 3.12, 3.13, and 3.14 on Ubuntu (lint, format-check, typecheck, and builds on 3.12; `make test` and `make e2e` on all four) plus Windows Python 3.12 on the offline helper, plugin, discovery, eval, and offline/freshness CLI tests (not `test_cli.py`, paging or address-map). Mark POSIX-only assertions with `skipif(os.name == "nt")`. Mark HTTPS integration tests `e2e`; they run separately. Report blocked tests explicitly rather than treating them as passed.
 
 ## Plugin Changes
 

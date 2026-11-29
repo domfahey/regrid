@@ -25,7 +25,7 @@ Processing APIs are out of scope and not implemented.
 
 ## Installation
 
-Requires Python 3.10 or later, Git, Make, and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11 or later, Git, Make, and [uv](https://docs.astral.sh/uv/).
 Clone the source and try the CLI without credentials or API calls:
 
 ```sh
@@ -333,7 +333,7 @@ metadata-first discovery/baseline evaluations, direct resource links, qualified
 MCP tool names, and actionable validation. See the
 [composition guide](plugins/regrid-research/skills/property-research/references/composition.md)
 and [checkpoint commands](plugins/regrid-research/skills/property-research/references/batch.md#optional-offline-helper).
-The helper needs Python 3.10+ and no third-party packages.
+The helper needs Python 3.11+ and no third-party packages.
 
 Offline real-model evaluations for `0.9.7` (trigger routing, blinded research/composition/feature packets, and the 24-trial Haiku/Sonnet/Opus discovery suite, `live_calls: 0`) are recorded with unedited transcripts and independent rubric grades in [model-eval-0.9.7-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-report.json), with targeted post-fix retests in [model-eval-0.9.7-retest-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-retest-report.json). To run the 24-trial discovery suite locally with an authenticated Claude CLI:
 

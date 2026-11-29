@@ -73,7 +73,7 @@ def test_check_job_matrix_python_versions():
     match = re.search(r"^\s*python:\s*\[([^\]]+)\]", check_body, re.M)
     assert match is not None, "check job has no python matrix"
     versions = [item.strip().strip("'\"") for item in match.group(1).split(",")]
-    assert versions == ["3.10", "3.12", "3.13"]
+    assert versions == ["3.11", "3.12", "3.13", "3.14"]
 
 
 def test_check_job_gates_lint_typecheck_and_build_to_python_312():

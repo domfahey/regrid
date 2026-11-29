@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -198,11 +199,16 @@ def test_host_results_never_claim_unrun_checks():
 
 
 def _load_pyproject() -> dict:
-    try:
-        import tomllib
-    except ModuleNotFoundError:
-        import tomli as tomllib
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+def test_pyproject_requires_python_311_and_no_unused_build_dep():
+    pyproject = _load_pyproject()
+    assert pyproject["project"]["requires-python"] == ">=3.11"
+    assert pyproject["tool"]["mypy"]["python_version"] == "3.11"
+    dev_deps = pyproject["dependency-groups"]["dev"]
+    assert not any(re.match(r"^build\b", dep) for dep in dev_deps), dev_deps
+    assert "tom" + "li" not in Path(__file__).read_text(encoding="utf-8")
 
 
 def test_versions():

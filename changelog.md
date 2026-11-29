@@ -8,6 +8,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Changed
 
+- Packaging & CI (`pyproject.toml`, `.github/workflows/ci.yml`): raised minimum Python version from `>=3.10` to `>=3.11` (matching `[tool.mypy] python_version = "3.11"`), updated the Ubuntu CI matrix to `['3.11', '3.12', '3.13', '3.14']`, removed the unused `build>=1` dev dependency, and simplified `tests/test_claude_plugins.py` to use stdlib `tomllib`.
 - Development & CI (`Makefile`, `scripts/check_module_coverage.py`): `make test` and `make check` now enforce at least 95% combined line and branch coverage for every individual module in `src/regrid` alongside the 95% overall gate; added mocked unit tests bringing `doctor.py`, `live.py`, `live_full.py`, and `offline/fields.py` above 95% coverage.
 
 ## [SDK 0.5.1][sdk-v0.5.1] and [Regrid Research 0.9.8][regrid-research-v0.9.8] - 2026-11-24

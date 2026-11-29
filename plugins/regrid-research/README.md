@@ -111,7 +111,7 @@ python3 plugins/regrid-research/skills/property-research/scripts/workflow.py sav
 python3 plugins/regrid-research/skills/property-research/scripts/workflow.py pending /path/to/checkpoint.json
 ```
 
-Use Python 3.10+ and substitute your actual paths. Fix the reported structural
+Use Python 3.11+ and substitute your actual paths. Fix the reported structural
 field/invariant and revalidate before resuming. Saving validates before writing;
 existing destinations require an explicitly requested update with `--replace`.
 `pending` lists eligible input IDs; it does not retrieve parcels. The synthetic

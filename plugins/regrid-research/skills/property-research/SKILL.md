@@ -6,7 +6,7 @@ description: Looks up recorded owners, parcel IDs, field meanings (e.g. usedesc)
 # Regrid property research
 
 `<skill>` is the folder that contains `SKILL.md` and `scripts/`. Run helpers via
-`python3 "<skill>/scripts/<name>.py" ...` (Python 3.10+, stdlib only; `py -3` on Windows).
+`python3 "<skill>/scripts/<name>.py" ...` (Python 3.11+, stdlib only; `py -3` on Windows).
 
 Scope is US parcels only. For non-US properties, say they are out of scope; never
 search Canadian, international, or batch APIs.

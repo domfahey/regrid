@@ -266,7 +266,7 @@ and overshoot accounting. Run the focused regressions with:
 ```
 
 `jsonschema` is a development dependency used to test the portable contract;
-the shipped helper still requires only Python 3.10+ and the standard library.
+the shipped helper still requires only Python 3.11+ and the standard library.
 
 ## Satellite map host checklist
 

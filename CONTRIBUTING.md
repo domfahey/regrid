@@ -7,7 +7,7 @@ Read [AGENTS.md](AGENTS.md) for repository conventions and
 
 ## Development
 
-Install Python 3.10+ and uv, fork the repository, and create a branch:
+Install Python 3.11+ and uv, fork the repository, and create a branch:
 
 ```sh
 # After forking on GitHub, substitute your GitHub username below.
