@@ -12,50 +12,37 @@ features/polish (`P2`–`P3`).
 
 *No open P0 items.*
 
-### P1 — Verification after SDK `0.6.0` / Regrid Research `0.9.9`
+### P1 — Remaining manual host verification (`claude_apps` and `cowork`)
 
-1. [ ] **Synthetic plain-browser map render check for `0.9.9`** *(zero API cost, unblocked; opt-in Playwright harness proposed in `docs/proposals/020-headless-map-qa-and-p2-commands.md`)*:
-   render a synthetic US response + neighbours via `regrid map --neighbours` and confirm
-   Leaflet, Esri imagery, outlines, info panel, attribution, and clean console in a local
-   browser (or approve the opt-in `@pytest.mark.browser` Playwright harness in Proposal 020).
-   Both `0.9.7` and `0.9.9` (`_write_atomic_bytes`, `_csv_cell`,
-   `_check_and_prune_with_area`, `check_output_path`, `_validate_path_chars`, `_PLAIN_NUMBER`)
-   touched `map.py`, so the `0.9.3` browser baseline no longer covers identical code.
-2. [ ] **Authorized live smoke check on SDK `0.6.0`** *(**authorization**; `make live` uses <=4 requests / 1 parcel charge, or `make live-full` ~26 requests)*:
-   verify the released `0.6.0` SDK and new `regrid.paging` (`paged_search` / `paged_search_typed`)
-   live against Regrid. Last authorized live checks were `make live` + `/mcp` on `2026-11-24`
-   and `make live-full` on `2026-11-25` and `2026-11-26` (prior to PR #37 / `0.6.0`).
-3. [ ] **Real-host plugin & map checks** *(manual host apps; **authorization** for live lookup)*:
-   verify plugin loading, MCP host connector auth, and `/regrid-research:address-map` once
-   each in Claude Code, the Claude apps, and Cowork (confirming `unpkg.com` Leaflet and Esri
-   imagery load under each host's CSP/sandbox), and record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.9.json` (all three hosts remain
-   `not_run`). Direct Streamable HTTP `/mcp` transport (`GET /usage` + `POST /parcels/area`
-   `return_parcels=true`) and SDK `0.5.0` `make live` were verified on 2026-11-24, and
-   `make live-full` passed on 2026-11-25 and 2026-11-26; host UI import and Cowork header
-   support remain unverified.
+1. [ ] **Manual GUI host checks (`claude_apps` and `cowork`)** *(manual host apps; **authorization** for live lookup)*:
+   verify plugin/skill upload, MCP host connector auth (`x-regrid-token` Request headers in
+   Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
+   (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
+   record `verified` or `failed` in
+   `plugins/regrid-research/evals/results/map-hosts-0.9.9.json` (`claude_code` is now
+   `verified`; `claude_apps` and `cowork` remain `not_run`).
 
 ### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
 
-4. [ ] **Evaluate `x-regrid-token` header auth for Parcel API v2** (**authorization** + **decision** — see `docs/proposals/019-header-auth-parcel-api-v2.md`):
+2. [ ] **Evaluate `x-regrid-token` header auth for Parcel API v2** (**authorization** + **decision** — see `docs/proposals/019-header-auth-parcel-api-v2.md`):
    run the bounded 3-request zero-charge live probe (`GET /api/v2/usage`, `GET /api/v1/parcels?format=mvt`,
    and `GET /api/v2/parcels/point?return_count=true`) with `x-regrid-token` header auth to
    confirm Parcel API v2 and Tileserver v1 support, and pick Option A (default-on with
    Tileserver fallback) vs Option B (opt-in `auth_mode="header"`).
-5. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
+3. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
    fill verified metadata gaps across the 169 US parcel fields and snapshot `/schemas/zoning`
    (26 fields), `/schemas/building` (19 fields), `/schemas/address` (36 fields observed live
    2026-11-25/26), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
    so `fields.py` / `regrid fields --schema ...` can answer addon field questions without
    spending a `/schemas/*` request (4 public schema fetches at snapshot time; no parcel charges).
-6. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
+4. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
    count matching parcels first, then page results to CSV within an agreed budget.
    *Constraint:* `/parcels/owner` supports neither `return_count` nor `offset_id` paging, so
    this command must use `/parcels/query` with `fields[owner][ilike]` (queryable in
    `parcel_fields.json`) plus a geographic scope (`path` or `geojson`). Confirm whether
    substring matching via `/parcels/query` (`owner` is partially standardized) matches the
    intended workflow before building.
-7. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
+5. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
    wrap county freshness lookup as a plugin command.
    *Constraint:* `/verse` is CLI-only (`regrid freshness`) and forbidden over MCP, while
    `plugins/regrid-research/commands/` ships in both Claude Code and Cowork archives. Decide
@@ -65,11 +52,16 @@ features/polish (`P2`–`P3`).
 
 ### P3 — Optional directory polish
 
-8. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
+6. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
    add a square PNG (512–2048 px, <2 MB) at `plugins/regrid-research/.claude-plugin/icon.png`
    to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
 
 ## Recently completed
+
+- [x] **P1 verification for SDK `0.6.0` and Regrid Research `0.9.9`** (2026-11-29, authorized):
+  - Plain-browser synthetic `0.9.9` map & export check (`regrid map --neighbours`, `regrid export`): verified in Chrome (Playwright) with 24 Esri tiles (HTTP 200), Leaflet CSS/JS 200 from `unpkg.com`, 3 interactive outlines (subject + 2 neighbours, area check ok), hostile XSS & newline-prefixed CSV formula safely neutralized, Esri attribution visible, and 0 console/page/network errors.
+  - Authorized SDK `0.6.0` live smoke checks: `make doctor` PASS, `make live` PASS (`169` schema definitions, `0` type differences, geometry present, delta `1`), `make live-full` PASS (`26` requests across all read-only endpoints, POST search, paging, verse, tiles, UTFGrid, and 401 bad-token check; delta `14`; Enterprise typeahead skipped), plus live `paged_search_typed` PASS (`features=2, pages=2, complete=True, requests=2`).
+  - Real `claude_code` host check (`claude` `2.1.332`, `--plugin-dir ./plugins/regrid-research`): loaded skills, commands, and all 7 native HTTP MCP tools (`x-regrid-token: ${REGRID_TOKEN}`), verified authenticated `GET /usage` (1 request, 0 parcel records), ran `/regrid-research:address-map` (1 live lookup + `scripts/map.py render`, `0` token leaks), and verified rendered HTML in Chrome (Playwright: 30 Esri tiles, 2 `unpkg.com` resources, 1 outline, 7 info-panel fields, Esri attribution, 0 console/page/network errors). Recorded `"claude_code": "verified"` in `plugins/regrid-research/evals/results/map-hosts-0.9.9.json` (`claude_apps` and `cowork` remain `not_run`).
 
 - [x] **Released SDK `0.6.0` (`sdk-v0.6.0`) and Regrid Research `0.9.9` (`regrid-research-v0.9.9`)** (2026-11-29, PR #37 & PR #38, `b8ea35a`):
   published wheel + 29-file allowlisted sdist and 3 deterministic plugin/skill ZIPs with

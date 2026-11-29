@@ -1,9 +1,9 @@
 {
   "plugin_version": "0.9.9",
   "hosts": {
-    "claude_code": "not_run",
+    "claude_code": "verified",
     "claude_apps": "not_run",
     "cowork": "not_run"
   },
-  "notes": "Not re-rendered in a browser for 0.9.9: `scripts/map.py` and `src/regrid/offline/map.py` changed `_write_atomic_bytes`, `_csv_cell`, `_check_and_prune_with_area`, `check_output_path`, `_validate_path_chars`, and `_PLAIN_NUMBER`, and `scripts/fields.py` / `scripts/freshness.py` / `scripts/workflow.py` were hardened. The last plain-browser render check was on 0.9.3 (map-hosts-0.9.3.json). claude_code, claude_apps and cowork hosts: not run (need the user's apps)."
+  "notes": "Verified 2026-11-29 in two checks: (1) Plain-browser synthetic check: US parcel + 2 neighbours rendered with `regrid map --neighbours` and exported via `regrid export` (CSV/GeoJSON), opened over localhost in Chrome (Playwright) — Leaflet CSS/JS 200 from unpkg.com, 24 Esri World_Imagery tiles loaded (HTTP 200), 3 interactive parcel outlines drawn (area check ok), hostile XSS/formula owner string rendered as plain text (xssExecuted=false, CSV cell neutralized with leading quote), Esri attribution visible, 0 console/page/network errors. (2) Claude Code host check (`claude` 2.1.332 with `--plugin-dir ./plugins/regrid-research` and `.env` loaded via uv): loaded skills, commands, and all 7 native HTTP MCP tools (`x-regrid-token: ${REGRID_TOKEN}`); verified authenticated `GET /usage` (1 request, 0 parcel records); ran `/regrid-research:address-map` on the default test address (1 live lookup, saved response + rendered HTML in working dir, 0 token leaks); opened rendered HTML in Chrome (Playwright) — 30 Esri tiles (HTTP 200), 2 unpkg resources (HTTP 200), 1 parcel outline, 7 info-panel fields, Esri attribution visible, 0 console/page/network errors. claude_apps and cowork hosts: not run (need the user's interactive GUI apps)."
 }

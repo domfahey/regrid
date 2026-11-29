@@ -197,15 +197,20 @@ Status for 0.9.9:
 
 - Passed: structural validation (`claude plugin validate --strict`), packaging
   tests, eval fixture/rubric validation, and the offline `make check` suite.
-- Earlier browser check (`0.9.3`): the satellite map rendered in a plain browser
-  with synthetic data (imagery, outlines, info panel and Esri credit shown; no
-  console errors). Not re-rendered in a browser since `0.9.7` and `0.9.9`
-  `map.py` hardening; see `evals/results/map-hosts-0.9.9.json`.
-- Passed (live, authorized, `2026-11-24`): direct Streamable HTTP `/mcp` check
-  against `https://support.regrid.com/mcp` (`x-regrid-token` header) verified
-  `tools/list` (`tools.json` parity), `list-specs`, authenticated `GET /usage`, and
-  `POST /parcels/area` with `return_parcels=true` (`limit=1`, returning `area` + 1
-  parcel feature with geometry and fields); `make live` also passed on SDK `0.5.0`.
+- Passed (`2026-11-29`, `0.9.9` browser & Claude Code host checks): synthetic US
+  parcel + 2 neighbours rendered via `regrid map --neighbours` and verified in
+  Chrome/Playwright (24 Esri tiles, 2 `unpkg.com` Leaflet assets, 3 interactive
+  outlines, hostile XSS and CSV formula neutralized, Esri attribution, 0 console
+  errors); Claude Code (`2.1.332`, `--plugin-dir ./plugins/regrid-research`)
+  verified native HTTP MCP (`x-regrid-token: ${REGRID_TOKEN}`) `GET /usage` and
+  `/regrid-research:address-map` end-to-end (30 Esri tiles, 1 parcel outline,
+  0 console errors, 0 token leaks). See `evals/results/map-hosts-0.9.9.json`.
+- Passed (live, authorized, `2026-11-29`): SDK `0.6.0` `make live`, `make live-full`
+  (26 requests across all read-only endpoints, POST search, paging, tiles, UTFGrid,
+  and 401 bad-token check), and live `paged_search_typed` (2 pages, 2 requests);
+  earlier (`2026-11-24`) direct Streamable HTTP `/mcp` check verified `tools/list`
+  (`tools.json` parity), `list-specs`, `GET /usage`, and `POST /parcels/area` with
+  `return_parcels=true`.
 - Graded offline model evaluations (`2026-11-24`, authorized, `live_calls: 0`,
   Claude CLI `2.1.331`; see `evals/results/model-eval-0.9.7-report.json` — recorded
   with failures before any skill edits):
@@ -227,9 +232,9 @@ Status for 0.9.9:
 - Earlier live checks (authorized, `2026-11-19` / `2026-11-20`): `make live-full`
   checked every read-only endpoint (26 requests) and one POST point request
   verified `return_parcels=true`.
-- Not run for `0.9.9`: fresh offline model evaluations against `0.9.9`, Claude Code,
-  Claude apps and Cowork host UI/map checks (and host MCP connector import), a
-  fresh plain-browser map render since `0.9.7`/`0.9.9`, and Cowork acceptance.
+- Not run for `0.9.9`: fresh offline model evaluations against `0.9.9`, Claude apps
+  and Cowork host UI/map checks (and Cowork connector header import), and Cowork
+  acceptance.
 
 Earlier verification logs (0.2.0 to 0.5.0) live in the repository's
 [evals README](https://github.com/domfahey/regrid/blob/main/plugins/regrid-research/evals/README.md#historical-verification).
