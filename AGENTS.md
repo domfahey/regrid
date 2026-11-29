@@ -35,7 +35,7 @@ Preserve dictionary responses and CLI JSON compatibility. CLI commands that call
 
 Use pytest with `test_*.py` files and `test_*` functions. Add regression tests for behavior changes, especially request serialization, validation, and credential redaction. Use `httpx.MockTransport`; ordinary tests must not contact Regrid.
 
-`make test` requires at least 95% combined line and branch coverage overall and for every individual module in `src/regrid` (`scripts/check_module_coverage.py`). `src/regrid/offline/` counts toward coverage. The skill-only `workflow.py` is tested but excluded. CI runs Python 3.11, 3.12, 3.13, and 3.14 on Ubuntu (lint, format-check, typecheck, and builds on 3.12; `make test` and `make e2e` on all four) plus Windows Python 3.12 on the offline helper, plugin, discovery, eval, and offline/freshness CLI tests (not `test_cli.py`, paging or address-map). Mark POSIX-only assertions with `skipif(os.name == "nt")`. Mark HTTPS integration tests `e2e`; they run separately. Report blocked tests explicitly rather than treating them as passed.
+`make test` requires at least 95% combined line and branch coverage overall and for every individual module in `src/regrid` (`scripts/check_module_coverage.py`). `src/regrid/offline/` counts toward coverage. The skill-only `workflow.py` is tested but excluded. CI runs Python 3.11, 3.12, 3.13, and 3.14 on Ubuntu (lint, format-check, typecheck, and builds on 3.12; `make test` and `make e2e` on all four) plus Windows Python 3.12 on the full mocked non-e2e suite (`pytest -m "not e2e"`). Mark POSIX-only assertions with `skipif(os.name == "nt")`. Mark HTTPS integration tests `e2e`; they run separately. Report blocked tests explicitly rather than treating them as passed.
 
 ## Plugin Changes
 

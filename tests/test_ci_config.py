@@ -1,4 +1,4 @@
-"""CI workflow guards for the Ubuntu check matrix and Windows offline-helper job."""
+"""CI workflow guards for the Ubuntu check matrix and Windows non-e2e job."""
 
 import re
 from pathlib import Path
@@ -6,20 +6,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-WINDOWS_TESTS = (
-    "test_regrid_map.py",
-    "test_regrid_workflow.py",
-    "test_regrid_workflow_composition.py",
-    "test_skill_helper_sync.py",
-    "test_offline_fields.py",
-    "test_offline_freshness.py",
-    "test_cli_offline.py",
-    "test_cli_freshness.py",
-    "test_claude_plugins.py",
-    "test_regrid_discovery.py",
-    "test_regrid_discovery_claude.py",
-    "test_regrid_feature_evals.py",
-)
 
 
 def ci_text() -> str:
@@ -61,11 +47,26 @@ def job_steps(job_body: str) -> list[str]:
     return ["\n".join(block) for block in blocks]
 
 
-def test_pip_install_uv_pins_exact_version():
-    lines = [line.strip() for line in ci_text().splitlines() if "pip install uv" in line]
-    assert len(lines) >= 2
-    for line in lines:
-        assert re.search(r"\bpip install uv==\d+\.\d+\.\d+\b", line), f"unpinned uv install: {line}"
+@pytest.mark.parametrize("job_name", ["check", "windows"])
+def test_jobs_use_sha_pinned_setup_uv_with_cache(job_name):
+    body = job_section(job_name)
+    assert "pip install uv" not in body
+    steps = job_steps(body)
+    uv_steps = [step for step in steps if "astral-sh/setup-uv" in step]
+    assert len(uv_steps) == 1, f"{job_name} must have one astral-sh/setup-uv step, got {uv_steps}"
+    step = uv_steps[0]
+    assert re.search(r"uses:\s*astral-sh/setup-uv@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+", step), (
+        f"{job_name} setup-uv is not SHA-pinned with version comment: {step}"
+    )
+    assert re.search(r'^\s*version:\s*"\d+\.\d+\.\d+"\s*$', step, re.M), (
+        f"{job_name} setup-uv missing exact X.Y.Z version: {step}"
+    )
+    assert re.search(r"^\s*enable-cache:\s*true\s*$", step, re.M), (
+        f"{job_name} setup-uv missing enable-cache: true: {step}"
+    )
+    assert re.search(r"^\s*cache-dependency-glob:\s*pyproject\.toml\s*$", step, re.M), (
+        f"{job_name} setup-uv missing cache-dependency-glob: pyproject.toml: {step}"
+    )
 
 
 def test_check_job_matrix_python_versions():
@@ -96,14 +97,8 @@ def test_windows_job_runs_on_windows():
     assert "runs-on: windows-latest" in job_section("windows")
 
 
-@pytest.mark.parametrize("name", WINDOWS_TESTS)
-def test_windows_job_pytest_command_lists_offline_test(name):
-    # Scoped to the windows job (not the whole file) and to the pytest invocation itself.
-    command = job_section("windows").split("uv run pytest", 1)[1]
-    assert f"tests/{name}" in command.split()
-
-
-def test_windows_job_only_lists_test_files_that_exist():
-    listed = re.findall(r"tests/(\S+\.py)", job_section("windows"))
-    assert set(WINDOWS_TESTS) <= set(listed)
-    assert [name for name in listed if not (ROOT / "tests" / name).is_file()] == []
+def test_windows_job_runs_full_non_e2e_suite():
+    steps = job_steps(job_section("windows"))
+    pytest_steps = [step for step in steps if "pytest" in step]
+    assert len(pytest_steps) == 1
+    assert re.search(r'^\s*(?:-\s*)?run:\s*uv run pytest -m "not e2e"\s*$', pytest_steps[0], re.M)

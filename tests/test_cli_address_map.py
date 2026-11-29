@@ -1,6 +1,5 @@
 import json
 import os
-import sys
 
 import httpx
 import pytest
@@ -63,24 +62,27 @@ def test_address_map_one_request_exact_params(tmp_path, seen, capsys):
     assert "regrid: requests made: 1" in captured.err
     summary = json.loads(captured.out)
     assert summary["response"] == str(tmp_path / "m.json") and out.exists()
-    assert "secret" not in out.read_text(encoding="utf-8") + (tmp_path / "m.json").read_text()
+    assert "secret" not in out.read_text(encoding="utf-8") + (tmp_path / "m.json").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_existing_output_refuses_before_request(tmp_path, seen, capsys):
-    (tmp_path / "m.json").write_text("keep")
+    (tmp_path / "m.json").write_text("keep", encoding="utf-8")
     assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
     err = capsys.readouterr().err
     assert seen == [] and "requests made: 0" in err and "exists; pass --replace" in err
-    assert (tmp_path / "m.json").read_text() == "keep"
+    assert (tmp_path / "m.json").read_text(encoding="utf-8") == "keep"
     assert not (tmp_path / "m.html").exists()
 
 
 def test_existing_html_refuses_before_request(tmp_path, seen, capsys):
-    (tmp_path / "m.html").write_text("keep")
+    (tmp_path / "m.html").write_text("keep", encoding="utf-8")
     assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
     err = capsys.readouterr().err
     assert seen == [] and "requests made: 0" in err and "exists; pass --replace" in err
-    assert (tmp_path / "m.html").read_text() == "keep" and not (tmp_path / "m.json").exists()
+    assert (tmp_path / "m.html").read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / "m.json").exists()
 
 
 def test_same_response_and_output_refused(tmp_path, seen, capsys):
@@ -89,8 +91,8 @@ def test_same_response_and_output_refused(tmp_path, seen, capsys):
 
 
 def test_replace_overwrites_and_custom_response_path(tmp_path, seen, capsys):
-    (tmp_path / "m.html").write_text("old")
-    (tmp_path / "r.json").write_text("old")
+    (tmp_path / "m.html").write_text("old", encoding="utf-8")
+    (tmp_path / "r.json").write_text("old", encoding="utf-8")
     argv = [
         "address-map",
         "x",
@@ -100,8 +102,8 @@ def test_replace_overwrites_and_custom_response_path(tmp_path, seen, capsys):
     ]
     argv += ["--replace", "--retrieved-at", "2026-01-02T03:04:05Z"]
     assert cli.main(argv) == 0
-    assert "2026-01-02T03:04:05Z" in (tmp_path / "m.html").read_text()
-    assert json.loads((tmp_path / "r.json").read_text())["parcels"]
+    assert "2026-01-02T03:04:05Z" in (tmp_path / "m.html").read_text(encoding="utf-8")
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["parcels"]
     assert json.loads(capsys.readouterr().out)["response"] == str(tmp_path / "r.json")
 
 
@@ -109,7 +111,9 @@ def test_default_retrieved_at_is_utc_timestamp(tmp_path, seen):
     import re
 
     assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 0
-    assert re.search(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", (tmp_path / "m.html").read_text())
+    assert re.search(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", (tmp_path / "m.html").read_text(encoding="utf-8")
+    )
     assert len(seen) == 1
 
 
@@ -155,11 +159,11 @@ def test_missing_response_directory_refuses_before_request(tmp_path, seen, capsy
 
 def test_same_file_via_relative_spelling_refused(tmp_path, seen, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "m.json").write_text("keep")
+    (tmp_path / "m.json").write_text("keep", encoding="utf-8")
     argv = ["address-map", "x", "m.json", "--save-response", str(tmp_path / "m.json"), "--replace"]
     assert cli.main(argv) == 1
     assert seen == [] and "different files" in capsys.readouterr().err
-    assert (tmp_path / "m.json").read_text() == "keep"
+    assert (tmp_path / "m.json").read_text(encoding="utf-8") == "keep"
 
 
 def test_render_failure_reports_saved_response(tmp_path, empty_response, capsys):
@@ -234,7 +238,7 @@ def test_neighbours_second_request_exact_params(tmp_path, monkeypatch, capsys):
     }
     captured = capsys.readouterr()
     assert "requests made: 2" in captured.err
-    assert json.loads((tmp_path / "m.neighbours.json").read_text())["parcels"]
+    assert json.loads((tmp_path / "m.neighbours.json").read_text(encoding="utf-8"))["parcels"]
     summary = json.loads(captured.out)
     assert summary["neighbours"] == 1
     assert summary["neighbours_response"] == str(tmp_path / "m.neighbours.json")
@@ -272,18 +276,18 @@ def test_no_flag_makes_one_request(tmp_path, monkeypatch, capsys):
 
 def test_existing_neighbours_file_refuses_before_request(tmp_path, monkeypatch, capsys):
     seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
-    (tmp_path / "m.neighbours.json").write_text("keep")
+    (tmp_path / "m.neighbours.json").write_text("keep", encoding="utf-8")
     assert cli.main(["address-map", "x", str(tmp_path / "m.html"), "--neighbours"]) == 1
     assert seen == [] and "requests made: 0" in capsys.readouterr().err
-    assert (tmp_path / "m.neighbours.json").read_text() == "keep"
+    assert (tmp_path / "m.neighbours.json").read_text(encoding="utf-8") == "keep"
 
 
 def test_neighbours_file_ignored_without_flag(tmp_path, monkeypatch):
     seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
-    (tmp_path / "m.neighbours.json").write_text("keep")
+    (tmp_path / "m.neighbours.json").write_text("keep", encoding="utf-8")
     assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 0
     assert len(seen) == 1 and seen[0].url.path == "/api/v2/parcels/address"
-    assert (tmp_path / "m.neighbours.json").read_text() == "keep"
+    assert (tmp_path / "m.neighbours.json").read_text(encoding="utf-8") == "keep"
 
 
 def test_neighbours_path_colliding_with_response_refused(tmp_path, monkeypatch, capsys):
@@ -374,22 +378,22 @@ def test_directory_targets_rejected_before_request(tmp_path, monkeypatch, capsys
 def test_replace_does_not_write_through_symlink(tmp_path, monkeypatch, capsys):
     _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
     victim = tmp_path / "victim.txt"
-    victim.write_text("keep")
+    victim.write_text("keep", encoding="utf-8")
     resp, neigh = tmp_path / "m.json", tmp_path / "m.neighbours.json"
     victim2 = tmp_path / "victim2.txt"
-    victim2.write_text("keep")
+    victim2.write_text("keep", encoding="utf-8")
     resp.symlink_to(victim)
     neigh.symlink_to(victim2)
     args = ["address-map", "x", str(tmp_path / "m.html"), "--neighbours", "--replace"]
     assert cli.main(args) == 0
-    assert victim.read_text() == victim2.read_text() == "keep"
+    assert victim.read_text(encoding="utf-8") == victim2.read_text(encoding="utf-8") == "keep"
     assert not resp.is_symlink() and not neigh.is_symlink()
-    assert "parcels" in json.loads(resp.read_text())
-    assert "parcels" in json.loads(neigh.read_text())
+    assert "parcels" in json.loads(resp.read_text(encoding="utf-8"))
+    assert "parcels" in json.loads(neigh.read_text(encoding="utf-8"))
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX umask")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX umask")
 def test_saved_response_follows_umask(tmp_path, seen):
     old = os.umask(0o022)
     try:
@@ -405,11 +409,11 @@ def test_save_json_race_reports_exists(tmp_path, monkeypatch, capsys):
     target = str(tmp_path / "m.json")
     # Pre-check passes, then the file appears before the final link.
     monkeypatch.setattr(os.path, "lexists", lambda p: False if str(p) == target else real(p))
-    (tmp_path / "m.json").write_text("other")
+    (tmp_path / "m.json").write_text("other", encoding="utf-8")
     assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
     err = capsys.readouterr().err
     assert "exists; pass --replace" in err and "Could not write" not in err
-    assert (tmp_path / "m.json").read_text() == "other"
+    assert (tmp_path / "m.json").read_text(encoding="utf-8") == "other"
 
 
 def test_neighbours_branch_loads_subject_once(tmp_path, monkeypatch):
