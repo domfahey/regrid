@@ -575,3 +575,52 @@ def test_new_workflow_and_reconcile_reject_deep_nesting_before_deepcopy(depth):
     deep_proof = {**proof(), "extra": nested}
     with pytest.raises(workflow.ValidationError, match="nesting"):
         workflow.reconcile_attempt(doc, "attempt-000001", deep_proof, evidence_verified=True)
+
+
+def test_v11_upgrade_tighten_and_reconcile_avoid_dumps_and_redundant_validation(monkeypatch):
+    doc = uncertain()
+    counts = {"validate": 0, "dumps": 0}
+    real_validate = workflow._validate
+    real_dumps = workflow.json.dumps
+
+    def spy_validate(*args, **kwargs):
+        counts["validate"] += 1
+        return real_validate(*args, **kwargs)
+
+    def spy_dumps(*args, **kwargs):
+        counts["dumps"] += 1
+        return real_dumps(*args, **kwargs)
+
+    monkeypatch.setattr(workflow, "_validate", spy_validate)
+    monkeypatch.setattr(workflow.json, "dumps", spy_dumps)
+
+    upgraded = workflow.upgrade_workflow(doc)
+    assert counts == {"validate": 1, "dumps": 0}
+
+    counts["validate"] = 0
+    narrowed = workflow.tighten_budget(upgraded, max_requests=2, max_records=2)
+    assert counts == {"validate": 1, "dumps": 0}
+
+    counts["validate"] = 0
+    reconciled = workflow.reconcile_attempt(
+        narrowed, "attempt-000001", proof(), evidence_verified=True
+    )
+    assert counts == {"validate": 1, "dumps": 0}
+    assert reconciled["budget"]["returned_records"] == 1
+    assert reconciled["budget"]["uncertain_records"] == 0
+
+    before = deepcopy(narrowed)
+    counts["validate"] = 0
+    for bad_proof in (
+        {**proof(), "extra": float("nan")},
+        {**proof(), "extra": object()},
+        {**proof(), "extra": {1: "bad-key"}},
+    ):
+        with pytest.raises(
+            workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+        ):
+            workflow.reconcile_attempt(
+                narrowed, "attempt-000001", bad_proof, evidence_verified=True
+            )
+    assert narrowed == before
+    assert counts["dumps"] == 0

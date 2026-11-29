@@ -573,24 +573,38 @@ def _spy_validation_and_dumps(monkeypatch):
     return counts
 
 
-def test_reserve_attempt_validates_twice(monkeypatch):
+def test_reserve_attempt_validates_once_without_dumps(monkeypatch):
     doc = state()
     counts = _spy_validation_and_dumps(monkeypatch)
     workflow.reserve_attempt(doc, ["input-000001"], 1)
-    assert counts["validate"] == 2
-    assert counts["dumps"] == 2
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
 
 
-def test_reuse_result_validates_twice(monkeypatch):
-    doc = workflow.new_workflow("supplied", [request(), request()], 1, 1)
-    doc = workflow.set_result(doc, success(doc["results"][0]))
+def test_complete_attempt_validates_once_without_dumps(monkeypatch):
+    doc = workflow.reserve_attempt(state(), ["input-000001"], 1)
     counts = _spy_validation_and_dumps(monkeypatch)
+    workflow.complete_attempt(doc, "attempt-000001", "success", 1)
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+
+def test_set_result_and_reuse_result_validate_once_without_dumps(monkeypatch):
+    doc = workflow.new_workflow("supplied", [request(), request()], 1, 1)
+    row = success(doc["results"][0])
+    counts = _spy_validation_and_dumps(monkeypatch)
+    doc = workflow.set_result(doc, row)
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+    counts["validate"] = 0
+    counts["dumps"] = 0
     workflow.reuse_result(doc, "input-000001", "input-000002")
-    assert counts["validate"] == 2
-    assert counts["dumps"] == 2
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
 
 
-def test_reconcile_attempt_dumps_twice(monkeypatch):
+def test_reconcile_attempt_validates_once_without_dumps(monkeypatch):
     doc = workflow.upgrade_workflow(
         workflow.complete_attempt(
             workflow.reserve_attempt(state(), ["input-000001"], 1),
@@ -608,8 +622,158 @@ def test_reconcile_attempt_dumps_twice(monkeypatch):
     }
     counts = _spy_validation_and_dumps(monkeypatch)
     workflow.reconcile_attempt(doc, "attempt-000001", proof, evidence_verified=True)
-    assert counts["validate"] == 3
-    assert counts["dumps"] == 2
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+
+def test_load_and_cli_validate_do_not_dump_json(tmp_path, monkeypatch, capsys):
+    expected = state()
+    path = tmp_path / "checkpoint.json"
+    workflow.save_checkpoint(expected, path, requested=True)
+    counts = _spy_validation_and_dumps(monkeypatch)
+    loaded = workflow.load_checkpoint(path)
+    assert loaded == expected
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+    counts["validate"] = 0
+    counts["dumps"] = 0
+    code, output = run_cli(monkeypatch, capsys, "validate", path)
+    assert code == 0 and "Valid handoff/checkpoint" in output
+    assert counts["validate"] == 1
+    assert counts["dumps"] == 0
+
+
+def test_batch_workflow_does_not_serialize_json_until_save_checkpoint(tmp_path, monkeypatch):
+    n = 100
+    requests = [request(f"{i} Example Ave") for i in range(n)]
+    counts = _spy_validation_and_dumps(monkeypatch)
+
+    doc = workflow.new_workflow("batch-100", requests, n, n)
+    for i in range(n):
+        input_id = f"input-{i + 1:06}"
+        doc = workflow.reserve_attempt(doc, [input_id], 1)
+        doc = workflow.complete_attempt(doc, f"attempt-{i + 1:06}", "success", 1)
+        row = success(doc["results"][i])
+        row["candidates"][0]["provenance"]["evidence_id"] = f"e-{i + 1}"
+        doc = workflow.set_result(doc, row)
+
+    workflow.validate(doc)
+    assert counts["dumps"] == 0
+    assert workflow.pending_input_ids(doc) == []
+
+    dest = tmp_path / "batch.json"
+    workflow.save_checkpoint(doc, dest, requested=True)
+    assert counts["dumps"] == 1
+    assert workflow.load_checkpoint(dest) == doc
+    assert counts["dumps"] == 1
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        object(),
+        {1, 2},
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        {1: "x"},
+        "\ud800",
+        {"\ud800": "x"},
+    ],
+)
+def test_non_json_values_rejected_without_calling_dumps(monkeypatch, bad_value):
+    doc = workflow.new_workflow("non-json", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {"bad": bad_value}
+
+    counts = _spy_validation_and_dumps(monkeypatch)
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.set_result(doc, row)
+    assert counts["dumps"] == 0
+
+    doc["results"][0] = row
+    counts["dumps"] = 0
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.validate(doc)
+    assert counts["dumps"] == 0
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_load_checkpoint_rejects_non_finite_json_without_dumps(tmp_path, monkeypatch, constant):
+    doc = workflow.set_result(state(), success(state()["results"][0]))
+    doc["results"][0]["candidates"][0]["facts"] = {"num": "__CONST__"}
+    path = tmp_path / "nonfinite.json"
+    path.write_text(json.dumps(doc).replace('"__CONST__"', constant, 1), encoding="utf-8")
+
+    counts = _spy_validation_and_dumps(monkeypatch)
+    with pytest.raises(
+        workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
+    ):
+        workflow.load_checkpoint(path)
+    assert counts["dumps"] == 0
+
+
+def test_json_compatible_edge_types_accepted_and_saved(tmp_path):
+    from enum import IntEnum
+
+    class Code(IntEnum):
+        ONE = 1
+
+    class SubFloat(float):
+        pass
+
+    doc = workflow.new_workflow("edge-json", [request()], 1, 1)
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"] = {
+        "tuple_val": ("a", [1, True, None]),
+        "enum_val": Code.ONE,
+        "float_sub": SubFloat(2.5),
+    }
+    doc = workflow.set_result(doc, row)
+    workflow.validate(doc)
+    dest = tmp_path / "edge.json"
+    workflow.save_checkpoint(doc, dest, requested=True)
+    loaded = workflow.load_checkpoint(dest)
+    assert loaded["results"][0]["candidates"][0]["facts"]["tuple_val"] == ["a", [1, True, None]]
+
+
+def test_decomposed_validate_helpers_preserve_exact_contracts():
+    doc = workflow.upgrade_workflow(
+        workflow.complete_attempt(
+            workflow.reserve_attempt(state(), ["input-000001"], 1),
+            "attempt-000001",
+            "uncertain",
+        )
+    )
+    ids, observations = workflow._validate_results(doc["results"], "1.1")
+    assert ids == {"input-000001", "input-000002"}
+    assert observations == {}
+
+    workflow._validate_budget_shape(doc["budget"])
+    consumed, uncertain = workflow._validate_attempts(doc["attempts"], "1.1", ids)
+    assert (consumed, uncertain) == (0, 1)
+
+    consumed, uncertain = workflow._validate_reconciliations(
+        doc["reconciliations"], doc["attempts"], consumed, uncertain
+    )
+    assert (consumed, uncertain) == (0, 1)
+    workflow._validate_budget_totals(doc["budget"], len(doc["attempts"]), consumed, uncertain)
+
+    cand = success(doc["results"][0])["candidates"][0]
+    workflow._validate_candidate(cand, "$.results[0].candidates[0]", observations)
+    assert len(observations) == 1
+    mutated = deepcopy(cand)
+    mutated["facts"]["recorded_owner"] = "Conflict"
+    with pytest.raises(
+        workflow.ValidationError,
+        match=r"^\$\.results\[0\]\.candidates\[1\]: Conflicting snapshots share one source observation$",
+    ):
+        workflow._validate_candidate(mutated, "$.results[0].candidates[1]", observations)
 
 
 def test_save_checkpoint_dumps_once(tmp_path, monkeypatch):
@@ -867,7 +1031,7 @@ def test_load_checkpoint_rejects_recursion_depth_json_with_validation_error(tmp_
 
     # On Python versions/parsers where json.load() raises RecursionError directly,
     # load_checkpoint() must still convert it to ValidationError.
-    def boom(_stream):
+    def boom(_stream, **_kwargs):
         raise RecursionError("maximum recursion depth exceeded")
 
     monkeypatch.setattr(workflow.json, "load", boom)

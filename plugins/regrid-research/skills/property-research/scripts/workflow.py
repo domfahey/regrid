@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import tempfile
 from copy import deepcopy
@@ -22,6 +23,10 @@ def _require(condition: bool, message: str) -> None:
         raise ValidationError(message)
 
 
+def _require_at(path: str, condition: bool, message: str, field: str = "") -> None:
+    _require(condition, f"{path}{'.' + field if field else ''}: {message}")
+
+
 def _integer(value: Any) -> bool:
     return type(value) is int and value >= 0
 
@@ -32,6 +37,10 @@ def _text(value: Any) -> bool:
 
 def _keys(value: Any, expected: set[str], message: str) -> None:
     _require(isinstance(value, dict) and set(value) == expected, message)
+
+
+def _keys_at(path: str, value: Any, expected: set[str], message: str) -> None:
+    _require_at(path, isinstance(value, dict) and set(value) == expected, message)
 
 
 def _number(value: Any) -> bool:
@@ -91,25 +100,55 @@ def _validate_request(request: Any, version: str) -> None:
         raise ValidationError("Invalid requested query type")
 
 
-def _check_nesting(value: Any, max_depth: int = 100) -> None:
-    """Reject deeply nested containers iteratively before deepcopy or json.dumps."""
+def _check_json_scalar(value: Any) -> None:
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValidationError("$: Handoff must contain finite JSON values")
+        return
+    if isinstance(value, str):
+        if not value.isascii():
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValidationError("$: Handoff must contain finite JSON values") from exc
+        return
+    raise ValidationError("$: Handoff must contain finite JSON values")
+
+
+def _check_json_value(value: Any, max_depth: int = 100) -> None:
+    """Verify container depth and finite JSON serializability iteratively in one pass."""
+    if not isinstance(value, (dict, list, tuple)):
+        _check_json_scalar(value)
+        return
     stack: list[tuple[Any, int]] = [(value, 0)]
     while stack:
         current, depth = stack.pop()
+        next_depth = depth + 1
+        if next_depth > max_depth:
+            raise ValidationError("$: Handoff nesting exceeds checkpoint limit")
         if isinstance(current, dict):
-            next_depth = depth + 1
-            if next_depth > max_depth:
-                raise ValidationError("$: Handoff nesting exceeds checkpoint limit")
-            for item in current.values():
+            for key, item in current.items():
+                if not isinstance(key, str):
+                    raise ValidationError("$: Handoff must contain finite JSON values")
+                if not key.isascii():
+                    try:
+                        key.encode("utf-8")
+                    except UnicodeEncodeError as exc:
+                        raise ValidationError("$: Handoff must contain finite JSON values") from exc
                 if isinstance(item, (dict, list, tuple)):
                     stack.append((item, next_depth))
-        elif isinstance(current, (list, tuple)):
-            next_depth = depth + 1
-            if next_depth > max_depth:
-                raise ValidationError("$: Handoff nesting exceeds checkpoint limit")
+                else:
+                    _check_json_scalar(item)
+        else:
             for item in current:
                 if isinstance(item, (dict, list, tuple)):
                     stack.append((item, next_depth))
+                else:
+                    _check_json_scalar(item)
 
 
 def _json_equal(left: Any, right: Any) -> bool:
@@ -146,144 +185,153 @@ def validate(document: Document) -> None:
     _validate(document, check_budget=True)
 
 
-def _validate(document: Document, *, check_budget: bool, check_json: bool = True) -> str | None:
-    path = "$"
-
-    def require(condition: bool, message: str, field: str = "") -> None:
-        _require(condition, f"{path}{'.' + field if field else ''}: {message}")
-
-    def keys(value: Any, expected: set[str], message: str) -> None:
-        require(isinstance(value, dict) and set(value) == expected, message)
-
-    version = document.get("schema_version") if isinstance(document, dict) else None
-    keys(
-        document,
-        {"schema_version", "workflow_id", "results", "budget", "attempts"}
-        | ({"reconciliations"} if version == "1.1" else set()),
-        "Invalid handoff fields",
+def _validate_candidate(
+    candidate: Any,
+    path: str,
+    observations: dict[tuple[str, str, str | None, str | None], Document],
+) -> None:
+    _keys_at(
+        path,
+        candidate,
+        {"parcel_id", "address", "facts", "provenance"},
+        "Invalid candidate fields",
     )
-    _check_nesting(document)
-    serialized: str | None = None
-    if check_json:
-        try:
-            serialized = json.dumps(document, indent=2, allow_nan=False)
-        except RecursionError as exc:
-            raise ValidationError("$: Handoff nesting exceeds checkpoint limit") from exc
-        except (TypeError, ValueError) as exc:
-            raise ValidationError("$: Handoff must contain finite JSON values") from exc
-    if not isinstance(version, str) or version not in ("1.0", "1.1"):
-        raise ValidationError(f"{path}.schema_version: Unsupported schema version")
-    require(_text(document.get("workflow_id")), "Missing workflow ID", "workflow_id")
-    rows = document.get("results")
+    for field in ("parcel_id", "address"):
+        _require_at(
+            path,
+            field in candidate and (candidate[field] is None or _text(candidate[field])),
+            "Invalid candidate identity",
+        )
+    _require_at(path, isinstance(candidate.get("facts"), dict), "Invalid candidate facts")
+    provenance = candidate.get("provenance")
+    _keys_at(
+        path,
+        provenance,
+        {"provider", "retrieved_at", "source_refreshed_at", "source_url", "evidence_id"},
+        "Invalid evidence provenance fields",
+    )
+    for field in ("provider", "evidence_id"):
+        _require_at(path, _text(provenance.get(field)), "Missing evidence provenance")
+    for field in ("retrieved_at", "source_refreshed_at", "source_url"):
+        _require_at(
+            path,
+            field in provenance and (provenance[field] is None or _text(provenance[field])),
+            "Invalid evidence provenance",
+        )
+    observation_key = (
+        provenance["provider"],
+        provenance["evidence_id"],
+        candidate["parcel_id"],
+        candidate["address"],
+    )
+    previous = observations.get(observation_key)
+    _require_at(
+        path,
+        previous is None or _json_equal(previous, candidate),
+        "Conflicting snapshots share one source observation",
+    )
+    observations[observation_key] = candidate
+
+
+def _validate_result_row(
+    row: Any,
+    path: str,
+    version: str,
+    observations: dict[tuple[str, str, str | None, str | None], Document],
+    ids: set[str] | None,
+) -> None:
+    _keys_at(
+        path,
+        row,
+        {
+            "input_id",
+            "requested",
+            "lookup_status",
+            "match_status",
+            "candidates",
+            "missing_fields",
+            "error",
+            "notes",
+        },
+        "Invalid result fields",
+    )
+    key = row.get("input_id")
+    if ids is not None:
+        _require_at(
+            path, _text(key) and key not in ids, "Invalid or duplicate input ID", "input_id"
+        )
+        ids.add(key)
+    else:
+        _require_at(path, _text(key), "Invalid or duplicate input ID", "input_id")
+    request = row.get("requested")
+    try:
+        _validate_request(request, version)
+    except ValidationError as exc:
+        raise ValidationError(f"{path}.requested: {exc}") from exc
+    lookup, match = row.get("lookup_status"), row.get("match_status")
+    _require_at(
+        path,
+        isinstance(lookup, str) and lookup in {"success", "error", "not_attempted"},
+        "Invalid lookup status; expected success, error, or not_attempted",
+        "lookup_status",
+    )
+    _require_at(
+        path,
+        isinstance(match, str) and match in {"confirmed", "ambiguous", "unmatched", "not_assessed"},
+        "Invalid match status; expected confirmed, ambiguous, unmatched, or not_assessed",
+        "match_status",
+    )
+    _require_at(
+        path, (lookup == "success") == (match != "not_assessed"), "Inconsistent status pair"
+    )
+    candidates = row.get("candidates")
+    _require_at(path, isinstance(candidates, list), "Invalid candidates")
+    if lookup == "not_attempted":
+        _require_at(path, not candidates, "Not-attempted status cannot contain candidate evidence")
+    if match in {"confirmed", "ambiguous"}:
+        _require_at(path, bool(candidates), "Match requires candidate evidence")
+    for candidate_index, candidate in enumerate(candidates):
+        _validate_candidate(candidate, f"{path}.candidates[{candidate_index}]", observations)
+    for field in ("missing_fields", "notes"):
+        _require_at(
+            path,
+            isinstance(row.get(field), list) and all(_text(x) for x in row[field]),
+            "Invalid result annotations",
+        )
+    _require_at(
+        path,
+        len(set(row["missing_fields"])) == len(row["missing_fields"]),
+        "Duplicate missing fields",
+    )
+    error = row.get("error")
+    if lookup == "error":
+        _keys_at(path, error, {"category", "message", "outcome_uncertain"}, "Invalid error fields")
+        _require_at(
+            path,
+            isinstance(error, dict)
+            and _text(error.get("category"))
+            and _text(error.get("message"))
+            and type(error.get("outcome_uncertain")) is bool,
+            "Missing error details",
+        )
+    else:
+        _require_at(path, error is None, "Error details conflict with lookup status")
+
+
+def _validate_results(
+    rows: Any, version: str
+) -> tuple[set[str], dict[tuple[str, str, str | None, str | None], Document]]:
     if not isinstance(rows, list):
-        raise ValidationError(f"{path}.results: Invalid results")
+        raise ValidationError("$.results: Invalid results")
     ids: set[str] = set()
     observations: dict[tuple[str, str, str | None, str | None], Document] = {}
     for row_index, row in enumerate(rows):
-        path = f"$.results[{row_index}]"
-        keys(
-            row,
-            {
-                "input_id",
-                "requested",
-                "lookup_status",
-                "match_status",
-                "candidates",
-                "missing_fields",
-                "error",
-                "notes",
-            },
-            "Invalid result fields",
-        )
-        key = row.get("input_id")
-        require(_text(key) and key not in ids, "Invalid or duplicate input ID", "input_id")
-        ids.add(key)
-        request = row.get("requested")
-        try:
-            _validate_request(request, version)
-        except ValidationError as exc:
-            raise ValidationError(f"{path}.requested: {exc}") from exc
-        lookup, match = row.get("lookup_status"), row.get("match_status")
-        require(
-            isinstance(lookup, str) and lookup in {"success", "error", "not_attempted"},
-            "Invalid lookup status; expected success, error, or not_attempted",
-            "lookup_status",
-        )
-        require(
-            isinstance(match, str)
-            and match in {"confirmed", "ambiguous", "unmatched", "not_assessed"},
-            "Invalid match status; expected confirmed, ambiguous, unmatched, or not_assessed",
-            "match_status",
-        )
-        require((lookup == "success") == (match != "not_assessed"), "Inconsistent status pair")
-        candidates = row.get("candidates")
-        require(isinstance(candidates, list), "Invalid candidates")
-        if lookup == "not_attempted":
-            require(not candidates, "Not-attempted status cannot contain candidate evidence")
-        if match in {"confirmed", "ambiguous"}:
-            require(bool(candidates), "Match requires candidate evidence")
-        for candidate_index, candidate in enumerate(candidates):
-            path = f"$.results[{row_index}].candidates[{candidate_index}]"
-            keys(
-                candidate,
-                {"parcel_id", "address", "facts", "provenance"},
-                "Invalid candidate fields",
-            )
-            for field in ("parcel_id", "address"):
-                require(
-                    field in candidate and (candidate[field] is None or _text(candidate[field])),
-                    "Invalid candidate identity",
-                )
-            require(isinstance(candidate.get("facts"), dict), "Invalid candidate facts")
-            provenance = candidate.get("provenance")
-            keys(
-                provenance,
-                {"provider", "retrieved_at", "source_refreshed_at", "source_url", "evidence_id"},
-                "Invalid evidence provenance fields",
-            )
-            for field in ("provider", "evidence_id"):
-                require(_text(provenance.get(field)), "Missing evidence provenance")
-            for field in ("retrieved_at", "source_refreshed_at", "source_url"):
-                require(
-                    field in provenance and (provenance[field] is None or _text(provenance[field])),
-                    "Invalid evidence provenance",
-                )
-            observation_key = (
-                provenance["provider"],
-                provenance["evidence_id"],
-                candidate["parcel_id"],
-                candidate["address"],
-            )
-            previous = observations.get(observation_key)
-            require(
-                previous is None or _json_equal(previous, candidate),
-                "Conflicting snapshots share one source observation",
-            )
-            observations[observation_key] = candidate
-        path = f"$.results[{row_index}]"
-        for field in ("missing_fields", "notes"):
-            require(
-                isinstance(row.get(field), list) and all(_text(x) for x in row[field]),
-                "Invalid result annotations",
-            )
-        require(
-            len(set(row["missing_fields"])) == len(row["missing_fields"]),
-            "Duplicate missing fields",
-        )
-        error = row.get("error")
-        if lookup == "error":
-            keys(error, {"category", "message", "outcome_uncertain"}, "Invalid error fields")
-            require(
-                isinstance(error, dict)
-                and _text(error.get("category"))
-                and _text(error.get("message"))
-                and type(error.get("outcome_uncertain")) is bool,
-                "Missing error details",
-            )
-        else:
-            require(error is None, "Error details conflict with lookup status")
+        _validate_result_row(row, f"$.results[{row_index}]", version, observations, ids)
+    return ids, observations
+
+
+def _validate_budget_shape(budget: Any) -> None:
     path = "$.budget"
-    budget = document.get("budget")
     fields = {
         "max_requests",
         "max_records",
@@ -293,113 +341,179 @@ def _validate(document: Document, *, check_budget: bool, check_json: bool = True
     }
     if not isinstance(budget, dict) or set(budget) != fields:
         raise ValidationError(f"{path}: Invalid budget")
-    require(all(_integer(v) for v in budget.values()), "Invalid budget counters")
-    path = "$.attempts"
-    attempts = document.get("attempts")
+    _require_at(path, all(_integer(v) for v in budget.values()), "Invalid budget counters")
+
+
+def _validate_attempts(attempts: Any, version: str, ids: set[str]) -> tuple[int, int]:
     if not isinstance(attempts, list):
-        raise ValidationError(f"{path}: Invalid attempt ledger")
+        raise ValidationError("$.attempts: Invalid attempt ledger")
     attempt_ids: set[str] = set()
     consumed = uncertain = 0
     for attempt_index, attempt in enumerate(attempts):
         path = f"$.attempts[{attempt_index}]"
-        keys(
+        _keys_at(
+            path,
             attempt,
             {"attempt_id", "input_ids", "state", "record_limit", "returned_records"}
             | ({"kind"} if version == "1.1" else set()),
             "Invalid attempt ledger entry",
         )
         key = attempt.get("attempt_id")
-        require(_text(key) and key not in attempt_ids, "Invalid attempt ID", "attempt_id")
+        _require_at(path, _text(key) and key not in attempt_ids, "Invalid attempt ID", "attempt_id")
         attempt_ids.add(key)
         inputs = attempt.get("input_ids")
         kind = attempt.get("kind", "lookup")
-        require(kind in ("lookup", "diagnostic"), "Invalid attempt kind")
-        require(
+        _require_at(path, kind in ("lookup", "diagnostic"), "Invalid attempt kind")
+        _require_at(
+            path,
             isinstance(inputs, list)
             and (bool(inputs) or kind == "diagnostic")
             and all(_text(x) for x in inputs),
             "Invalid attempt input IDs",
         )
-        require(len(set(inputs)) == len(inputs) and set(inputs) <= ids, "Unknown attempt input IDs")
+        _require_at(
+            path,
+            len(set(inputs)) == len(inputs) and set(inputs) <= ids,
+            "Unknown attempt input IDs",
+        )
         state = attempt.get("state")
-        require(
+        _require_at(
+            path,
             isinstance(state, str) and state in {"pending", "success", "error", "uncertain"},
             "Invalid attempt state; expected pending, success, error, or uncertain",
             "state",
         )
         limit, returned = attempt.get("record_limit"), attempt.get("returned_records")
-        require(_integer(limit), "Invalid record reservation")
+        _require_at(path, _integer(limit), "Invalid record reservation")
         if kind == "diagnostic":
-            require(
+            _require_at(
+                path,
                 not inputs and limit == 0 and returned in (None, 0),
                 "Diagnostic must have no property inputs or records",
             )
         if state in {"pending", "uncertain"}:
-            require(returned is None, "Uncertain result cannot claim known consumption")
+            _require_at(path, returned is None, "Uncertain result cannot claim known consumption")
             uncertain += limit
         else:
-            require(_integer(returned), "Settled result requires known consumption")
+            _require_at(path, _integer(returned), "Settled result requires known consumption")
             consumed += returned
-    if version == "1.1":
-        path = "$.reconciliations"
-        entries = document["reconciliations"]
-        require(isinstance(entries, list), "Invalid reconciliation ledger")
-        reconciled: set[str] = set()
-        by_id = {a["attempt_id"]: a for a in attempts}
-        receipts: set[tuple[str, str]] = set()
-        for index, entry in enumerate(entries):
-            path = f"$.reconciliations[{index}]"
-            keys(entry, {"attempt_id", "proof"}, "Invalid reconciliation fields")
-            key = entry["attempt_id"]
-            require(
-                _text(key) and key in by_id and key not in reconciled,
-                "Unknown or already reconciled attempt",
-            )
-            attempt = by_id[key]
-            require(attempt["state"] == "uncertain", "Only uncertain attempts can be reconciled")
-            proof = entry["proof"]
-            keys(
-                proof,
-                {
-                    "provider",
-                    "evidence_id",
-                    "retrieved_at",
-                    "attempt_id",
-                    "returned_records",
-                    "source_url",
-                },
-                "Invalid reconciliation proof",
-            )
-            require(
-                all(_text(proof[f]) for f in ("provider", "evidence_id", "retrieved_at")),
-                "Missing reconciliation proof provenance",
-            )
-            require(
-                proof["attempt_id"] == key and _integer(proof["returned_records"]),
-                "Reconciliation proof attempt or count mismatch",
-            )
-            require(
-                proof["source_url"] is None or _text(proof["source_url"]),
-                "Invalid reconciliation proof source",
-            )
-            receipt = (proof["provider"], proof["evidence_id"])
-            require(receipt not in receipts, "Reconciliation receipt already used")
-            receipts.add(receipt)
-            if attempt.get("kind") == "diagnostic":
-                require(proof["returned_records"] == 0, "Diagnostic cannot return property records")
-            reconciled.add(key)
-            uncertain -= attempt["record_limit"]
-            consumed += proof["returned_records"]
-    if not check_budget:
-        return serialized
+    return consumed, uncertain
+
+
+def _validate_reconciliation_entry(
+    entry: Any,
+    path: str,
+    by_id: dict[str, Document],
+    reconciled: set[str],
+    receipts: set[tuple[str, str]],
+) -> tuple[int, int]:
+    _keys_at(path, entry, {"attempt_id", "proof"}, "Invalid reconciliation fields")
+    key = entry["attempt_id"]
+    _require_at(
+        path,
+        _text(key) and key in by_id and key not in reconciled,
+        "Unknown or already reconciled attempt",
+    )
+    attempt = by_id[key]
+    _require_at(path, attempt["state"] == "uncertain", "Only uncertain attempts can be reconciled")
+    proof = entry["proof"]
+    _keys_at(
+        path,
+        proof,
+        {
+            "provider",
+            "evidence_id",
+            "retrieved_at",
+            "attempt_id",
+            "returned_records",
+            "source_url",
+        },
+        "Invalid reconciliation proof",
+    )
+    _require_at(
+        path,
+        all(_text(proof[f]) for f in ("provider", "evidence_id", "retrieved_at")),
+        "Missing reconciliation proof provenance",
+    )
+    _require_at(
+        path,
+        proof["attempt_id"] == key and _integer(proof["returned_records"]),
+        "Reconciliation proof attempt or count mismatch",
+    )
+    _require_at(
+        path,
+        proof["source_url"] is None or _text(proof["source_url"]),
+        "Invalid reconciliation proof source",
+    )
+    receipt = (proof["provider"], proof["evidence_id"])
+    _require_at(path, receipt not in receipts, "Reconciliation receipt already used")
+    receipts.add(receipt)
+    if attempt.get("kind") == "diagnostic":
+        _require_at(
+            path,
+            proof["returned_records"] == 0,
+            "Diagnostic cannot return property records",
+        )
+    reconciled.add(key)
+    return proof["returned_records"], attempt["record_limit"]
+
+
+def _validate_reconciliations(
+    entries: Any, attempts: list[Document], consumed: int, uncertain: int
+) -> tuple[int, int]:
+    path = "$.reconciliations"
+    _require_at(path, isinstance(entries, list), "Invalid reconciliation ledger")
+    reconciled: set[str] = set()
+    by_id = {a["attempt_id"]: a for a in attempts}
+    receipts: set[tuple[str, str]] = set()
+    for index, entry in enumerate(entries):
+        returned, reserved = _validate_reconciliation_entry(
+            entry, f"$.reconciliations[{index}]", by_id, reconciled, receipts
+        )
+        uncertain -= reserved
+        consumed += returned
+    return consumed, uncertain
+
+
+def _validate_budget_totals(
+    budget: Document, attempted_requests: int, consumed: int, uncertain: int
+) -> None:
     path = "$.budget"
     for field, expected in (
-        ("attempted_requests", len(attempts)),
+        ("attempted_requests", attempted_requests),
         ("returned_records", consumed),
         ("uncertain_records", uncertain),
     ):
-        require(budget[field] == expected, "Budget does not match attempt ledger", field)
-    return serialized
+        _require_at(path, budget[field] == expected, "Budget does not match attempt ledger", field)
+
+
+def _validate(document: Document, *, check_budget: bool = True) -> None:
+    version = document.get("schema_version") if isinstance(document, dict) else None
+    _keys_at(
+        "$",
+        document,
+        {"schema_version", "workflow_id", "results", "budget", "attempts"}
+        | ({"reconciliations"} if version == "1.1" else set()),
+        "Invalid handoff fields",
+    )
+    _check_json_value(document)
+    if not isinstance(version, str) or version not in ("1.0", "1.1"):
+        raise ValidationError("$.schema_version: Unsupported schema version")
+    _require_at("$", _text(document.get("workflow_id")), "Missing workflow ID", "workflow_id")
+    ids, _observations = _validate_results(document.get("results"), version)
+    budget = document.get("budget")
+    _validate_budget_shape(budget)
+    attempts = document.get("attempts")
+    consumed, uncertain = _validate_attempts(attempts, version, ids)
+    if version == "1.1":
+        assert isinstance(attempts, list)
+        consumed, uncertain = _validate_reconciliations(
+            document["reconciliations"], attempts, consumed, uncertain
+        )
+    if check_budget:
+        assert isinstance(budget, dict)
+        assert isinstance(attempts, list)
+        _validate_budget_totals(budget, len(attempts), consumed, uncertain)
 
 
 def new_workflow(
@@ -431,7 +545,7 @@ def new_workflow(
     if schema_version == "1.1":
         document["reconciliations"] = []
     for index, requested in enumerate(requests, 1):
-        _check_nesting(requested)
+        _check_json_value(requested)
         results.append(
             {
                 "input_id": input_ids[index - 1] if input_ids is not None else f"input-{index:06}",
@@ -458,7 +572,6 @@ def upgrade_workflow(document: Document) -> Document:
     result["reconciliations"] = []
     for attempt in result["attempts"]:
         attempt["kind"] = "lookup"
-    validate(result)
     return result
 
 
@@ -473,15 +586,24 @@ def reconcile_attempt(
     validate(document)
     _require(document["schema_version"] == "1.1", "Reconciliation requires explicit schema upgrade")
     _require(evidence_verified is True, "Authoritative per-attempt proof must be verified")
-    _check_nesting(proof)
+    _check_json_value(proof)
+    by_id = {a["attempt_id"]: a for a in document["attempts"]}
+    reconciled = {e["attempt_id"] for e in document["reconciliations"]}
+    receipts = {
+        (e["proof"]["provider"], e["proof"]["evidence_id"]) for e in document["reconciliations"]
+    }
+    entry = {"attempt_id": attempt_id, "proof": proof}
+    returned, reserved = _validate_reconciliation_entry(
+        entry,
+        f"$.reconciliations[{len(document['reconciliations'])}]",
+        by_id,
+        reconciled,
+        receipts,
+    )
     result = deepcopy(document)
     result["reconciliations"].append({"attempt_id": attempt_id, "proof": deepcopy(proof)})
-    # The validator is the sole authority on the new entry; counters are adjusted only after it.
-    _validate(result, check_budget=False, check_json=True)
-    attempt = next(a for a in result["attempts"] if a["attempt_id"] == attempt_id)
-    result["budget"]["uncertain_records"] -= attempt["record_limit"]
-    result["budget"]["returned_records"] += proof["returned_records"]
-    _validate(result, check_budget=True, check_json=False)
+    result["budget"]["uncertain_records"] -= reserved
+    result["budget"]["returned_records"] += returned
     return result
 
 
@@ -511,7 +633,6 @@ def tighten_budget(document: Document, *, max_requests: int, max_records: int) -
     )
     result = deepcopy(document)
     result["budget"].update(max_requests=max_requests, max_records=max_records)
-    validate(result)
     return result
 
 
@@ -575,7 +696,6 @@ def reserve_attempt(
     result["budget"]["uncertain_records"] += record_limit
     if result["schema_version"] == "1.1":
         result["attempts"][-1]["kind"] = kind
-    validate(result)
     return result
 
 
@@ -585,31 +705,51 @@ def complete_attempt(
     """Settle known counts, or retain the reservation for an uncertain outcome."""
     validate(document)
     _require(state in {"success", "error", "uncertain"}, "Invalid completion state")
-    result = deepcopy(document)
-    attempt = next((a for a in result["attempts"] if a["attempt_id"] == attempt_id), None)
-    if attempt is None or attempt["state"] != "pending":
+    attempt_index: int | None = None
+    target_attempt: Document | None = None
+    for index, attempt in enumerate(document["attempts"]):
+        if attempt["attempt_id"] == attempt_id:
+            attempt_index = index
+            target_attempt = attempt
+            break
+    if target_attempt is None or target_attempt["state"] != "pending":
         raise ValidationError("Attempt is not pending")
-    attempt["state"] = state
-    attempt["returned_records"] = returned_records
+    assert attempt_index is not None
+    if state != "uncertain" and (
+        not isinstance(returned_records, int)
+        or type(returned_records) is not int
+        or returned_records < 0
+    ):
+        raise ValidationError("Known returned record count required")
+    if target_attempt.get("kind") == "diagnostic":
+        _require_at(
+            f"$.attempts[{attempt_index}]",
+            returned_records in (None, 0),
+            "Diagnostic must have no property inputs or records",
+        )
+    if state == "uncertain":
+        _require_at(
+            f"$.attempts[{attempt_index}]",
+            returned_records is None,
+            "Uncertain result cannot claim known consumption",
+        )
+    result = deepcopy(document)
+    settled = result["attempts"][attempt_index]
+    settled["state"] = state
+    settled["returned_records"] = returned_records
     if state != "uncertain":
-        if (
-            not isinstance(returned_records, int)
-            or type(returned_records) is not int
-            or returned_records < 0
-        ):
-            raise ValidationError("Known returned record count required")
-        result["budget"]["uncertain_records"] -= attempt["record_limit"]
+        assert isinstance(returned_records, int)
+        result["budget"]["uncertain_records"] -= settled["record_limit"]
         result["budget"]["returned_records"] += returned_records
-    validate(result)
     return result
 
 
 def _set_result_validated(document: Document, row: Document) -> Document:
     _require(isinstance(row, dict), "Result row must be an object")
-    _check_nesting(row)
-    result = deepcopy(document)
-    for index, current in enumerate(result["results"]):
-        if current["input_id"] == row.get("input_id"):
+    _check_json_value(row)
+    target_id = row.get("input_id")
+    for index, current in enumerate(document["results"]):
+        if current["input_id"] == target_id:
             _require(
                 _json_equal(current["requested"], row.get("requested")),
                 "Cannot change requested identity",
@@ -622,8 +762,29 @@ def _set_result_validated(document: Document, row: Document) -> Document:
                 ),
                 "Cannot discard existing candidate evidence",
             )
+            observations: dict[tuple[str, str, str | None, str | None], Document] = {}
+            if row["candidates"]:
+                for other_index, other in enumerate(document["results"]):
+                    if other_index == index:
+                        continue
+                    for candidate in other["candidates"]:
+                        provenance = candidate["provenance"]
+                        obs_key = (
+                            provenance["provider"],
+                            provenance["evidence_id"],
+                            candidate["parcel_id"],
+                            candidate["address"],
+                        )
+                        observations[obs_key] = candidate
+            _validate_result_row(
+                row,
+                f"$.results[{index}]",
+                document["schema_version"],
+                observations,
+                None,
+            )
+            result = deepcopy(document)
             result["results"][index] = deepcopy(row)
-            validate(result)
             return result
     raise ValidationError("Unknown input ID")
 
@@ -637,18 +798,27 @@ def set_result(document: Document, row: Document) -> Document:
 def reuse_result(document: Document, source_id: str, target_id: str) -> Document:
     """Reuse success evidence only for identical requested identities; preserve output rows."""
     validate(document)
-    rows = {row["input_id"]: row for row in document["results"]}
+    rows: dict[str, tuple[int, Document]] = {
+        row["input_id"]: (index, row) for index, row in enumerate(document["results"])
+    }
     _require(source_id in rows and target_id in rows, "Unknown input ID")
-    source, target = rows[source_id], rows[target_id]
+    source_idx, source = rows[source_id]
+    target_idx, target = rows[target_id]
     _require(source["lookup_status"] == "success", "Only successful evidence can be reused")
     _require(
         _json_equal(source["requested"], target["requested"]),
         "Cannot reuse different requested identity",
     )
-    _require(target_id in _pending_input_ids(document), "Target already attempted or resolved")
-    copied = deepcopy(source)
+    _require(
+        target["lookup_status"] == "not_attempted"
+        and all(target_id not in attempt["input_ids"] for attempt in document["attempts"]),
+        "Target already attempted or resolved",
+    )
+    result = deepcopy(document)
+    copied = deepcopy(result["results"][source_idx])
     copied["input_id"] = target_id
-    return _set_result_validated(document, copied)
+    result["results"][target_idx] = copied
+    return result
 
 
 def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
@@ -687,31 +857,38 @@ def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
             Path(temporary).unlink(missing_ok=True)
 
 
+def _reject_non_finite(_token: str) -> Any:
+    raise ValidationError("$: Handoff must contain finite JSON values")
+
+
+def _serialize_checkpoint(document: Document) -> str:
+    _validate(document, check_budget=True)
+    return json.dumps(document, indent=2, allow_nan=False)
+
+
 def save_checkpoint(
     document: Document, path: Path, *, requested: bool = False, replace: bool = False
 ) -> None:
     """Write atomically only on explicit request; no implicit overwrite or directory creation."""
     _require(requested is True, "Checkpoint must be explicitly requested")
     _require(isinstance(replace, bool), "Checkpoint replace flag must be a boolean")
-    serialized = _validate(document, check_budget=True, check_json=True)
-    assert serialized is not None
+    serialized = _serialize_checkpoint(document)
     _write_checkpoint(serialized + "\n", path, replace=replace)
 
 
-def _load_checkpoint(path: Path) -> tuple[Document, str]:
+def _load_checkpoint(path: Path) -> Document:
     with Path(path).open(encoding="utf-8") as stream:
         try:
-            document = json.load(stream)
+            document = json.load(stream, parse_constant=_reject_non_finite)
         except RecursionError as exc:
             raise ValidationError("$: Handoff nesting exceeds checkpoint limit") from exc
-    serialized = _validate(document, check_budget=True, check_json=True)
-    assert serialized is not None
-    return document, serialized
+    _validate(document, check_budget=True)
+    return document
 
 
 def load_checkpoint(path: Path) -> Document:
     """Load a caller-selected checkpoint; never reset its ledger or issue requests."""
-    return _load_checkpoint(path)[0]
+    return _load_checkpoint(path)
 
 
 def main() -> int:
@@ -727,7 +904,7 @@ def main() -> int:
             )
     args = parser.parse_args()
     try:
-        document, serialized = _load_checkpoint(args.checkpoint)
+        document = _load_checkpoint(args.checkpoint)
     except json.JSONDecodeError as exc:
         print(f"Malformed JSON at line {exc.lineno}, column {exc.colno}; repair JSON syntax")
         return 1
@@ -745,6 +922,7 @@ def main() -> int:
         return 1
     if args.command == "save":
         try:
+            serialized = json.dumps(document, indent=2, allow_nan=False)
             _write_checkpoint(serialized + "\n", args.destination, replace=args.replace)
         except FileExistsError:
             print(
