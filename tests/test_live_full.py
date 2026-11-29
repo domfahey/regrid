@@ -844,3 +844,25 @@ def test_module_entrypoint(monkeypatch, capsys):
         runpy.run_module("regrid.live_full", run_name="__main__")
     assert exc.value.code == 2
     assert "NOT RUN" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("succeed", [True, False])
+def test_main_restores_previous_logging_disable_level(monkeypatch, capsys, succeed):
+    monkeypatch.setenv("REGRID_TOKEN", TOKEN)
+    if succeed:
+        transport = httpx.MockTransport(Server())
+        real = live_full.RegridClient
+        monkeypatch.setattr(
+            live_full, "RegridClient", lambda *a, **kw: real(*a, transport=transport, **kw)
+        )
+    else:
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError(TOKEN)
+
+        monkeypatch.setattr(live_full, "RegridClient", boom)
+
+    logging.disable(logging.WARNING)
+    assert live_full.main() == (0 if succeed else 1)
+    assert logging.root.manager.disable == logging.WARNING
+    capsys.readouterr()

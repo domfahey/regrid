@@ -1,4 +1,4 @@
-"""Opt-in, bounded live check of every read-only endpoint; never imported by ordinary checks.
+"""Opt-in, bounded live check of every read-only endpoint; ordinary checks exercise this module only with mocked transports.
 
 Output is one status line per step and contains only counts, types, booleans and HTTP
 status codes: never the token, address, coordinates, identifiers, parcel numbers, owner
@@ -633,6 +633,7 @@ def main() -> int:
         print("NOT RUN: set REGRID_TOKEN in your environment")
         return 2
     # HTTPX logging can reveal query-string credentials. Suppress it for this process.
+    previous_level = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
         with RegridClient(token, max_limit=2, default_limit=1) as client:
@@ -640,6 +641,8 @@ def main() -> int:
     except Exception:
         print("FAIL live full check initialization")
         return 1
+    finally:
+        logging.disable(previous_level)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ DEFAULT_PRECISION = 2
 def _format_threshold(threshold: float, precision: int) -> str:
     if round(threshold, precision) == threshold:
         return f"{threshold:.{precision}f}"
-    return f"{threshold:g}"
+    return str(threshold)
 
 
 def _collect_source_files(source_dir: Path) -> list[Path]:
@@ -30,7 +30,7 @@ def _collect_source_files(source_dir: Path) -> list[Path]:
     files = sorted(
         path
         for path in source_dir.rglob("*.py")
-        if path.is_file() and "__pycache__" not in path.parts
+        if path.is_file() and "__pycache__" not in path.relative_to(source_dir).parts
     )
     if not files:
         raise ValueError(f"No Python modules found under source directory: {source_dir}")
@@ -48,6 +48,8 @@ def evaluate_report(
     """Return ``(failures, lowest, module_count)`` for a coverage.py JSON report."""
     if not math.isfinite(threshold) or not 0.0 <= threshold <= 100.0:
         raise ValueError(f"Invalid coverage threshold: {threshold}")
+    if precision < 0:
+        raise ValueError(f"Invalid coverage precision: {precision}")
     if not isinstance(report, dict):
         raise ValueError("Invalid coverage report format")
     if require_branch:
@@ -86,6 +88,7 @@ def evaluate_report(
         for expected in sorted(expected_files):
             resolved = expected.resolve()
             if resolved not in measured_resolved:
+                measured_resolved.add(resolved)
                 try:
                     label = str(resolved.relative_to(cwd))
                 except ValueError:
@@ -123,12 +126,18 @@ def check_data_file(
         raise FileNotFoundError(f"Coverage data file not found: {resolved_data}")
 
     if fail_under is None:
-        configured = cov.config.fail_under
-        threshold = float(configured) if configured > 0 else DEFAULT_FAIL_UNDER
-        if not math.isfinite(threshold) or not 0.0 <= threshold <= 100.0:
-            raise ValueError(f"Invalid coverage threshold: {threshold}")
+        configured = float(cov.config.fail_under)
+        if not math.isfinite(configured) or not 0.0 <= configured <= 100.0:
+            raise ValueError(f"Invalid coverage threshold: {configured}")
+        threshold = configured if configured > 0.0 else DEFAULT_FAIL_UNDER
 
-    precision = cov.config.precision if cov.config.precision > 0 else DEFAULT_PRECISION
+    raw_precision = cov.config.precision
+    if raw_precision < 0:
+        raise ValueError(f"Invalid coverage precision: {raw_precision}")
+    if raw_precision == 0 and not cov.config.config_files_read:
+        precision = DEFAULT_PRECISION
+    else:
+        precision = raw_precision
     cov.load()
     with tempfile.TemporaryDirectory() as tmpdir:
         out = Path(tmpdir) / "coverage.json"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import date
 from functools import lru_cache
 from typing import Annotated, Any, Literal, TypeVar
 
@@ -143,6 +144,18 @@ class QueryRequest(StrictRequest):
         return value
 
 
+def _iso_date(value: str) -> str:
+    date.fromisoformat(value)
+    return value
+
+
+IsoDate = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+    AfterValidator(_iso_date),
+]
+
+
 # Each endpoint's existing allowlist selects an exact model from this registry.
 # Models are cached so repeated SDK calls do not rebuild Pydantic schemas.
 _OPTION_TYPES: dict[str, Any] = {
@@ -151,8 +164,8 @@ _OPTION_TYPES: dict[str, Any] = {
     "offset_id": Offset,
     "path": PathText,
     "geojson": Mapping[str, Any] | str,
-    "begin_date": Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$")],
-    "end_date": Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$")],
+    "begin_date": IsoDate,
+    "end_date": IsoDate,
 }
 for _name in (
     "return_custom",

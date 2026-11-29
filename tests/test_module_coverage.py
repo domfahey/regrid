@@ -222,3 +222,142 @@ def test_main_multi_module_config_and_source_dir_completeness(tmp_path, monkeypa
     # Missing --source-dir fails cleanly.
     assert checker.main(["--source-dir", "does_not_exist"]) == 1
     assert "Source directory not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad_fail_under", ["-5", "105", "nan"])
+def test_main_rejects_invalid_configured_fail_under(tmp_path, monkeypatch, capsys, bad_fail_under):
+    mod = tmp_path / "sample.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        f"[tool.coverage.report]\nfail_under = {bad_fail_under}\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    assert checker.main([]) == 1
+    assert "Invalid coverage threshold" in capsys.readouterr().err
+
+
+def test_main_rejects_negative_configured_precision_and_evaluate_report(
+    tmp_path, monkeypatch, capsys
+):
+    with pytest.raises(ValueError, match="Invalid coverage precision"):
+        checker.evaluate_report(
+            {
+                "meta": {"branch_coverage": True},
+                "files": {"a.py": {"summary": {"percent_covered": 100.0}}},
+            },
+            95.0,
+            precision=-1,
+        )
+
+    mod = tmp_path / "sample.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.coverage.report]\nfail_under = 80\nprecision = -1\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    assert checker.main([]) == 1
+    assert "Invalid coverage precision" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("precision", "expected_threshold"), [(0, "80%"), (1, "80.0%")])
+def test_main_honors_configured_fail_under_and_precision(
+    tmp_path, monkeypatch, capsys, precision, expected_threshold
+):
+    mod = tmp_path / "sample.py"
+    mod.write_text(
+        "def f(x):\n    if x:\n        return 1\n    return 2\nf(True)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        f"[tool.coverage.report]\nfail_under = 80\nprecision = {precision}\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, mod, data_file=data_file, branch=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    assert checker.main([]) == 1
+    err = capsys.readouterr().err
+    assert f"FAIL per-module coverage gate ({expected_threshold})" in err
+
+
+def test_source_dir_completeness_exact_counts_empty_dir_and_dedup(tmp_path, monkeypatch, capsys):
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "high.py").write_text(
+        "\n".join(f"v{i} = {i}" for i in range(40)) + "\n", encoding="utf-8"
+    )
+    (pkg / "low.py").write_text(
+        "def f(x):\n    if x:\n        return 1\n    return 2\n", encoding="utf-8"
+    )
+    driver = tmp_path / "run.py"
+    driver.write_text("import pkg.high, pkg.low\npkg.low.f(True)\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.coverage.run]\nsource = ["pkg"]\nbranch = true\n'
+        "[tool.coverage.report]\nfail_under = 95\nprecision = 2\n",
+        encoding="utf-8",
+    )
+    data_file = tmp_path / ".coverage"
+    _run_coverage(tmp_path, driver, data_file=data_file, branch=True, source="pkg")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+
+    # All 3 modules are measured; low.py fails without 'not measured'.
+    assert checker.main(["--source-dir", "pkg"]) == 1
+    err = capsys.readouterr().err
+    assert "not measured" not in err
+    assert "failed for 1 of 3 module(s)" in err
+
+    # With an unmeasured module added, total count becomes 4.
+    (pkg / "unmeasured.py").write_text("x = 1\n", encoding="utf-8")
+    assert checker.main(["--fail-under", "50", "--source-dir", "pkg"]) == 1
+    err = capsys.readouterr().err
+    assert "failed for 1 of 4 module(s)" in err
+    assert "unmeasured.py (not measured)" in err
+
+    # Empty existing --source-dir fails cleanly.
+    empty_dir = tmp_path / "empty_pkg"
+    empty_dir.mkdir()
+    assert checker.main(["--source-dir", str(empty_dir)]) == 1
+    assert "No Python modules found under source directory" in capsys.readouterr().err
+
+    # Duplicate expected_files must not double-count unmeasured modules.
+    report = {
+        "meta": {"branch_coverage": True},
+        "files": {"pkg/high.py": {"summary": {"percent_covered": 100.0}}},
+    }
+    unmeasured = pkg / "unmeasured.py"
+    failures, lowest, count = checker.evaluate_report(
+        report,
+        95.0,
+        expected_files=[unmeasured, pkg / "." / "unmeasured.py"],
+    )
+    assert count == 2
+    assert len(failures) == 1
+    assert lowest[0].endswith("unmeasured.py (not measured)")
+
+
+def test_collect_source_files_allows_pycache_ancestor_and_format_threshold_precision(tmp_path):
+    parent_pycache = tmp_path / "__pycache__" / "pkg"
+    parent_pycache.mkdir(parents=True)
+    mod = parent_pycache / "mod.py"
+    mod.write_text("x = 1\n", encoding="utf-8")
+    inner_pycache = parent_pycache / "__pycache__"
+    inner_pycache.mkdir()
+    (inner_pycache / "cached.py").write_text("x = 2\n", encoding="utf-8")
+
+    assert checker._collect_source_files(parent_pycache) == [mod]
+    assert checker._format_threshold(95.00001, 2) == "95.00001"
