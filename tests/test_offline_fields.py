@@ -301,3 +301,21 @@ def test_default_catalog_is_lazy_on_import(monkeypatch):
     assert "DEFAULT_CATALOG" in dir(fields)
     with pytest.raises(AttributeError):
         _ = loaded.NOT_A_REAL_ATTRIBUTE
+
+
+def test_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch, capsys):
+    deep: list = []
+    for _ in range(1_100):
+        deep = [deep]
+    record = {
+        "name": "deep",
+        "datatype": "text",
+        "tier": "standard",
+        "category": "Deep",
+        "description": deep,
+    }
+    monkeypatch.setattr(fields, "load_catalog", lambda _path: [record])
+    assert fields.main(["explain", "deep"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("fields:") and len(captured.err.strip().splitlines()) == 1

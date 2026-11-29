@@ -20,6 +20,22 @@ from typing import Any
 MAX_AGE_DAYS_LIMIT = 36500
 FUTURE_SKEW = timedelta(minutes=5)
 DATE_KEYS = ("last_refresh", "assessor_data_date", "usps_data_date")
+_MAX_JSON_DEPTH = 1_000
+
+
+def _dumps_indented(value: dict[str, Any]) -> str:
+    """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
 
 
 class FreshnessError(ValueError):
@@ -173,7 +189,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError("Verse path cannot be empty")
         document = json.loads(Path(args.verse).read_text(encoding="utf-8"))
         result = county_dates(document, args.path)
-        text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
+        text = _dumps_indented(result)
     except (OSError, ValueError, RecursionError) as exc:
         print(f"freshness: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1

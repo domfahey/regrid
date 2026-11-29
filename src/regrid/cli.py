@@ -54,6 +54,24 @@ def _object(value: str) -> dict[str, Any]:
     return result
 
 
+_MAX_JSON_DEPTH = 1_000
+
+
+def _dumps_indented(value: Any) -> str:
+    """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
+    stack: list[tuple[Any, int]] = [(value, 0)] if isinstance(value, (dict, list, tuple)) else []
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+
+
 def _run_map(args: dict[str, Any]) -> None:
     if not args["response"]:
         raise ValueError("Response path cannot be empty")
@@ -71,7 +89,7 @@ def _run_map(args: dict[str, Any]) -> None:
         replace=args["replace"],
         neighbours_path=Path(neighbours) if neighbours is not None else None,
     )
-    print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+    print(_dumps_indented(summary))
 
 
 def _run_export(args: dict[str, Any]) -> None:
@@ -88,7 +106,7 @@ def _run_export(args: dict[str, Any]) -> None:
         all_fields=args["all_fields"],
         replace=args["replace"],
     )
-    print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+    print(_dumps_indented(summary))
 
 
 def _run_fields(args: dict[str, Any]) -> None:
@@ -99,7 +117,7 @@ def _run_fields(args: dict[str, Any]) -> None:
         result: dict[str, Any] = parcel_fields.explain(catalog, args["names"])
     else:
         result = {"matches": parcel_fields.search(catalog, args["term"])}
-    print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+    print(_dumps_indented(result))
 
 
 def _client(args: dict[str, Any]) -> RegridClient:
@@ -197,7 +215,7 @@ def _address_map(
         neighbours_file: Path | None = None
         try:
             result = client.address(args["address"], **options)
-            body = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+            body = _dumps_indented(result) + "\n"
             _save_json(response_path, body, replace=replace)
             saved.append(response_path)
             if neighbours_path is not None:
@@ -226,9 +244,7 @@ def _address_map(
                     except RegridError:
                         notes.append("neighbours skipped: request failed")
                     else:
-                        text = (
-                            json.dumps(around, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-                        )
+                        text = _dumps_indented(around) + "\n"
                         _save_json(neighbours_path, text, replace=replace)
                         neighbours_file = neighbours_path
                         saved.append(neighbours_path)
@@ -243,15 +259,12 @@ def _address_map(
         neighbours_path=neighbours_file,
     )
     print(
-        json.dumps(
+        _dumps_indented(
             {
                 "response": str(response_path),
                 **({"neighbours_response": str(neighbours_file)} if neighbours_file else {}),
                 **summary,
-            },
-            indent=2,
-            ensure_ascii=False,
-            allow_nan=False,
+            }
         )
     )
 
@@ -365,14 +378,7 @@ def _freshness(args: dict[str, Any], sent: list[int]) -> None:
                 "County not found in cached verse response; use --refresh to refetch"
             ) from exc
         raise
-    print(
-        json.dumps(
-            {**dates, "verse_retrieved_at": retrieved_at, "cache": state},
-            indent=2,
-            ensure_ascii=False,
-            allow_nan=False,
-        )
-    )
+    print(_dumps_indented({**dates, "verse_retrieved_at": retrieved_at, "cache": state}))
 
 
 def _run_freshness(args: dict[str, Any]) -> int:
@@ -689,7 +695,7 @@ def main(argv: list[str] | None = None) -> int:
         if output_path is not None:
             parcel_map.write_atomic_bytes(output_path, result, replace=replace)
         else:
-            print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+            print(_dumps_indented(result))
     except (RegridError, ValueError, TypeError, OSError, RecursionError) as exc:
         # SDK messages are sanitized; local messages may contain supplied option names/paths.
         generic = "Invalid input or output file"
@@ -702,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(exc, (RegridError, PagingError)) and progress.get("pages"):
             partial = partial_paged_result(progress, on_note=_cli_paging_note)
             try:
-                text = json.dumps(partial, indent=2, ensure_ascii=False, allow_nan=False)
+                text = _dumps_indented(partial)
             except (ValueError, RecursionError):
                 text = None
             if text is not None:

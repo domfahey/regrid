@@ -11,7 +11,24 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+_MAX_JSON_DEPTH = 1_000
+
+
+def _dumps_indented(value: dict[str, Any]) -> str:
+    """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
 
 
 def default_catalog(here: Path | None = None) -> Path:
@@ -105,7 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result: dict = explain(catalog, args.names)
         else:
             result = {"matches": search(catalog, args.term)}
-        text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
+        text = _dumps_indented(result)
     except (ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1

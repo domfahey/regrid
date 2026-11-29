@@ -207,3 +207,12 @@ def test_paging_dedupe_distinguishes_id_types(monkeypatch, capsys):
     ids = [f["id"] for f in data["parcels"]["features"]]
     assert ids == [True, 1, 1.0, 5]
     assert [type(i) for i in ids] == [bool, int, float, int]
+
+
+def test_cli_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch, capsys):
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
+    deep = {"parcels": {"features": [{"id": 1, "properties": {"x": _nested(1_100)}}]}}
+    monkeypatch.setattr(RegridClient, "_decode", staticmethod(lambda response: deep))
+    assert cli.main(POINT) == 1
+    _assert_clean_failure(capsys, 1, DEEP)
+    assert len(seen) == 1

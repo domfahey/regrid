@@ -378,3 +378,18 @@ def test_main_rejects_empty_verse_path(capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == "freshness: Verse path cannot be empty\n"
+
+
+def test_main_indented_output_caps_nesting_depth_before_quadratic_indent(
+    tmp_path, monkeypatch, capsys
+):
+    verse = tmp_path / "v.json"
+    verse.write_text(json.dumps(VERSE), encoding="utf-8")
+    deep: list = []
+    for _ in range(1_100):
+        deep = [deep]
+    monkeypatch.setattr(freshness, "county_dates", lambda _doc, path: {"path": path, "deep": deep})
+    assert freshness.main(["county", str(verse), "--path", "/us/nj/camden"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("freshness:") and len(captured.err.strip().splitlines()) == 1
