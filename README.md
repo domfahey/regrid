@@ -222,24 +222,24 @@ The catalog is packaged with the library, so imports and validation never fetch 
 
 | Method | API resource |
 | --- | --- |
-| `point(lat=None, lon=None, geojson=None, country="us", method="GET", **options)` | `/parcels/point`; GeoJSON takes precedence over coordinates |
-| `area(geojson, country="us", method="GET", **options)` | `/parcels/area` |
-| `address(query, **options)` | `/parcels/address` |
-| `apn(parcelnumb, **options)` | `/parcels/apn` |
-| `owner(owner, **options)` | `/parcels/owner` |
-| `query(fields, **options)` | `/parcels/query`; nested field → operator → value mapping |
-| `validate_query(fields, *, paging=False, **options)` | Validates a query exactly as `query()` would, without sending a request; with `paging=True`, raises `QueryPagingError` (a `ValueError`) for filters that can't be used with `offset_id` paging |
-| `parcel(ll_uuid, **options)` | `/parcels/{ll_uuid}` |
-| `parcel_path(path, **options)` | `/parcels/path` |
-| `typeahead(query)` | `/parcels/typeahead` |
+| `point(lat=None, lon=None, *, geojson=None, country='us', method='GET', **options)` | `/parcels/point`; GeoJSON takes precedence over coordinates |
+| `area(geojson, *, country='us', method='GET', **options)` | `/parcels/area` |
+| `address(query, *, country='us', **options)` | `/parcels/address` |
+| `apn(parcelnumb, *, country='us', **options)` | `/parcels/apn` |
+| `owner(owner, *, country='us', **options)` | `/parcels/owner` |
+| `query(fields, *, country='us', validate_fields=False, allow_unknown_fields=False, **options)` | `/parcels/query`; nested field → operator → value mapping |
+| `validate_query(fields, *, country='us', paging=False, validate_fields=False, allow_unknown_fields=False, **options)` | Validates a query exactly as `query()` would, without sending a request; with `paging=True`, raises `QueryPagingError` (a `ValueError`) for filters that can't be used with `offset_id` paging |
+| `parcel(ll_uuid, *, country='us', **options)` | `/parcels/{ll_uuid}` |
+| `parcel_path(path, *, country='us', **options)` | `/parcels/path` |
+| `typeahead(query, *, country='us')` | `/parcels/typeahead` |
 | `client_token_typeahead(exp=None)` | `/client_token/typeahead`; expiration duration in seconds |
-| `schema(name="parcel", **options)` | `/schemas/{name}`; public request without a token |
-| `verse(country="us", **options)` | `/verse` |
-| `usage(country="us", detailed=False, **options)` | `/usage` or `/usage/detailed` |
-| `report(comment=None, path=None, ll_uuid=None, details=None)` | POST `/report`; creates an external data issue report |
-| `tilejson(format="mvt")` | Tileserver metadata; `mvt` or `png` |
-| `tile(z, x, y, format="mvt", retina=False)` | Tile bytes; retina applies to PNG |
-| `grid(z, x, y, metadata=None)` | UTFGrid JSON from the raster TileJSON-advertised endpoint |
+| `schema(name='parcel', **options)` | `/schemas/{name}`; public request without a token |
+| `verse(*, country='us', **options)` | `/verse` |
+| `usage(*, country='us', detailed=False, **options)` | `/usage` or `/usage/detailed` |
+| `report(comment=None, *, path=None, ll_uuid=None, details=None)` | POST `/report`; creates an external data issue report |
+| `tilejson(*, format='mvt')` | Tileserver metadata; `mvt` or `png` |
+| `tile(z, x, y, *, format='mvt', retina=False)` | Tile bytes; retina applies to PNG |
+| `grid(z, x, y, *, metadata=None)` | UTFGrid JSON from the raster TileJSON-advertised endpoint |
 
 Use `country="ca"` on applicable parcel searches, metadata, and usage methods to select Canadian endpoints. Owner search and typeahead are US-only; detailed usage uses the global US-base route. Endpoint availability and options differ by country. Point and area support `method="POST"` for larger GeoJSON payloads; POST point requires GeoJSON. Additional keyword options become API request parameters; unsupported options raise `ValueError`.
 
@@ -257,7 +257,7 @@ Tokens are sent as query parameters. Keep them server-side and redact request UR
 
 ## Reference status
 
-All 33 normalized operations and their parameters from the supplied US/Canada OpenAPI specification are implemented, along with TileJSON, raster/vector/retina tiles, and UTFGrid discovery. This is coverage of the supplied contract, not a claim to implement every subsequent addition to Regrid’s live API. Live service behavior, account entitlements, prices, and billing have not been verified. The source specification contains inconsistencies around defaults, geometry descriptions, examples, types, and nullability; raw responses remain available when upstream behavior differs from the opt-in response models.
+All 33 normalized operations and their parameters from the supplied US/Canada OpenAPI specification are implemented, along with TileJSON, raster/vector/retina tiles, and UTFGrid discovery. This is coverage of the supplied contract, not a claim to implement every subsequent addition to Regrid’s live API. Account entitlements, prices, billing semantics, write endpoints, and Enterprise typeahead have not been verified; see Verification status below for the bounded live read-only checks performed. The source specification contains inconsistencies around defaults, geometry descriptions, examples, types, and nullability; raw responses remain available when upstream behavior differs from the opt-in response models.
 
 See [REFERENCE.md](REFERENCE.md) for the supplied condensed reference, [Regrid API documentation](https://support.regrid.com/api), and the [documentation index](https://support.regrid.com/llms.txt) for upstream guidance.
 

@@ -49,7 +49,7 @@ The [landing page](https://support.regrid.com/docs/regrid-parcel-schemas) define
 | Find the site city | Use `scity`; `city` is a Census subdivision. Mailing addresses may differ from parcel addresses. [Addresses](https://support.regrid.com/docs/addresses) |
 | Interpret vacancy or missing risk values | Preserve nulls and codes. A FEMA NRI “No Rating” value is not null; CDL availability is limited to parcels of at least ten acres. [Environment & Risk](https://support.regrid.com/docs/environment-risk) |
 | Interpret demographic growth | Metrics describe the Census blockgroup, not the individual parcel. Growth values are already percentages: `0.15` means 0.15%, not 15%. [Socioeconomics & Markets](https://support.regrid.com/docs/socioeconomics-markets) |
-| Check freshness | `ll_last_refresh` describes the county refresh; `ll_updated_at` changes for any row edit. Neither proves every attribute was newly observed. [Source & Lineage](https://support.regrid.com/docs/source-lineage) |
+| Check freshness | `ll_last_refresh` is the last date Regrid refreshed that parcel record (per-parcel; county-wide pull dates come from `/verse` / `regrid freshness`); `ll_updated_at` changes for any row edit. Neither proves every attribute was newly observed. [Source & Lineage](https://support.regrid.com/docs/source-lineage) |
 
 ## Query and Coverage Follow-ups
 
