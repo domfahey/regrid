@@ -301,7 +301,12 @@ def load_trigger_cases() -> list[dict]:
 FIELDS_NOTE = "Large data file read only by scripts/fields.py; content omitted from this packet."
 
 
-def packet(cases: list[dict], include_skill: bool, include_fields: bool = False) -> dict:
+def packet(
+    cases: list[dict],
+    include_skill: bool,
+    include_fields: bool = False,
+    skill_dir: Path | None = None,
+) -> dict[str, Any]:
     instructions = (
         "Offline behavioral evaluation. Do not call live tools, read .env, or use the network. "
         "Only tools listed in each case's available_tools are callable (such as the regrid test "
@@ -321,17 +326,28 @@ def packet(cases: list[dict], include_skill: bool, include_fields: bool = False)
     )
     result: dict[str, Any] = {"instructions": instructions, "cases": cases}
     if include_skill:
-        skill = ROOT.parent / "skills/property-research"
-        result["skill"] = (skill / "SKILL.md").read_text(encoding="utf-8")
-        result["references"] = {
-            path.name: (
+        skill = skill_dir if skill_dir is not None else ROOT.parent / "skills/property-research"
+        skill_md = skill / "SKILL.md"
+        references_dir = skill / "references"
+        if skill.is_symlink() or skill_md.is_symlink() or references_dir.is_symlink():
+            raise ValueError("Skill source symlinks are not permitted")
+        result["skill"] = skill_md.read_text(encoding="utf-8")
+        references: dict[str, str] = {}
+        for path in sorted(references_dir.iterdir()):
+            if path.is_symlink():
+                raise ValueError(f"Symlink not allowed in references: {path.name}")
+            if not path.is_file() or path.suffix not in {".md", ".json"}:
+                continue
+            if path.name.startswith(".") or path.name.lower().startswith(
+                ("credentials", "secrets")
+            ):
+                continue
+            references[path.name] = (
                 FIELDS_NOTE
                 if path.name == "fields.json" and not include_fields
                 else path.read_text(encoding="utf-8")
             )
-            for path in sorted((skill / "references").iterdir())
-            if path.suffix in {".md", ".json"}
-        }
+        result["references"] = references
     return result
 
 

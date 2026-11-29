@@ -43,9 +43,11 @@ def skill_files(root: Path, name: str) -> dict[str, bytes]:
             if path.is_symlink():
                 raise ValueError(f"Symlink not allowed in package: {relative}")
             if path.is_file() and path.suffix in {".md", ".json"}:
-                if any(part.startswith(".") for part in path.relative_to(references).parts):
-                    continue
-                if path.name.lower().startswith(("credentials", "secrets")):
+                parts = path.relative_to(references).parts
+                if any(
+                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
+                    for part in parts
+                ):
                     continue
                 result[relative] = read_public_file(root, relative)
     if name == "property-research":

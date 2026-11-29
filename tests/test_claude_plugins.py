@@ -630,3 +630,26 @@ def test_hidden_and_secret_command_files_are_excluded(source, tmp_path):
         assert "commands/secrets.md" not in archive
         assert "commands/credentials-extra.md" not in archive
     assert not any(name.startswith("commands/") for name in standalone)
+
+
+def test_nested_secret_and_credential_reference_dirs_are_excluded(source, tmp_path):
+    refs = source / "skills" / "property-research" / "references"
+    (refs / "secrets").mkdir()
+    (refs / "secrets" / "notes.md").write_text("DO_NOT_PACKAGE", encoding="utf-8")
+    (refs / "credentials").mkdir()
+    (refs / "credentials" / "data.json").write_text(
+        '{"secret": "DO_NOT_PACKAGE"}', encoding="utf-8"
+    )
+    (refs / "Credentials-Extra").mkdir()
+    (refs / "Credentials-Extra" / "extra.md").write_text("DO_NOT_PACKAGE", encoding="utf-8")
+
+    paths = builder.build(source, tmp_path / "out")
+    assert len(paths) == 3
+    for path in paths:
+        contents = archive_contents(path)
+        assert all(b"DO_NOT_PACKAGE" not in data for data in contents.values()), path
+        assert not any(
+            part.lower().startswith(("secrets", "credentials"))
+            for name in contents
+            for part in name.split("/")
+        ), path

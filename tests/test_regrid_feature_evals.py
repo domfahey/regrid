@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -608,3 +609,57 @@ def test_validate_enforces_checks_under_python_optimize(tmp_path):
     proc = subprocess.run([sys.executable, "-O", "-c", script], text=True, capture_output=True)
     assert proc.returncode != 0
     assert "AssertionError" in proc.stderr
+
+
+def _stage_skill_dir(tmp_path: Path) -> Path:
+    skill = tmp_path / "property-research"
+    refs = skill / "references"
+    refs.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Skill\n", encoding="utf-8")
+    (refs / "answers.md").write_text("# Answers\n", encoding="utf-8")
+    return skill
+
+
+def test_packet_ignores_dotfiles_secret_names_and_directories(tmp_path):
+    skill = _stage_skill_dir(tmp_path)
+    refs = skill / "references"
+    (refs / ".env.json").write_text('{"token": "nope"}', encoding="utf-8")
+    (refs / "credentials.json").write_text('{"token": "nope"}', encoding="utf-8")
+    (refs / "secrets.md").write_text("nope", encoding="utf-8")
+    (refs / "Secrets-backup.json").write_text('{"token": "nope"}', encoding="utf-8")
+    (refs / "subdir.json").mkdir()
+
+    result = run.packet([], include_skill=True, skill_dir=skill)
+    assert result["skill"] == "# Skill\n"
+    assert list(result["references"]) == ["answers.md"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privilege on Windows")
+@pytest.mark.parametrize(
+    "kind",
+    ["skill_dir", "skill_md", "references_dir", "reference_file"],
+)
+def test_packet_rejects_symlinks_in_skill_sources(tmp_path, kind):
+    outside_file = tmp_path / "outside.md"
+    outside_file.write_text("DO_NOT_READ", encoding="utf-8")
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "leak.md").write_text("DO_NOT_READ", encoding="utf-8")
+
+    skill = _stage_skill_dir(tmp_path / "stage")
+    if kind == "skill_dir":
+        target = tmp_path / "linked_skill"
+        target.symlink_to(skill)
+        skill = target
+    elif kind == "skill_md":
+        (skill / "SKILL.md").unlink()
+        (skill / "SKILL.md").symlink_to(outside_file)
+    elif kind == "references_dir":
+        (skill / "references" / "answers.md").unlink()
+        (skill / "references").rmdir()
+        (skill / "references").symlink_to(outside_dir)
+    elif kind == "reference_file":
+        (skill / "references" / "linked.md").symlink_to(outside_file)
+
+    with pytest.raises(ValueError, match="[Ss]ymlink"):
+        run.packet([], include_skill=True, skill_dir=skill)
