@@ -16,7 +16,7 @@ Processing API support unless the user explicitly asks.
 
 - `make install`: install the editable package and development dependencies using uv.
 - `make format`: format Python with Ruff; `make lint` checks lint rules.
-- `make typecheck`: run mypy on `src/`.
+- `make typecheck`: run mypy on `src/`, `scripts/`, `plugins/regrid-research/evals/`, and `plugins/regrid-research/skills/property-research/scripts/`.
 - `make check`: run lint, formatting checks, type checking, and coverage-gated mocked tests.
 - `make e2e`: run CLI subprocess and local HTTPS tests; requires OpenSSL and localhost socket access.
 - `uv build`: produce wheel and allowlisted source archives (`[tool.hatch.build.targets.sdist]` `only-include` in `pyproject.toml`, enforced by `tests/test_claude_plugins.py`).

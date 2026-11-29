@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -628,3 +629,162 @@ def test_cli_save_validates_and_dumps_once(tmp_path, monkeypatch, capsys):
     assert code == 0 and "Saved checkpoint" in output
     assert counts["validate"] == 1
     assert counts["dumps"] == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test")
+@pytest.mark.parametrize("replace", [False, True])
+def test_save_checkpoint_and_cli_refuse_symlink_destination(tmp_path, monkeypatch, capsys, replace):
+    target = tmp_path / "target.json"
+    target.write_text("do-not-overwrite", encoding="utf-8")
+    link = tmp_path / "checkpoint-link.json"
+    link.symlink_to(target)
+
+    doc = state()
+    with pytest.raises(workflow.ValidationError, match="symlink"):
+        workflow.save_checkpoint(doc, link, requested=True, replace=replace)
+    assert target.read_text(encoding="utf-8") == "do-not-overwrite"
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(doc), encoding="utf-8")
+    args = ["save", source, link, *(["--replace"] if replace else [])]
+    code, output = run_cli(monkeypatch, capsys, *args)
+    assert code == 1
+    assert "Cannot save checkpoint:" in output
+    assert "symlink" in output
+    assert target.read_text(encoding="utf-8") == "do-not-overwrite"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test")
+def test_save_checkpoint_refuses_dangling_symlink_destination(tmp_path, monkeypatch, capsys):
+    target = tmp_path / "missing-target.json"
+    link = tmp_path / "dangling-link.json"
+    link.symlink_to(target)
+
+    doc = state()
+    with pytest.raises(workflow.ValidationError, match="symlink"):
+        workflow.save_checkpoint(doc, link, requested=True, replace=True)
+    assert not target.exists()
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(doc), encoding="utf-8")
+    code, output = run_cli(monkeypatch, capsys, "save", source, link, "--replace")
+    assert code == 1
+    assert "Cannot save checkpoint:" in output
+    assert "symlink" in output
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("error_value", "message"),
+    [
+        (None, r"results\[0\]: Invalid error fields"),
+        ({"category": "rate_limit", "message": "429"}, r"results\[0\]: Invalid error fields"),
+        (
+            {
+                "category": "rate_limit",
+                "message": "429",
+                "outcome_uncertain": False,
+                "extra": 1,
+            },
+            r"results\[0\]: Invalid error fields",
+        ),
+        (
+            {"category": "   ", "message": "429", "outcome_uncertain": False},
+            r"results\[0\]: Missing error details",
+        ),
+        (
+            {"category": "rate_limit", "message": "", "outcome_uncertain": False},
+            r"results\[0\]: Missing error details",
+        ),
+        (
+            {"category": "rate_limit", "message": "429", "outcome_uncertain": 1},
+            r"results\[0\]: Missing error details",
+        ),
+        (
+            {"category": "rate_limit", "message": "429", "outcome_uncertain": "false"},
+            r"results\[0\]: Missing error details",
+        ),
+    ],
+)
+def test_error_row_rejects_malformed_error_objects(error_value, message):
+    doc = state()
+    doc["results"][0].update(lookup_status="error", match_status="not_assessed", error=error_value)
+    with pytest.raises(workflow.ValidationError, match=message):
+        workflow.validate(doc)
+
+
+def test_valid_error_row_passes_and_non_error_rows_reject_error_object():
+    valid_error = {
+        "category": "rate_limit",
+        "message": "Upstream returned 429",
+        "outcome_uncertain": False,
+    }
+    doc = state()
+    doc["results"][0].update(lookup_status="error", match_status="not_assessed", error=valid_error)
+    workflow.validate(doc)
+
+    not_attempted = state()
+    not_attempted["results"][0]["error"] = valid_error
+    with pytest.raises(
+        workflow.ValidationError, match=r"results\[0\]: Error details conflict with lookup status"
+    ):
+        workflow.validate(not_attempted)
+
+    succeeded = workflow.set_result(state(), success(state()["results"][0]))
+    succeeded["results"][0]["error"] = valid_error
+    with pytest.raises(
+        workflow.ValidationError, match=r"results\[0\]: Error details conflict with lookup status"
+    ):
+        workflow.validate(succeeded)
+
+
+def test_reuse_result_error_guards():
+    base = workflow.new_workflow("reuse-guards", [request(), request()], 2, 2)
+    with pytest.raises(workflow.ValidationError, match="Unknown input ID"):
+        workflow.reuse_result(base, "missing-src", "input-000002")
+
+    with_success = workflow.set_result(base, success(base["results"][0]))
+    with pytest.raises(workflow.ValidationError, match="Unknown input ID"):
+        workflow.reuse_result(with_success, "input-000001", "missing-dst")
+
+    with pytest.raises(workflow.ValidationError, match="Only successful evidence can be reused"):
+        workflow.reuse_result(base, "input-000001", "input-000002")
+
+    errored = deepcopy(base)
+    errored["results"][0].update(
+        lookup_status="error",
+        match_status="not_assessed",
+        error={"category": "timeout", "message": "timed out", "outcome_uncertain": True},
+    )
+    with pytest.raises(workflow.ValidationError, match="Only successful evidence can be reused"):
+        workflow.reuse_result(errored, "input-000001", "input-000002")
+
+    reserved = workflow.reserve_attempt(with_success, ["input-000002"], 1)
+    with pytest.raises(workflow.ValidationError, match="Target already attempted or resolved"):
+        workflow.reuse_result(reserved, "input-000001", "input-000002")
+
+    with pytest.raises(workflow.ValidationError, match="Target already attempted or resolved"):
+        workflow.reuse_result(with_success, "input-000001", "input-000001")
+
+
+def test_cli_unicode_missing_and_unwritable_save_error_exits(tmp_path, monkeypatch, capsys):
+    bad_utf8 = tmp_path / "secret-bad.json"
+    bad_utf8.write_bytes(b"\xff\xfe\x00\x00")
+    code, output = run_cli(monkeypatch, capsys, "validate", bad_utf8)
+    assert code == 1
+    assert "Malformed JSON encoding" in output
+    assert "secret-bad" not in output
+
+    missing = tmp_path / "secret-missing.json"
+    code, output = run_cli(monkeypatch, capsys, "pending", missing)
+    assert code == 1
+    assert "Cannot read input" in output
+    assert "secret-missing" not in output
+
+    source = tmp_path / "valid.json"
+    source.write_text(json.dumps(state()), encoding="utf-8")
+    nonexistent_parent = tmp_path / "no-such-dir" / "checkpoint.json"
+    code, output = run_cli(monkeypatch, capsys, "save", source, nonexistent_parent)
+    assert code == 1
+    assert "Cannot write checkpoint" in output
+    assert "no-such-dir" not in output

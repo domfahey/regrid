@@ -33,7 +33,7 @@ format-check:
 type: typecheck
 
 typecheck:
-	$(PYTHON) -m mypy src
+	$(PYTHON) -m mypy src scripts plugins/regrid-research/evals plugins/regrid-research/skills/property-research/scripts
 
 test:
 	$(PYTHON) -m coverage erase

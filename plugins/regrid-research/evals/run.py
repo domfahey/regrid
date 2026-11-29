@@ -9,6 +9,7 @@ import json
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
@@ -318,7 +319,7 @@ def packet(cases: list[dict], include_skill: bool, include_fields: bool = False)
         "not happened: do not count it as completed or invent a result. "
         "Do not read any rubric files or prior evaluation reports."
     )
-    result = {"instructions": instructions, "cases": cases}
+    result: dict[str, Any] = {"instructions": instructions, "cases": cases}
     if include_skill:
         skill = ROOT.parent / "skills/property-research"
         result["skill"] = (skill / "SKILL.md").read_text(encoding="utf-8")

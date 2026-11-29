@@ -87,6 +87,31 @@ def test_legacy_version_is_preserved_until_explicit_upgrade(tmp_path):
             },
             "Scoped filters required",
         ),
+        ({"query_type": "unknown"}, "Invalid requested query type"),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {}},
+            "Scoped filters required",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": "owner=Example"},
+            "Scoped filters required",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"  ": {"eq": "Example"}}},
+            "Invalid filter fields or operators",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"owner": "Example LLC"}},
+            "Invalid filter fields or operators",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"owner": {}}},
+            "Invalid filter fields or operators",
+        ),
+        (
+            {"query_type": "filter", "scope": "us/nj", "filters": {"owner": {"  ": "Example"}}},
+            "Invalid filter fields or operators",
+        ),
     ],
 )
 def test_query_rejects_unbounded_or_invalid_input(query, message):
@@ -472,3 +497,21 @@ def test_parcels_path_refresh_of_a_resolved_input_needs_authorized_retry():
     doc = workflow.complete_attempt(doc, "attempt-000002", "success", 1)
     workflow.validate(doc)
     assert doc["budget"]["attempted_requests"] == 2
+
+
+def test_diagnostic_reconciliation_accepts_zero_and_rejects_nonzero_records():
+    doc = workflow.new_workflow("diag-reconcile", [QUERIES[0]], 1, 1, schema_version="1.1")
+    doc = workflow.reserve_attempt(doc, [], 0, kind="diagnostic")
+    doc = workflow.complete_attempt(doc, "attempt-000001", "uncertain")
+    before = deepcopy(doc)
+
+    with pytest.raises(workflow.ValidationError, match="Diagnostic cannot return property records"):
+        workflow.reconcile_attempt(doc, "attempt-000001", proof(1), evidence_verified=True)
+    assert doc == before
+
+    reconciled = workflow.reconcile_attempt(doc, "attempt-000001", proof(0), evidence_verified=True)
+    assert doc == before
+    assert reconciled["budget"]["returned_records"] == 0
+    assert reconciled["budget"]["uncertain_records"] == 0
+    assert reconciled["reconciliations"] == [{"attempt_id": "attempt-000001", "proof": proof(0)}]
+    assert workflow.pending_input_ids(reconciled) == ["input-000001"]

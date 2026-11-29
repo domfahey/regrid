@@ -142,10 +142,12 @@ def _validate(document: Document, *, check_budget: bool, check_json: bool = True
             raise ValidationError("$: Handoff nesting exceeds checkpoint limit") from exc
         except (TypeError, ValueError) as exc:
             raise ValidationError("$: Handoff must contain finite JSON values") from exc
-    require(version in ("1.0", "1.1"), "Unsupported schema version", "schema_version")
+    if not isinstance(version, str) or version not in ("1.0", "1.1"):
+        raise ValidationError(f"{path}.schema_version: Unsupported schema version")
     require(_text(document.get("workflow_id")), "Missing workflow ID", "workflow_id")
     rows = document.get("results")
-    require(isinstance(rows, list), "Invalid results", "results")
+    if not isinstance(rows, list):
+        raise ValidationError(f"{path}.results: Invalid results")
     ids: set[str] = set()
     observations: dict[tuple[str, str, str | None, str | None], Document] = {}
     for row_index, row in enumerate(rows):
@@ -260,11 +262,13 @@ def _validate(document: Document, *, check_budget: bool, check_json: bool = True
         "returned_records",
         "uncertain_records",
     }
-    require(isinstance(budget, dict) and set(budget) == fields, "Invalid budget")
+    if not isinstance(budget, dict) or set(budget) != fields:
+        raise ValidationError(f"{path}: Invalid budget")
     require(all(_integer(v) for v in budget.values()), "Invalid budget counters")
     path = "$.attempts"
     attempts = document.get("attempts")
-    require(isinstance(attempts, list), "Invalid attempt ledger")
+    if not isinstance(attempts, list):
+        raise ValidationError(f"{path}: Invalid attempt ledger")
     attempt_ids: set[str] = set()
     consumed = uncertain = 0
     for attempt_index, attempt in enumerate(attempts):
@@ -381,10 +385,11 @@ def new_workflow(
     """Keep caller IDs, or assign positional IDs once and retain them on every handoff."""
     if input_ids is not None:
         _require(len(input_ids) == len(requests), "Input ID count does not match requests")
-    document = {
+    results: list[Document] = []
+    document: Document = {
         "schema_version": schema_version,
         "workflow_id": workflow_id,
-        "results": [],
+        "results": results,
         "budget": {
             "max_requests": max_requests,
             "max_records": max_records,
@@ -397,7 +402,7 @@ def new_workflow(
     if schema_version == "1.1":
         document["reconciliations"] = []
     for index, requested in enumerate(requests, 1):
-        document["results"].append(
+        results.append(
             {
                 "input_id": input_ids[index - 1] if input_ids is not None else f"input-{index:06}",
                 "requested": deepcopy(requested),
@@ -551,11 +556,17 @@ def complete_attempt(
     _require(state in {"success", "error", "uncertain"}, "Invalid completion state")
     result = deepcopy(document)
     attempt = next((a for a in result["attempts"] if a["attempt_id"] == attempt_id), None)
-    _require(attempt is not None and attempt["state"] == "pending", "Attempt is not pending")
+    if attempt is None or attempt["state"] != "pending":
+        raise ValidationError("Attempt is not pending")
     attempt["state"] = state
     attempt["returned_records"] = returned_records
     if state != "uncertain":
-        _require(_integer(returned_records), "Known returned record count required")
+        if (
+            not isinstance(returned_records, int)
+            or type(returned_records) is not int
+            or returned_records < 0
+        ):
+            raise ValidationError("Known returned record count required")
         result["budget"]["uncertain_records"] -= attempt["record_limit"]
         result["budget"]["returned_records"] += returned_records
     validate(result)
