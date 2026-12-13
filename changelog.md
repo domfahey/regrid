@@ -6,6 +6,16 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Fixed
+
+- Bounded SDK and CLI searches count every returned row toward the record budget, including duplicates. They retain the first representation of numeric parcel IDs and preserve metadata first seen on later pages. A missing continuation list or a page larger than requested stops paging with `complete: false`. The typed pager validates each original page before merging or fetching another.
+- GET and POST point searches reject malformed GeoJSON positions before transport. Invalid parcel UUID errors no longer retain the rejected input in chained exceptions.
+- `regrid freshness --cache` preserves unrelated files and symlinks, including during `--refresh`. It still returns valid fetched dates with a warning. An unusable `/verse` response leaves the previous cache intact.
+- Maps and exports use the cataloged parcel path when needed and check both path locations for US scope before rendering, exporting or requesting neighbours. HTML uses only validated geometry types and coordinates. A polygon whose holes consume its entire area now fails boundary validation, including within a MultiPolygon.
+- Regrid Research stops new reservations after a provider exceeds an attempt's record limit, even when a later receipt establishes the overrun. Historical consumption and checkpoints remain intact.
+- The full live-check runner rejects invalid request caps before dispatch and reports an unknown match when either UUID is missing. Manual discovery comparisons require successful completion in any supplied trace.
+- The per-module coverage checker closes its SQLite connection even when loading a corrupt coverage file fails.
+
 ## [SDK 0.6.0][sdk-v0.6.0] and [Regrid Research 0.9.9][regrid-research-v0.9.9] - 2026-11-29
 
 Minor SDK/CLI release adding explicit opt-in bounded cursor pagination (`regrid.paging`), raising the minimum Python version to `>=3.11` (with CI across Python `3.11`–`3.14` and full mocked Windows CI), enforcing a 95% per-module coverage gate across all 21 `src/regrid` modules, and bundling security, performance, and Python 3.14 hardening across the SDK, CLI, offline helpers, workflow helper, and eval harness (PR #36 and PR #37). Unverified at release:

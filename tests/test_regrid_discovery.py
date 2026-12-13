@@ -164,6 +164,51 @@ def test_comparison_requires_observed_models_and_identical_shared_inputs():
         discovery.compare(skill, baseline)
 
 
+@pytest.mark.parametrize(
+    "terminal,status",
+    [
+        ({"type": "result", "subtype": "success", "is_error": False}, "completed"),
+        ({"type": "result", "subtype": "error_max_budget_usd", "is_error": True}, "failed"),
+        ({"type": "result", "subtype": "error_max_turns"}, "failed"),
+        ({"type": "result", "subtype": "success", "is_error": True}, "failed"),
+        ({"type": "result"}, "incomplete"),
+        (None, "incomplete"),
+    ],
+)
+def test_manual_record_derives_status_from_terminal_evidence(tmp_path, terminal, status):
+    records = []
+    for variant in ("skill", "baseline"):
+        events = [{"type": "assistant", "message": {"model": "fixture-model", "content": []}}]
+        result = terminal if variant == "skill" else {"type": "result", "subtype": "success"}
+        if result is not None:
+            events.append(result)
+        trace = tmp_path / f"{variant}.jsonl"
+        trace.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+        records.append(
+            discovery.record(
+                {
+                    "case_id": "existing-evidence",
+                    "variant": variant,
+                    "files": {"data/evidence.json": "same"},
+                    "status": "completed",
+                },
+                trace,
+                "fixture-model",
+                "2.test",
+            )
+        )
+    skill, baseline = records
+    assert skill["status"] == status
+    expected = "comparable" if status == "completed" else "incomplete"
+    assert discovery.compare(skill, baseline)["comparison_status"] == expected
+    # Historical manual records omitted status. Their embedded trace is still evidence.
+    skill.pop("status")
+    assert discovery.compare(skill, baseline)["comparison_status"] == expected
+    assert (
+        discovery.compare({**skill, "trace": None}, baseline)["comparison_status"] == "incomplete"
+    )
+
+
 def packaged_property_research():
     """Return the packager's property-research file set, relative to the skill directory."""
     spec = importlib.util.spec_from_file_location(
@@ -387,6 +432,9 @@ def test_main_cli_stage_record_compare_and_error(tmp_path, monkeypatch, capsys):
         + "\n",
         encoding="utf-8",
     )
+    # A recorded successful trial needs terminal completion evidence.
+    with trace.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"type": "result", "subtype": "success", "is_error": False}) + "\n")
 
     monkeypatch.setattr(
         sys,

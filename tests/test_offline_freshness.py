@@ -190,6 +190,68 @@ def test_read_cache_missing_returns_none(tmp_path):
     assert freshness.read_cache(tmp_path / "none.json") is None
 
 
+def test_is_replaceable_cache(tmp_path):
+    path = tmp_path / "verse.json"
+    assert freshness.is_replaceable_cache(path)
+    assert not freshness.is_replaceable_cache(tmp_path)
+    for payload in ["garbage", "[]", '{"parcels": {}}', '{"retrieved_at":"t","response":{}}']:
+        path.write_text(payload)
+        assert not freshness.is_replaceable_cache(path)
+        assert freshness.read_cache(path) is None
+    path.unlink()
+    freshness.write_cache(path, "yesterday", VERSE, "https://other.example")
+    assert freshness.is_replaceable_cache(path)
+
+
+@pytest.mark.parametrize("response", [VERSE, COLLECTION, COLLECTION["features"][0]])
+def test_supported_verse_cache_shapes(tmp_path, response):
+    path = tmp_path / "verse.json"
+    freshness.write_cache(path, "t", response)
+    assert freshness.read_cache(path) == ("t", response)
+
+
+def test_cache_exclusive_publication_preserves_file_created_at_publish_time(tmp_path, monkeypatch):
+    path = tmp_path / "verse.json"
+    link = os.link
+
+    def create_then_link(source, destination):
+        path.write_text("saved elsewhere")
+        link(source, destination)
+
+    monkeypatch.setattr(os, "link", create_then_link)
+    with pytest.raises(FileExistsError):
+        freshness.write_cache(path, "t", VERSE, replace=False)
+    assert path.read_text() == "saved elsewhere"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_write_cache_preserves_unrelated_files_by_default(tmp_path):
+    cache = tmp_path / "parcel.json"
+    cache.write_text("not a cache")
+    with pytest.raises(FileExistsError):
+        freshness.write_cache(cache, "t", VERSE)
+    assert cache.read_text() == "not a cache" and list(tmp_path.iterdir()) == [cache]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {"verse": {"features": []}},
+        {"features": ["invalid"]},
+        {"features": [{"properties": {"path": "/us/nj/camden/town/parcel"}}]},
+        {"properties": {"path": "/ca/on/example"}},
+        {"type": "FeatureCollection", "properties": {"path": "/us/nj/camden"}},
+    ],
+)
+def test_unusable_responses_never_replace_valid_cached_dates(tmp_path, bad):
+    cache = tmp_path / "verse.json"
+    freshness.write_cache(cache, "old", VERSE)
+    with pytest.raises(freshness.FreshnessError, match="^Invalid verse response$"):
+        freshness.write_cache(cache, "new", bad)
+    assert freshness.read_cache(cache) == ("old", VERSE)
+
+
 def test_helper_cli_county(tmp_path, capsys):
     verse = tmp_path / "v.json"
     verse.write_text(json.dumps(VERSE))
@@ -222,10 +284,13 @@ def test_write_cache_failure_cleans_temp(tmp_path, monkeypatch):
     def boom(*args):
         raise OSError("disk")
 
+    cache = tmp_path / "v.json"
+    freshness.write_cache(cache, "old", VERSE)
     monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
-        freshness.write_cache(tmp_path / "v.json", "t", VERSE)
-    assert list(tmp_path.iterdir()) == []
+        freshness.write_cache(cache, "t", VERSE)
+    assert list(tmp_path.iterdir()) == [cache]
+    assert freshness.read_cache(cache) == ("old", VERSE)
 
 
 def test_helper_cli_main_guard(tmp_path):

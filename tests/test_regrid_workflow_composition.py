@@ -137,6 +137,52 @@ def proof(count=1):
     }
 
 
+@pytest.mark.parametrize(
+    "version,state,next_kind",
+    [
+        (version, state, next_kind)
+        for version, state in [("1.0", "success"), ("1.1", "error"), ("1.1", "receipt")]
+        for next_kind in ("lookup", "retry", "diagnostic")
+        if version == "1.1" or next_kind != "diagnostic"
+    ],
+)
+def test_per_attempt_overrun_blocks_new_retrievals_without_rewriting_history(
+    version, state, next_kind, tmp_path
+):
+    requests = [
+        {"address": address, "parcel_id": None, "scope": None}
+        for address in ("12 Example Ave", "14 Example Ave")
+    ]
+    doc = workflow.new_workflow("overrun", requests, 4, 10, schema_version=version)
+    doc = workflow.reserve_attempt(doc, ["input-000001"], 1)
+    doc = workflow.complete_attempt(
+        doc,
+        "attempt-000001",
+        "uncertain" if state == "receipt" else state,
+        None if state == "receipt" else 2,
+    )
+    original_attempts = deepcopy(doc["attempts"])
+    if state == "receipt":
+        doc = workflow.reconcile_attempt(doc, "attempt-000001", proof(2), evidence_verified=True)
+    before = deepcopy(doc)
+    workflow.validate(doc)
+    workflow.save_checkpoint(doc, tmp_path / "overrun.json", requested=True)
+    assert workflow.load_checkpoint(tmp_path / "overrun.json") == before
+    assert doc["attempts"] == original_attempts
+    assert doc["budget"]["returned_records"] == 2
+    with pytest.raises(workflow.ValidationError, match="Record budget.*overrun"):
+        workflow.reserve_attempt(
+            doc,
+            []
+            if next_kind == "diagnostic"
+            else ["input-000001" if next_kind == "retry" else "input-000002"],
+            0 if next_kind == "diagnostic" else 1,
+            authorized_retry=next_kind == "retry",
+            kind="diagnostic" if next_kind == "diagnostic" else "lookup",
+        )
+    assert doc == before
+
+
 def test_reconciliation_preserves_attempt_history_results_and_exact_counts(tmp_path):
     old = uncertain()
     doc = workflow.upgrade_workflow(old)

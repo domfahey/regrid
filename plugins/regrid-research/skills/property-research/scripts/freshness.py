@@ -10,12 +10,14 @@ import argparse
 import json
 import math
 import os
+import stat
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, TypeGuard
 
 MAX_AGE_DAYS_LIMIT = 36500
 FUTURE_SKEW = timedelta(minutes=5)
@@ -66,6 +68,29 @@ def _features(verse: object) -> list[object]:
     if isinstance(verse, dict) and isinstance(verse.get("features"), list):
         return verse["features"]
     return [verse]
+
+
+def is_verse_response(verse: object) -> TypeGuard[dict[str, Any]]:
+    """Require a usable county entry, independent of which county was requested."""
+    if not isinstance(verse, dict):
+        return False
+    body = verse.get("verse", verse)
+    if not isinstance(body, dict):
+        return False
+    if "verse" in verse or "features" in body:
+        if body.get("type", "FeatureCollection") != "FeatureCollection" or not isinstance(
+            body.get("features"), list
+        ):
+            return False
+    for feature in _features(body):
+        if not isinstance(feature, dict) or feature.get("type", "Feature") != "Feature":
+            continue
+        props = feature.get("properties")
+        if isinstance(props, dict) and isinstance(path := props.get("path"), str):
+            with suppress(FreshnessError):
+                if county_path(path) == path:
+                    return True
+    return False
 
 
 def county_dates(verse: dict, path: str) -> dict[str, Any]:
@@ -144,21 +169,42 @@ def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict] | No
     (or no) base URL is a miss.
     """
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        path = Path(path)
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
     retrieved_at, response = data.get("retrieved_at"), data.get("response")
-    if not isinstance(retrieved_at, str) or not isinstance(response, dict):
+    if not isinstance(retrieved_at, str) or not is_verse_response(response):
         return None
     if base_url is not None and data.get("base_url") != base_url.rstrip("/"):
         return None
     return retrieved_at, response
 
 
-def write_cache(path: Path, retrieved_at: str, response: dict, base_url: str | None = None) -> None:
-    """Atomically write the cache; the directory is created private where supported."""
+def is_replaceable_cache(path: Path) -> bool:
+    """Allow an absent path or an existing verse cache, regardless of host or age."""
+    return not os.path.lexists(path) or read_cache(path) is not None
+
+
+def write_cache(
+    path: Path,
+    retrieved_at: str,
+    response: dict,
+    base_url: str | None = None,
+    *,
+    replace: bool = True,
+    managed: bool = False,
+) -> None:
+    """Publish atomically. Only the managed default may replace a corrupt cache.
+
+    Pass replace=False for an explicit path that was absent before the request.
+    """
+    if not is_verse_response(response):
+        raise FreshnessError("Invalid verse response")
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     base_url = base_url.rstrip("/") if base_url is not None else None
@@ -168,13 +214,14 @@ def write_cache(path: Path, retrieved_at: str, response: dict, base_url: str | N
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as temp:
             temp.write(body + "\n")
-        os.replace(temp_name, path)
-    except BaseException:
-        try:
+        # Recheck ownership after staging, just before replacing an existing cache.
+        if replace and (managed or read_cache(path) is not None):
+            os.replace(temp_name, path)
+        else:
+            os.link(temp_name, path)
+    finally:
+        with suppress(OSError):
             os.unlink(temp_name)
-        except OSError:
-            pass
-        raise
 
 
 def main(argv: Sequence[str] | None = None) -> int:

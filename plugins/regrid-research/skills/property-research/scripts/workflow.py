@@ -674,6 +674,18 @@ def reserve_attempt(
         <= budget["max_records"],
         "Record budget exhausted",
     )
+    # Preserve historical ledgers and actual consumption, but stop dispatch after any
+    # provider response exceeded its reservation, even when the total budget has room.
+    receipt_counts = {
+        entry["attempt_id"]: entry["proof"]["returned_records"]
+        for entry in document.get("reconciliations", [])
+    }
+    for attempt in document["attempts"]:
+        returned = receipt_counts.get(attempt["attempt_id"], attempt["returned_records"])
+        _require(
+            returned is None or returned <= attempt["record_limit"],
+            "Record budget exhausted after per-attempt overrun",
+        )
     result = deepcopy(document)
     existing_ids = {attempt["attempt_id"] for attempt in result["attempts"]}
     serial = len(result["attempts"]) + 1

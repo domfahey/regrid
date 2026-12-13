@@ -107,6 +107,7 @@ def test_model_rejects_extra_keys_even_if_they_are_known_on_other_endpoints():
         (PointRequest, {"lat": "1", "lon": 1}),
         (PointRequest, {"lat": float("nan"), "lon": 1}),
         (PointRequest, {"lat": 0, "lon": 0, "method": "POST"}),
+        (PointRequest, {"geojson": {"type": "Point", "coordinates": [0, 0, float("inf")]}}),
         (GeometryInput, {"geojson": {"type": 1}}),
         (GeometryInput, {"geojson": {"type": "Point", "coordinates": [float("inf"), 0]}}),
         (GeometryInput, {"geojson": {"type": "Point", "custom": object()}}),
@@ -168,6 +169,58 @@ def test_feature_point_and_coordinates_are_validated_without_losing_geometry(cli
     assert json.loads(calls[0].content) == {"geojson": geometry}
     assert calls[0].url.params["lat"] == "0"
     assert calls[0].url.params["lon"] == "0"
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        {"type": "Point"},
+        {"type": "Point", "coordinates": [0]},
+        {"type": "Point", "coordinates": ["1", 2]},
+        {"type": "Point", "coordinates": [False, 2]},
+        {"type": "Point", "coordinates": [180.01, 0]},
+        {"type": "Point", "coordinates": [0, -90.01]},
+        {"type": "Point", "coordinates": [0, 1, None]},
+        {"type": "Point", "coordinates": [0, 1, 2, 3]},
+        {"type": "Point", "coordinates": [10**400, 1]},
+        {"type": "MultiPoint", "coordinates": []},
+        {"type": "MultiPoint", "coordinates": [1, 2]},
+        {"type": "MultiPoint", "coordinates": [[1, 2], [3]]},
+        {"type": "MultiPoint", "coordinates": [[1, 2], [-181, 20]]},
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": []}},
+        {"type": "Feature", "geometry": {"type": [], "coordinates": [0, 0]}},
+    ],
+)
+def test_invalid_geojson_points_fail_before_transport(client, geometry, method):
+    sdk, calls = client
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+        sdk.point(1, 2, geojson=geometry, method=method)
+    assert caught.value.__context__ is None
+    assert sdk.request_count == 0 and not calls
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_multipoint_preserves_boundary_coordinates_altitude_and_properties(client, method):
+    sdk, calls = client
+    feature = {
+        "type": "Feature",
+        "geometry": {"type": "MultiPoint", "coordinates": [[-180, 90, 1.25], [180, -90]]},
+        "properties": {"custom_id": "001", "other": None},
+    }
+    sdk.point(geojson=json.dumps(feature), method=method)
+    request = calls[0]
+    if method == "GET":
+        assert json.loads(request.url.params["geojson"]) == feature
+    else:
+        assert json.loads(request.content) == {"geojson": feature}
+
+
+def test_out_of_range_integer_coordinates_fail_cleanly(client):
+    sdk, calls = client
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+        sdk.point(10**400, 0)
+    assert caught.value.__context__ is None and not calls
 
 
 def test_known_path_and_dates_require_strings(client):

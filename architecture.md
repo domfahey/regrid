@@ -48,15 +48,21 @@ flowchart TD
 
 `TypedRegridClient` owns a `RegridClient` exposed as `.raw`; both share one transport and lifetime, and `TypedRegridClient` exposes read-only `base_url`, `tiles_base_url`, `timeout`, and `request_count` properties delegating to `.raw`. Its methods delegate to the raw client, then validate the response (`validate_query()` delegates offline query and paging validation without making a request). UTFGrid can first discover its URL through TileJSON. `.to_dict()` serializes an existing model without another API call. Closing the typed client also closes `.raw`.
 
-`regrid.paging` (`paged_search`, `paged_search_typed`, `partial_paged_result`) sits outside `RegridClient` and `TypedRegridClient` so single-request methods (`point()`, `area()`, `query()`) remain strictly unpaginated. `paged_search` enforces pre-billing guards, caps requests via mandatory `max_records` and `limit`, merges sibling collections, and clears then updates an optional `progress` dict (`merged`, `features`, `pages`) per page for mid-stream recovery via `partial_paged_result()`; the CLI's `--max-records` delegates directly to it.
+`regrid.paging` keeps bounded searches separate from the single-request client methods. The SDK helpers and CLI `--max-records` share the same loop. It checks options before transport, limits request count to `ceil(max_records / limit)`, and subtracts every returned parcel row from the allowance before deduplication. The merge preserves the first representation of numeric cursor IDs, merges sibling collections and retains later metadata. A missing continuation list or a page larger than requested stops the search as incomplete.
+
+`paged_search_typed` validates each original page before merging and validates the final response. The optional `progress` dictionary holds `merged`, `features` and `pages` for recovery with `partial_paged_result()`. A rejected typed page never enters progress. The client request counter includes every attempted HTTP request.
 
 ## Validation and Compatibility
 
-Request models use strict types and reject extra parameters. Model schemas for endpoint-specific options are cached. APNs remain strings; booleans cannot substitute for integer limits. Coordinate ranges, finite numbers, radius bounds, and tile indices are checked locally.
+Request models use strict types and reject extra parameters. Model schemas for endpoint-specific options are cached. APNs remain strings. Booleans cannot substitute for integer limits or coordinates. The client checks coordinate ranges, finite numbers, radius bounds and tile indices locally. Point and MultiPoint searches validate each longitude/latitude pair and optional elevation, including within a GeoJSON Feature.
 
 Response models validate known fields while allowing unknown fields. County attributes remain extensible dictionaries. Serialization uses aliases and excludes unset defaults, preserving omitted versus explicitly null fields. Count-only responses are selected explicitly rather than being interpreted as empty parcel responses.
 
-Address, ownership, building, zoning, typeahead, and county properties are typed while retaining unknown fields. Direct schema maps expose validated `.field_definitions` without changing their serialized shape; enveloped schema fields remain accessible through `.schema_`. GeoJSON coordinate structures are modeled, but topology and polygon area are not calculated locally. These boundaries reflect inconsistencies in the supplied API specification.
+Address, ownership, building, zoning, typeahead, and county properties are typed while retaining unknown fields. Direct schema maps expose validated `.field_definitions` without changing their serialized shape. Enveloped schema fields remain accessible through `.schema_`. The API models check GeoJSON structure and leave polygon topology and area checks to the server.
+
+The offline map helper checks both parcel path locations for US scope and validates boundaries before rendering. Each retained polygon must have positive net area. HTML receives only checked geometry types and coordinates. GeoJSON export keeps the source geometry.
+
+The freshness CLI caches only responses containing usable US county data. An explicit destination is checked before the request. Newly created caches use exclusive publication, and existing caches are rechecked before atomic replacement. The managed default location can recover from corrupt files.
 
 ## Credentials and Errors
 

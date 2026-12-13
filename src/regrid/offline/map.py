@@ -201,8 +201,11 @@ def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]
                 hole_areas.append(hole_area)
             else:
                 warnings.append(DEGENERATE)
+        net_area = outer_area - sum(hole_areas)
+        if net_area <= 0:
+            raise MapError("Polygon has nonpositive net area")
         kept.append([outer, *solid])
-        polygon_areas.append(outer_area - sum(hole_areas))
+        polygon_areas.append(net_area)
     if not kept:
         raise MapError("Polygon ring has zero area")
     area_m2 = sum(polygon_areas)
@@ -216,8 +219,8 @@ def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
     """Validate a geometry and drop degenerate rings; returns (geometry, warnings).
 
     A ring is degenerate when it encloses under 0.01 square metres. Degenerate holes and
-    degenerate member polygons are dropped, each with a warning; the geometry fails with
-    "Polygon ring has zero area" only when no non-degenerate polygon remains.
+    degenerate member polygons are dropped, each with a warning. Raise MapError when a
+    retained polygon has nonpositive net area or no non-degenerate polygon remains.
     """
     pruned, warnings, _ = _prune_geometry_with_area(geometry)
     return pruned, warnings
@@ -229,17 +232,16 @@ def validate_geometry(geometry: object) -> None:
 
 def _wrap(delta: float) -> float:
     """Shortest longitude step, so rings crossing 180 degrees are measured correctly."""
-    if abs(delta) < 180.0:
-        return delta  # exact: wrapping would add rounding error (~0.03 m2) to tiny rings
-    return (delta + 180.0) % 360.0 - 180.0
+    return math.remainder(delta, 360.0)
 
 
 def _ring_area_m2(ring: list[list[float]]) -> float:
-    total = 0.0
-    for (lon1, lat1, *_), (lon2, lat2, *_) in zip(ring, ring[1:]):
-        total += math.radians(_wrap(lon2 - lon1)) * (
-            2 + math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))
-        )
+    # Give the same ring the same area when its starting vertex or winding changes.
+    total = math.fsum(
+        math.radians(_wrap(lon2 - lon1))
+        * (2 + (math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))))
+        for (lon1, lat1, *_), (lon2, lat2, *_) in zip(ring, ring[1:])
+    )
     return abs(total) * R * R / 2
 
 
@@ -270,7 +272,10 @@ def area_check(
     elif computed_sqft is not None:
         computed = computed_sqft
     else:
-        computed = geometry_area_sqft(geometry)
+        areas = [_polygon_area_m2(polygon) for polygon in _polygons(geometry)]
+        computed = sum(areas) * SQFT_PER_SQM if all(area > 0 for area in areas) else None
+    if computed is not None and (not math.isfinite(computed) or computed <= 0):
+        computed = None
     if computed is None or recorded is None:
         return {
             "status": "unavailable",
@@ -329,6 +334,23 @@ def _fields(feature: dict) -> dict:
     return fields if isinstance(fields, dict) else {}
 
 
+def _parcel_path(feature: dict, fields: dict) -> Any:
+    """Use the property path when present, otherwise the cataloged field path."""
+    properties = feature.get("properties")
+    path = properties.get("path") if isinstance(properties, dict) else None
+    return path if isinstance(path, str) and path else fields.get("path")
+
+
+def _check_us_paths(feature: dict, *, prefix: str = "") -> None:
+    """Both explicit path locations must respect US scope, including conflicting records."""
+    properties = feature.get("properties")
+    fields = properties.get("fields") if isinstance(properties, dict) else None
+    for source in (properties, fields):
+        path = source.get("path") if isinstance(source, dict) else None
+        if isinstance(path, str) and path and not path.startswith("/us/"):
+            raise MapError(f"{prefix}{OUTSIDE_US}")
+
+
 def feature_uuid(feature: Any) -> str | None:
     """The parcel's ll_uuid: a non-empty ``properties.ll_uuid``, else ``properties.fields.ll_uuid``."""
     properties = feature.get("properties") if isinstance(feature, dict) else None
@@ -360,14 +382,14 @@ def _display_geometry(geometry: dict) -> dict:
     polygons = _polygons(geometry)
     lons = [p[0] for polygon in polygons for ring in polygon for p in ring]
     if max(lons) - min(lons) <= 180:
-        return geometry
+        return {"type": geometry["type"], "coordinates": geometry["coordinates"]}
 
     def shift(position: list[float]) -> list[float]:
         return [position[0] + 360 if position[0] < 0 else position[0], *position[1:]]
 
     shifted = [[[shift(p) for p in ring] for ring in polygon] for polygon in polygons]
     coordinates = shifted if geometry["type"] == "MultiPolygon" else shifted[0]
-    return {**geometry, "coordinates": coordinates}
+    return {"type": geometry["type"], "coordinates": coordinates}
 
 
 def _feature_data(feature: dict, label: str | None, retrieved_at: str | None) -> dict[str, Any]:
@@ -378,7 +400,7 @@ def _feature_data(feature: dict, label: str | None, retrieved_at: str | None) ->
         ["Headline", _text(properties.get("headline"))],
         ["Owner", _text(fields.get("owner"))],
         ["Parcel number", _text(fields.get("parcelnumb"))],
-        ["Path", _text(properties.get("path"))],
+        ["Path", _text(_parcel_path(feature, fields))],
         ["Last refreshed", _text(fields.get("ll_last_refresh"))],
         ["GIS acres", _text(fields.get("ll_gisacre"))],
         ["Retrieved", _text(retrieved_at)],
@@ -406,9 +428,7 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
         raise MapError("Neighbour is not a parcel feature")
     properties = feature.get("properties")
     properties = properties if isinstance(properties, dict) else {}
-    path = properties.get("path")
-    if isinstance(path, str) and not path.startswith("/us/"):
-        raise MapError(OUTSIDE_US)
+    _check_us_paths(feature)
     geometry = feature.get("geometry")
     if geometry is None:
         raise MapError("Neighbour has no boundary")
@@ -420,6 +440,7 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
             ["Address", _text(properties.get("headline"))],
             ["Owner", _text(fields.get("owner"))],
             ["Parcel number", _text(fields.get("parcelnumb"))],
+            ["Path", _text(_parcel_path(feature, fields))],
         ],
         "geometry": _display_geometry(geometry),
     }
@@ -685,10 +706,7 @@ def _check_and_prune_with_area(
     feature: dict, *, label: str | None = None
 ) -> tuple[dict, list[str], float | None]:
     prefix = f"{label}: " if label else ""
-    properties = feature.get("properties")
-    path = properties.get("path") if isinstance(properties, dict) else None
-    if isinstance(path, str) and not path.startswith("/us/"):
-        raise MapError(f"{prefix}{OUTSIDE_US}")
+    _check_us_paths(feature, prefix=prefix)
     if "geometry" not in feature:
         raise MapError(f"{prefix}response omits geometry; it was requested without boundaries")
     geometry = feature["geometry"]
@@ -833,6 +851,8 @@ def _csv_cell(value: object) -> str:
 
 def _core_value(feature: dict, name: str, fields: dict | None = None) -> Any:
     resolved_fields = _fields(feature) if fields is None else fields
+    if name == "path":
+        return _parcel_path(feature, resolved_fields)
     if name == "ll_uuid":
         properties = feature.get("properties")
         empty = None
@@ -883,10 +903,7 @@ def export(
         if not isinstance(feature, dict):
             raise MapError("Expected a Regrid parcel response with parcels.features")
         name = f"Feature {number}"
-        properties = feature.get("properties")
-        path = properties.get("path") if isinstance(properties, dict) else None
-        if isinstance(path, str) and not path.startswith("/us/"):
-            raise MapError(f"{name}: {OUTSIDE_US}")
+        _check_us_paths(feature, prefix=f"{name}: ")
         if geojson_path is not None and "geometry" not in feature:
             raise MapError(f"{name}: response omits geometry; it was requested without boundaries")
         if feature.get("geometry") is not None:

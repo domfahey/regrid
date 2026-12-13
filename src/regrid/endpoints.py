@@ -370,8 +370,10 @@ class EndpointsMixin:
         try:
             parcel_id = str(UUID(_text(ll_uuid)))
         except (ValueError, AttributeError):
-            raise ValueError("ll_uuid must be a valid UUID") from None
-        return self._request("GET", f"{prefix}/parcels/{parcel_id}", params=params)
+            pass  # Leave the parser exception and its rejected input behind.
+        else:
+            return self._request("GET", f"{prefix}/parcels/{parcel_id}", params=params)
+        raise ValueError("ll_uuid must be a valid UUID")
 
     def parcel_path(self, path: str, *, country: str = "us", **options: Any) -> dict[str, Any]:
         """Retrieve one parcel by its full canonical path."""

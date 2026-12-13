@@ -180,6 +180,19 @@ def read_paths(calls: list[dict[str, Any]]) -> list[Any]:
     ]
 
 
+def terminal_status(events: object) -> str:
+    """Require an explicit successful terminal result to establish completion."""
+    if not isinstance(events, list):
+        return "incomplete"
+    for event in reversed(events):
+        if isinstance(event, dict) and event.get("type") == "result":
+            subtype = event.get("subtype")
+            if event.get("is_error") or (isinstance(subtype, str) and subtype.startswith("error")):
+                return "failed"
+            return "completed" if subtype == "success" else "incomplete"
+    return "incomplete"
+
+
 def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) -> dict[str, Any]:
     """Preserve raw stream-json and extract observed tool calls without grading."""
     if not model.strip() or model in {"haiku", "sonnet", "opus"} or not cli_version.strip():
@@ -197,6 +210,7 @@ def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) 
         "read_paths": read_paths(calls),
         "trace_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "trace": events,
+        "status": terminal_status(events),
         "grading_status": "not_graded",
         "read_paths_semantics": "requested reads; verify successful tool_result evidence separately",
     }
@@ -223,8 +237,11 @@ def compare(skill: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     skill_inputs, baseline_inputs = shared_inputs(skill), shared_inputs(baseline)
     if skill_inputs != baseline_inputs:
         raise ValueError("Comparison requires matching shared input hashes")
+    # Some older summaries have neither field. When evidence exists it must agree.
     statuses_ok = all(
-        record.get("status", "completed") == "completed" for record in (skill, baseline)
+        record.get("status", "completed") == "completed"
+        and ("trace" not in record or terminal_status(record["trace"]) == "completed")
+        for record in (skill, baseline)
     )
     comparable = bool(skill_models and baseline_models and skill_inputs and statuses_ok)
     return {

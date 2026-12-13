@@ -351,6 +351,22 @@ def test_neighbours_skipped_for_non_us_subject(tmp_path, monkeypatch, capsys):
     assert "regrid: neighbours skipped: subject is not mappable" in err
 
 
+@pytest.mark.parametrize("top_path", [None, "", "/us/nj/example"])
+def test_neighbours_skipped_for_non_us_field_path(tmp_path, monkeypatch, capsys, top_path):
+    subject = good_feature(lat=39.9, lon=-75.03, path="/ca/on/example")
+    if top_path is None:
+        del subject["properties"]["path"]
+    else:
+        subject["properties"]["path"] = top_path
+    seen = _subject_server(monkeypatch, subject)
+    out = tmp_path / "m.html"
+    assert cli.main(["address-map", "x", str(out), "--neighbours"]) == 1
+    err = capsys.readouterr().err
+    assert len(seen) == 1 and "requests made: 1" in err
+    assert "neighbours skipped: subject is not mappable" in err
+    assert not out.exists() and not (tmp_path / "m.neighbours.json").exists()
+
+
 def test_neighbours_skipped_for_subject_without_geometry(tmp_path, monkeypatch, capsys):
     subject = good_feature(lat=39.9, lon=-75.03)
     del subject["geometry"]

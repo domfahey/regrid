@@ -47,7 +47,7 @@ DEEP = (
     "Regrid returned invalid JSON",
 )
 # Only the freshness command can reach a decodable body that is not a verse listing.
-DEEP_FRESHNESS = (*DEEP, "No verse entry found for /us/nj/camden")
+DEEP_FRESHNESS = (*DEEP, "Invalid verse response")
 BAD_INPUT = "Invalid input or output file"
 
 

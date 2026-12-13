@@ -85,10 +85,13 @@ is one request and zero records: it reports how many parcels match, so the user 
 set the record budget. Page with `offset_id` only within that budget and one task; pass
 `offset_id=0` on the first page so pages are id-ordered (verified live; without it the
 first point/area page is spatially ordered and the cursor can skip records).
-The cursor is exclusive: set the next `offset_id` to the last feature's `id`. Stop and
-report the search incomplete if ids are not ascending past the cursor, the cursor does
-not advance, or the last feature lacks an integer or digit-string `id`. A page shorter than `limit`
-ends the search (complete). Never exceed the agreed record budget.
+Use the last feature's `id` as the next exclusive `offset_id`. Compare non-negative integer IDs
+and ASCII digit strings by their numeric value. Size each request from the remaining allowance
+after counting every returned row, including repeats. A valid short `parcels.features` list ends
+the search, including `[]`. Stop and report an incomplete search if a continuation lacks that list,
+the provider exceeds that page's limit, numeric IDs fail to ascend past the cursor, or the cursor
+cannot advance when another page is needed. Record the actual returned counts in the
+[workflow ledger](batch.md#cli-and-suggestion-requests).
 
 Schemas: use `python3 "<skill>/scripts/fields.py" explain FIELD` first (offline). Call
 `/schemas/*` only when `fields.py` lacks the field, one request each, reserved as a diagnostic.

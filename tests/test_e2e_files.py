@@ -197,6 +197,62 @@ def test_freshness_cache_lifecycle(regrid_server, tmp_path):
     no_token(third)
 
 
+@pytest.mark.parametrize("refresh", [False, True])
+def test_freshness_explicit_cache_preserves_saved_parcel_response(regrid_server, tmp_path, refresh):
+    regrid_server.route("/api/v2/verse", json=VERSE)
+    cache = tmp_path / "saved-parcels.json"
+    original = json.dumps(good_response(owner="private-saved-owner")).encode()
+    cache.write_bytes(original)
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+    result = run_cli(regrid_server, *args, *(["--refresh"] if refresh else []))
+    assert result.returncode == 0, result.stderr
+    assert requests_made(result) == len(regrid_server.requests) == 1
+    assert cache.read_bytes() == original and list(tmp_path.iterdir()) == [cache]
+    assert json.loads(result.stdout)["cache"] == "miss"
+    assert result.stderr.decode().splitlines() == [
+        "regrid: warning: --cache file is not a verse cache; not overwritten",
+        "regrid: requests made: 1",
+    ]
+    assert b"private-saved-owner" not in result.stdout + result.stderr
+    no_token(result)
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [{"message": "private-verse-detail"}, {"verse": {"features": "private-verse-detail"}}],
+)
+def test_freshness_malformed_refresh_preserves_cache_and_next_hit(
+    regrid_server, tmp_path, malformed
+):
+    regrid_server.route("/api/v2/verse", json=VERSE)
+    cache = tmp_path / "verse.json"
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+    first = run_cli(regrid_server, *args)
+    assert first.returncode == 0, first.stderr
+    assert requests_made(first) == 1
+    original = cache.read_bytes()
+
+    regrid_server.route("/api/v2/verse", status=200, json=malformed)
+    failed = run_cli(regrid_server, *args, "--refresh")
+    assert failed.returncode == 1 and failed.stdout == b""
+    assert requests_made(failed) == 1 and len(regrid_server.requests) == 2
+    assert cache.read_bytes() == original and list(tmp_path.iterdir()) == [cache]
+    assert failed.stderr.decode().splitlines() == [
+        "regrid: requests made: 1",
+        "regrid: Invalid verse response",
+    ]
+
+    hit = run_cli(regrid_server, *args)
+    assert hit.returncode == 0, hit.stderr
+    assert requests_made(hit) == 0 and len(regrid_server.requests) == 2
+    assert json.loads(hit.stdout)["cache"] == "hit"
+    assert json.loads(hit.stdout)["last_refresh"] == "2026-09-01"
+    assert cache.read_bytes() == original
+    for result in (first, failed, hit):
+        no_token(result)
+        assert b"private-verse-detail" not in result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("name", ["parcel", "building", "address", "enhanced_ownership", "zoning"])
 def test_schema_every_name_is_public(regrid_server, name):
     regrid_server.route(f"/api/v2/schemas/{name}", json={"schema": name})

@@ -7,6 +7,7 @@ contain user-provided values in ``errors()`` even when their display is hidden.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from datetime import date
 from functools import lru_cache
@@ -61,7 +62,7 @@ def safe_validate(model: type[RequestT], data: Any) -> RequestT:
     """Validate without exposing input values, error locations, or error context."""
     try:
         return model.model_validate(data)
-    except (ValidationError, RecursionError):
+    except (ValidationError, RecursionError, OverflowError):
         pass
     # Raise outside the except block: even __context__ must not retain raw input.
     raise ValueError("Invalid Regrid request parameters")
@@ -96,6 +97,17 @@ class GeometryInput(StrictRequest):
         return value
 
 
+def _valid_position(position: object) -> bool:
+    """Check GeoJSON longitude, latitude and optional elevation without coercing them."""
+    return (
+        isinstance(position, list)
+        and len(position) in (2, 3)
+        and all(type(n) in (int, float) and math.isfinite(n) for n in position)
+        and -180 <= position[0] <= 180
+        and -90 <= position[1] <= 90
+    )
+
+
 class PointRequest(StrictRequest):
     lat: Latitude | None = None
     lon: Longitude | None = None
@@ -115,8 +127,16 @@ class PointRequest(StrictRequest):
                 if self.geojson.get("type") == "Feature"
                 else self.geojson
             )
-            if not isinstance(shape, Mapping) or shape.get("type") not in {"Point", "MultiPoint"}:
+            if not isinstance(shape, Mapping) or shape.get("type") not in ("Point", "MultiPoint"):
                 raise ValueError("Point search requires Point or MultiPoint geometry")
+            coordinates = shape.get("coordinates")
+            positions = [coordinates] if shape["type"] == "Point" else coordinates
+            if (
+                not isinstance(positions, list)
+                or not positions
+                or not all(_valid_position(position) for position in positions)
+            ):
+                raise ValueError("Point search requires valid GeoJSON coordinates")
         return self
 
 

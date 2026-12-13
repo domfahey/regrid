@@ -6,13 +6,11 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
-from pydantic import ValidationError
-
-from .client import RegridClient, RegridDecodeError
+from .client import RegridClient
 from .config import validate_limit
 from .endpoints import QueryPagingError
 from .models import ParcelResponse
-from .typed import TypedRegridClient
+from .typed import TypedRegridClient, _validate
 
 _SUPPORTED_OPERATIONS = frozenset({"point", "area", "query"})
 
@@ -45,14 +43,14 @@ def _emit_note(on_note: Callable[[str], None] | None, message: str) -> None:
         on_note(message)
 
 
-def _parse_page(result: Any) -> list[Any]:
-    """Return a page's features, or raise PagingError when its shape is unusable."""
+def _parse_page(result: Any) -> list[Any] | None:
+    """Return a page's features, distinguishing a missing feature list from an empty one."""
     parcels = result.get("parcels") if isinstance(result, dict) else None
     if isinstance(result, dict) and parcels is None:
-        return []
+        return None
     page = parcels.get("features") if isinstance(parcels, dict) else None
     if page is None and isinstance(parcels, dict):
-        return []
+        return None
     if not isinstance(page, list):
         raise PagingError(
             "paging stopped: malformed page in response",
@@ -112,9 +110,12 @@ def _merge_page(
     seen: dict[str, set[str]],
     on_note: Callable[[str], None] | None = None,
 ) -> None:
-    """Fold a later page's top-level lists and FeatureCollections into the merged response."""
+    """Retain new keys and merge matching top-level lists and FeatureCollections."""
     for key, value in result.items():
-        if key == "parcels" or key in noted or value is None:
+        if key == "parcels" or key in noted:
+            continue
+        if value is None:
+            merged.setdefault(key, None)
             continue
         current = merged.get(key)
         if isinstance(value, list):
@@ -136,6 +137,8 @@ def _merge_page(
                 _shape_note(key, noted, on_note)
         elif isinstance(current, list) or _is_collection(current):
             _shape_note(key, noted, on_note)
+        elif key not in merged:
+            merged[key] = value
 
 
 def _copy_first_page(result: dict[str, Any], seen: dict[str, set[str]]) -> dict[str, Any]:
@@ -353,7 +356,8 @@ def _paged_search(
     options: Mapping[str, Any] | None = None,
     progress: dict[str, Any] | None = None,
     on_note: Callable[[str], None] | None = None,
-) -> tuple[dict[str, Any], bool]:
+    typed: bool = False,
+) -> dict[str, Any]:
     if progress is not None:
         progress.clear()
     if operation not in _SUPPORTED_OPERATIONS:
@@ -400,38 +404,47 @@ def _paged_search(
     # Verified live: without offset_id, point and area return page 1 in spatial (not id) order,
     # while any request with offset_id returns features with id > offset_id in ascending id
     # order (query is id-ordered either way). So page 1 starts at offset_id=0: every page is
-    # id-ordered, the cursor (last id) skips nothing, and each full page adds limit new records,
-    # so the worst case is ceil(max_records / limit) requests.
+    # id-ordered and the cursor (last id) skips nothing. Each full page uses its requested
+    # row allowance, regardless of duplicates, so the cap is ceil(max_records / limit).
     requests_cap = -(-max_records // limit)
     _emit_note(on_note, f"up to {requests_cap} requests for {max_records} records")
     features: list[Any] = []
-    seen_ids: set[str] = set()
+    seen_ids: set[int | str] = set()
     seen: dict[str, set[str]] = {}
     merged: dict[str, Any] = {}
     noted: set[str] = set()
     pages = 0
-    cursor: Any = 0
+    cursor = 0
     complete = False
-    has_dataset = False
-    while pages < requests_cap and len(features) < max_records:
-        remaining = max_records - len(features)
-        page_options = {**opts_dict, "limit": min(limit, remaining), "offset_id": cursor}
+    remaining = max_records
+    while pages < requests_cap and remaining > 0:
+        requested_limit = min(limit, remaining)
+        page_options = {**opts_dict, "limit": requested_limit, "offset_id": cursor}
         result = getattr(client, operation)(**args_dict, **page_options)
+        if typed:
+            _validate(ParcelResponse, result)
         page = _parse_page(result)
+        if page is None:
+            if pages > 0:
+                pages += 1
+                if progress is not None:
+                    progress["pages"] = pages
+                _emit_note(on_note, "paging stopped: page has no parcels")
+                break
+            page = []
+        remaining -= len(page)
+        over_return = len(page) > requested_limit
         new: list[Any] = []
-        page_ids: set[str] = set()
+        page_ids: set[int | str] = set()
         for feature in page:
             if _feature_id(feature) is not None:
-                identity = _identity(feature)
+                numeric_id = _cursor(feature)
+                identity = _identity(feature) if numeric_id is None else numeric_id
                 if identity in seen_ids or identity in page_ids:
                     continue
                 page_ids.add(identity)
             new.append(feature)
         ordered = _in_cursor_order(page, cursor)
-        if pages == 0 and any(key in result for key in ("parcels", "buildings", "zoning")):
-            has_dataset = True
-        elif any(result.get(key) is not None for key in ("parcels", "buildings", "zoning")):
-            has_dataset = True
         merge_notes: list[str] = []
         if pages == 0:
             merged = _copy_first_page(result, seen)
@@ -455,12 +468,15 @@ def _paged_search(
         if not ordered:
             # Never skip silently: with offset_id the API promises ascending ids above it.
             _emit_note(on_note, "paging stopped: results not in cursor order")
+        if over_return:
+            _emit_note(on_note, "paging stopped: page exceeded requested limit")
+        if not ordered or over_return:
             break
         if not new and page:
             # Reachable for repeat-only pages with no usable numeric id (skipped by the order check).
             _emit_note(on_note, "paging stopped: cursor did not advance")
             break
-        if len(page) < page_options["limit"] or len(features) >= max_records:
+        if len(page) < requested_limit or len(features) >= max_records:
             complete = True
             break
         last = _cursor(page[-1])
@@ -468,7 +484,7 @@ def _paged_search(
             _emit_note(on_note, "paging stopped: no cursor in response")
             break
         cursor = last
-    return _paged_result(merged, features, pages, complete, on_note=on_note), has_dataset
+    return _paged_result(merged, features, pages, complete, on_note=on_note)
 
 
 def paged_search(
@@ -489,7 +505,7 @@ def paged_search(
     ``progress`` is cleared before fetching and updated after each page with ``merged``,
     ``features`` (a copy of collected features), and ``pages`` for ``partial_paged_result()``.
     """
-    raw_result, _ = _paged_search(
+    return _paged_search(
         client,
         operation,
         max_records=max_records,
@@ -499,7 +515,6 @@ def paged_search(
         progress=progress,
         on_note=on_note,
     )
-    return raw_result
 
 
 def paged_search_typed(
@@ -513,8 +528,8 @@ def paged_search_typed(
     progress: dict[str, Any] | None = None,
     on_note: Callable[[str], None] | None = None,
 ) -> ParcelResponse:
-    """Run bounded cursor pagination via ``client.raw`` and validate into a ``ParcelResponse``."""
-    raw_result, has_dataset = _paged_search(
+    """Validate each page before merging and return the combined ``ParcelResponse``."""
+    raw_result = _paged_search(
         client.raw,
         operation,
         max_records=max_records,
@@ -523,11 +538,6 @@ def paged_search_typed(
         options=options,
         progress=progress,
         on_note=on_note,
+        typed=True,
     )
-    if has_dataset:
-        try:
-            return ParcelResponse.model_validate(raw_result)
-        except (ValidationError, RecursionError):
-            pass
-    # Raising after the handler also discards the sensitive exception context.
-    raise RegridDecodeError("Regrid response failed schema validation")
+    return _validate(ParcelResponse, raw_result)

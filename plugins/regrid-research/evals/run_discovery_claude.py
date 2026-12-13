@@ -183,12 +183,9 @@ def run_trial(
             raw, stderr = "", str(exc)
         events, invalid = parse_trace(raw)
         models, calls = discovery.extract_calls(events)
-        results = [event for event in events if event.get("type") == "result"]
         if (
             returncode == 0
-            and results
-            and results[-1].get("subtype") == "success"
-            and not results[-1].get("is_error")
+            and discovery.terminal_status(events) == "completed"
             and models
             and not invalid
         ):

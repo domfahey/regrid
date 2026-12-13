@@ -56,12 +56,17 @@ and `return_parcels=false`, and rejects `offset_id` in `--options` (the CLI mana
 `regrid: up to K requests for N records` before the first request; K = ceil(N / limit)
 is the enforced worst case. It starts at `offset_id=0` so results come in id order
 (rationale in [mcp-tools.md](mcp-tools.md#choosing-the-endpoint)). The cursor is exclusive,
-so each page starts after the previous one, and it never
-asks for more records than still needed. If numeric feature ids are not ascending past the
-cursor (non-numeric ids are skipped by the check) it stops with `complete: false` and
-`regrid: paging stopped: results not in cursor order`; it also stops when a page has no usable
-cursor or only repeats (`no cursor in response`, `cursor did not advance`). It outputs
-`{"parcels": FeatureCollection, "pages": P, "complete": true|false}`. Get the user's agreed record budget first; page only within one task.
+and each page requests at most the remaining allowance after counting every returned parcel row,
+including repeats. Output is `{"parcels": FeatureCollection, "pages": P, "complete": true|false}`.
+The merged output retains keys first seen on later valid pages. Numeric parcel IDs compare by value,
+and the first ID representation is preserved in output.
+A short feature list, including an empty list, or reaching N unique parcels can establish completion.
+Paging stops incomplete with a `regrid: paging stopped:` note if a later page has no parcels list
+(`page has no parcels`), or the provider exceeds a requested page limit (`page exceeded requested limit`).
+Other stop notes include `results not in cursor order`, `no cursor in response`, and `cursor did not advance`.
+The budget can also run out before N unique parcels are collected. An error on a later request,
+including a malformed response, prints prior results as incomplete and exits 1.
+Get the user's agreed record budget first. Page only within one task.
 
 Export from a saved response, with no requests:
 `regrid export RESPONSE [--csv F] [--geojson F] [--all-fields] [--replace]`. CSV cells
@@ -94,6 +99,9 @@ Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `que
 - `area --method GET|POST`: `POST` sends the GeoJSON as a JSON body for geometry too
   large for a URL; same read-only search, same one request per page. See
   [mcp-tools](mcp-tools.md#large-geometry-post-search). `point --method POST` needs GeoJSON.
+- For `point`, GET and POST accept Point or nonempty MultiPoint GeoJSON, optionally wrapped in
+  a Feature. Positions are finite numeric longitude (−180 to 180), latitude (−90 to 90), and
+  optional elevation. Invalid positions fail before a request.
 - `query --validate-fields`: check fields and operators against the offline US field
   catalog before any request.
 - `query --allow-unknown-fields` only has an effect together with `--validate-fields`; it
@@ -145,7 +153,8 @@ response is cached in `~/.cache/regrid/verse.json` (`%LOCALAPPDATA%\regrid\verse
 on Windows) and reused unless `--refresh` is given, no cache exists, the cache was
 stored for a different `--base-url`, or it is older than 30 days (`--max-age-days N`
 changes the limit); an old cache is refetched automatically with one request and a
-stderr note.
+stderr note. With `--cache FILE`, an unrelated existing file is preserved and the CLI warns,
+including with `--refresh`. A malformed `/verse` response fails without replacing the cache.
 
 ## Ledger
 

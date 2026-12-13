@@ -10,6 +10,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Collection, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -176,8 +177,9 @@ def check_data_file(
         precision = DEFAULT_PRECISION
     else:
         precision = raw_precision
-    cov.load()
-    with tempfile.TemporaryDirectory() as tmpdir:
+    # Loading a corrupt database can fail after SQLite opens the file.
+    with closing(cov.get_data()), tempfile.TemporaryDirectory() as tmpdir:
+        cov.load()
         out = Path(tmpdir) / "coverage.json"
         cov.json_report(outfile=str(out))
         report = json.loads(out.read_text(encoding="utf-8"))
