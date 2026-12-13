@@ -18,23 +18,23 @@ for name in ("discovery", "run_discovery_claude"):
     sys.modules[name] = module
     spec.loader.exec_module(module)
 runner = sys.modules["run_discovery_claude"]
-EXPECTED_RUNS = (
-    len(runner.MODELS)
-    * len(
-        sys.modules["discovery"].read_json(sys.modules["discovery"].ROOT / "discovery-cases.json")
-    )
-    * 2  # skill and baseline variants
-)
+EXPECTED_TRIALS = {
+    (model, case["id"], variant)
+    for case in json.loads((ROOT / "discovery-cases.json").read_bytes())
+    for model in ("haiku", "sonnet", "opus")
+    for variant in ("skill", "baseline")
+}
+EXPECTED_RUNS = len(EXPECTED_TRIALS)
 
 
-def success_trace():
+def success_trace(model="claude-test-20261028"):
     return "\n".join(
         json.dumps(item)
         for item in [
             {
                 "type": "assistant",
                 "message": {
-                    "model": "claude-test-20261028",
+                    "model": model,
                     "content": [
                         {
                             "type": "tool_use",
@@ -53,26 +53,37 @@ def test_suite_uses_restricted_argv_and_records_models(tmp_path, monkeypatch):
     calls = []
 
     def fake_run(command, **kwargs):
-        calls.append(command)
+        calls.append(command.copy())
+        assert kwargs["encoding"] == "utf-8"
+        assert kwargs["errors"] == "replace"
+        assert "REGRID_TOKEN" not in kwargs["env"]
         if command[-1] == "--version":
             return SimpleNamespace(stdout="2.test", returncode=0)
-        assert kwargs["cwd"].is_dir()
-        assert "REGRID_TOKEN" not in kwargs["env"]
+        assert kwargs["input"] == (kwargs["cwd"] / "prompt.json").read_text(encoding="utf-8")
         assert "execution is unavailable" in kwargs["input"]
         assert "--safe-mode" in command and "--restricted" in command
+        assert "--strict-mcp-config" in command and "--no-session-persistence" in command
         assert command[command.index("--tools") + 1] == "Read,Glob,Grep"
+        assert command[command.index("--allowedTools") + 1] == "Read,Glob,Grep"
         assert command[command.index("--mcp-config") + 1] == '{"mcpServers":{}}'
+        assert command[command.index("--permission-prompts") + 1] == "none"
         assert kwargs["timeout"] == 90
-        return SimpleNamespace(stdout=success_trace(), stderr="", returncode=0)
+        model = command[command.index("--model") + 1]
+        return SimpleNamespace(stdout=success_trace(f"claude-{model}-5-5"), stderr="", returncode=0)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
     monkeypatch.setenv("REGRID_TOKEN", "test-secret-not-forwarded")
     report = runner.run_suite(tmp_path / "results")
-    assert len(calls) == EXPECTED_RUNS + 1  # plus --version
+    assert calls[0] == ["claude", "--version"]
     assert len(report["runs"]) == EXPECTED_RUNS
-    assert all(item["status"] == "completed" for item in report["runs"])
-    assert report["runs"][0]["resolved_model_ids"] == ["claude-test-20261028"]
-    assert report["runs"][0]["grading_status"] == "not_graded"
+    assert {
+        (r["requested_model"], r["case_id"], r["variant"]) for r in report["runs"]
+    } == EXPECTED_TRIALS
+    for item, command in zip(report["runs"], calls[1:], strict=True):
+        assert item["argv"] == command
+        assert item["resolved_model_ids"] == [f"claude-{item['requested_model']}-5-5"]
+        assert item["status"] == "completed"
+        assert item["grading_status"] == "not_graded"
 
 
 def test_auth_failure_stops_remaining_runs(tmp_path, monkeypatch):
@@ -94,6 +105,7 @@ def test_auth_failure_stops_remaining_runs(tmp_path, monkeypatch):
     assert len(report["runs"]) == EXPECTED_RUNS
     assert all(item["status"] == "not_run" for item in report["runs"][1:])
     assert len(calls) == 2  # --version plus the single blocked trial; nothing after it runs
+    assert json.loads((tmp_path / "results/summary.json").read_bytes()) == report
 
 
 def auth_phrase_trace():
@@ -237,25 +249,32 @@ def test_observed_logged_out_cli_trace_is_blocked(tmp_path, monkeypatch):
     assert report["auth_blocked"] is True
 
 
-def test_parse_trace_ignores_blank_lines():
-    events, invalid = runner.parse_trace('{"type": "a"}\n\n   \n{"type": "b"}\n\n')
-    assert [event["type"] for event in events] == ["a", "b"]
-    assert invalid == 0
+def test_parse_trace_retains_valid_events_around_malformed_and_blank_lines():
+    events, invalid = runner.parse_trace('{"type":"a"}\n\n   \n[]\n123\n{bad\n{"type":"b"}\n\n')
+    assert events == [{"type": "a"}, {"type": "b"}]
+    assert invalid == 3
 
 
-def test_blank_trace_lines_do_not_fail_successful_trial(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("extra_lines", "invalid", "status"),
+    [("\n  \n", 0, "completed"), ("[]\n123\n{bad\n", 3, "failed")],
+)
+def test_trial_distinguishes_blank_and_malformed_trace_lines(
+    tmp_path, monkeypatch, extra_lines, invalid, status
+):
+    assistant, result = success_trace().splitlines()
+    trace = f"{assistant}\n{extra_lines}{result}\n"
     monkeypatch.setattr(
         runner.subprocess,
         "run",
-        lambda *a, **k: SimpleNamespace(
-            stdout="\n" + success_trace() + "\n\n", stderr="", returncode=0
-        ),
+        lambda *a, **k: SimpleNamespace(stdout=trace, stderr="", returncode=0),
     )
     report = runner.run_trial(
         "claude", "haiku", "existing-evidence", "skill", tmp_path, "2.test", 90, 0.5
     )
-    assert report["status"] == "completed"
-    assert report["invalid_trace_lines"] == 0
+    assert report["status"] == status
+    assert report["invalid_trace_lines"] == invalid
+    assert report["read_paths"] == ["data/evidence.json"]
 
 
 def test_run_discovery_claude_imports_without_preseeded_discovery(tmp_path, monkeypatch):
@@ -272,7 +291,7 @@ def test_run_discovery_claude_imports_without_preseeded_discovery(tmp_path, monk
 
 
 def test_run_trial_includes_trace_sha256_and_is_directly_comparable(tmp_path, monkeypatch):
-    trace = success_trace()
+    trace = '{"type":"system","message":"café"}\n' + success_trace() + "\n"
     monkeypatch.setattr(
         runner.subprocess,
         "run",
@@ -284,15 +303,13 @@ def test_run_trial_includes_trace_sha256_and_is_directly_comparable(tmp_path, mo
     baseline_report = runner.run_trial(
         "claude", "haiku", "existing-evidence", "baseline", tmp_path, "2.test", 90, 0.5
     )
-    expected_sha = hashlib.sha256(trace.encode("utf-8")).hexdigest()
-    assert skill_report["trace_sha256"] == expected_sha
-    assert baseline_report["trace_sha256"] == expected_sha
-    saved_record = json.loads(
-        (tmp_path / "haiku-existing-evidence-skill/record.json").read_text(encoding="utf-8")
-    )
-    assert saved_record["trace_sha256"] == expected_sha
-    prompt_bytes = (tmp_path / "haiku-existing-evidence-skill/prompt.json").read_bytes()
-    assert skill_report["files"]["prompt.json"] == hashlib.sha256(prompt_bytes).hexdigest()
+    for variant, report in (("skill", skill_report), ("baseline", baseline_report)):
+        folder = tmp_path / f"haiku-existing-evidence-{variant}"
+        assert json.loads((folder / "record.json").read_bytes()) == report
+        assert (folder / "trace.jsonl").read_bytes() == trace.encode("utf-8")
+        assert report["trace_sha256"] == hashlib.sha256(trace.encode("utf-8")).hexdigest()
+        prompt_bytes = (folder / "prompt.json").read_bytes()
+        assert report["files"]["prompt.json"] == hashlib.sha256(prompt_bytes).hexdigest()
     comparison = sys.modules["discovery"].compare(skill_report, baseline_report)
     assert comparison["comparison_status"] == "comparable"
     assert comparison["case_id"] == "existing-evidence"
@@ -313,36 +330,6 @@ def test_run_discovery_claude_ignores_shadowing_discovery_on_sys_path(tmp_path, 
     fresh_module = importlib.util.module_from_spec(fresh_spec)
     fresh_spec.loader.exec_module(fresh_module)
     assert Path(fresh_module.discovery.__file__).resolve() == (ROOT / "discovery.py").resolve()
-
-
-def test_subprocess_calls_use_utf8_replace_and_lf_trace(tmp_path, monkeypatch):
-    sub_kwargs = []
-    open_calls = []
-    real_open = Path.open
-
-    def fake_run(command, **kwargs):
-        sub_kwargs.append((command[-1] == "--version", kwargs))
-        if command[-1] == "--version":
-            return SimpleNamespace(stdout="2.test", returncode=0)
-        return SimpleNamespace(stdout=success_trace(), stderr="", returncode=0)
-
-    def spy_open(self, *args, **kwargs):
-        if self.name == "trace.jsonl":
-            open_calls.append((args, kwargs))
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(runner.subprocess, "run", fake_run)
-    monkeypatch.setattr(Path, "open", spy_open)
-    report = runner.run_suite(tmp_path / "results")
-    assert report["runs"][0]["status"] == "completed"
-    assert len(sub_kwargs) == EXPECTED_RUNS + 1
-    for _, kwargs in sub_kwargs:
-        assert kwargs.get("encoding") == "utf-8"
-        assert kwargs.get("errors") == "replace"
-    assert len(open_calls) == EXPECTED_RUNS
-    for _, kwargs in open_calls:
-        assert kwargs.get("encoding") == "utf-8"
-        assert kwargs.get("newline") == "\n"
 
 
 def test_environment_preserves_os_identity_vars_but_strips_credentials(monkeypatch):
@@ -484,12 +471,6 @@ def test_environment_preserves_windows_system_vars_and_strips_secrets(monkeypatc
     }
 
 
-def test_parse_trace_counts_invalid_and_non_object_json():
-    events, invalid = runner.parse_trace("[]\n123\n{bad\n")
-    assert events == []
-    assert invalid == 3
-
-
 def test_run_trial_handles_oserror_on_spawn(tmp_path, monkeypatch):
     def fail_spawn(*args, **kwargs):
         raise OSError("No such file or directory: claude")
@@ -550,8 +531,11 @@ def test_suite_stops_at_900s_deadline(tmp_path, monkeypatch):
 
 def test_main_cli_success_partial_and_errors(tmp_path, monkeypatch, capsys):
     def fake_success_run(command, **kwargs):
+        assert command[0] == "test-claude"
         if command[-1] == "--version":
             return SimpleNamespace(stdout="2.test", returncode=0)
+        assert kwargs["timeout"] == 23
+        assert command[command.index("--max-budget-usd") + 1] == "0.75"
         return SimpleNamespace(stdout=success_trace(), stderr="", returncode=0)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_success_run)
@@ -563,6 +547,12 @@ def test_main_cli_success_partial_and_errors(tmp_path, monkeypatch, capsys):
             "run_discovery_claude.py",
             "--output",
             str(out_ok),
+            "--cli",
+            "test-claude",
+            "--timeout",
+            "23",
+            "--max-budget-usd",
+            "0.75",
             "--model",
             "sonnet",
             "--case",
@@ -574,6 +564,9 @@ def test_main_cli_success_partial_and_errors(tmp_path, monkeypatch, capsys):
     assert exc_ok.value.code == 0
     assert "Completed 2/2 trials" in capsys.readouterr().out
     summary_ok = json.loads((out_ok / "summary.json").read_text(encoding="utf-8"))
+    for item in summary_ok["runs"]:
+        assert item["timeout_seconds"] == 23
+        assert item["max_budget_usd"] == 0.75
     assert {
         (item["requested_model"], item["case_id"], item["variant"]) for item in summary_ok["runs"]
     } == {

@@ -1,28 +1,34 @@
 """Offline CLI commands never need a token or an HTTP client."""
 
+import csv
 import json
 import os
 import zipfile
-from pathlib import Path
 
 import pytest
-from map_fixtures import good_feature, write_response
-from test_offline_fields import ASSESSMENT_HITS
+from map_fixtures import embedded_data, good_feature, write_response
+from test_offline_fields import ASSESSMENT_HITS, OWNER
 
 from regrid import cli
 
 
-def test_map_renders_without_token_or_client(tmp_path, monkeypatch, capsys):
+@pytest.fixture(autouse=True)
+def offline_only(monkeypatch):
     monkeypatch.delenv("REGRID_TOKEN", raising=False)
-    monkeypatch.setattr(cli, "RegridClient", lambda **kw: pytest.fail("no client for offline map"))
-    response = write_response(tmp_path / "r.json", good_feature())
+    monkeypatch.setattr(
+        cli, "RegridClient", lambda **kw: pytest.fail("offline command used client")
+    )
+
+
+def test_map_renders_without_token_or_client(tmp_path, capsys):
+    item = good_feature()
+    response = write_response(tmp_path / "r.json", item)
     assert cli.main(["map", str(response), str(tmp_path / "m.html")]) == 0
     captured = capsys.readouterr()
     summary = json.loads(captured.out)
     assert summary["features"] == 1 and summary["output"] == str(tmp_path / "m.html")
-    assert (tmp_path / "m.html").exists()
-    # Offline commands never print the request counter.
-    assert "requests made" not in captured.err
+    (parcel,) = embedded_data(tmp_path / "m.html")
+    assert parcel["geometry"] == item["geometry"] and captured.err == ""
 
 
 def test_map_errors_are_one_line(tmp_path, capsys):
@@ -34,45 +40,48 @@ def test_map_errors_are_one_line(tmp_path, capsys):
 
 
 def test_map_os_error_is_one_line(tmp_path, capsys):
-    assert cli.main(["map", str(tmp_path / "missing.json"), str(tmp_path / "m.html")]) == 1
-    err = capsys.readouterr().err
     missing = tmp_path / "missing.json"
-    assert err == f"regrid: [Errno 2] No such file or directory: {str(missing)!r}\n"
+    assert cli.main(["map", str(missing), str(tmp_path / "m.html")]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    (message,) = captured.err.splitlines()
+    assert message.startswith("regrid: ") and repr(str(missing)) in message
     assert not (tmp_path / "m.html").exists()
 
 
-def test_map_flags_pass_through(tmp_path, capsys):
-    response = write_response(tmp_path / "r.json", good_feature(), good_feature())
-    assert (
-        cli.main(
-            [
-                "map",
-                str(response),
-                str(tmp_path / "m.html"),
-                "--all-candidates",
-                "--retrieved-at",
-                "2026-11-19T00:00:00Z",
-            ]
-        )
-        == 0
+@pytest.mark.parametrize(("index", "number"), [("0", "001"), ("1", "002")])
+def test_map_replace_keeps_only_selected_candidate(tmp_path, capsys, index, number):
+    response = write_response(
+        tmp_path / "r.json", good_feature(parcelnumb="001"), good_feature(parcelnumb="002")
     )
-    page = (tmp_path / "m.html").read_text(encoding="utf-8")
-    assert "Candidate 2" in page and "2026-11-19T00:00:00Z" in page
-    assert cli.main(["map", str(response), str(tmp_path / "m.html"), "--feature", "0"]) == 1
+    source = response.read_bytes()
+    output = tmp_path / "m.html"
+    argv = ["map", str(response), str(output)]
+    stamp = "2026-11-19T00:00:00Z"
+    assert cli.main([*argv, "--all-candidates", "--retrieved-at", stamp]) == 0
+    assert json.loads(capsys.readouterr().out)["features"] == 2
+    candidates = embedded_data(output)
+    assert [item["label"] for item in candidates] == ["Candidate 1", "Candidate 2"]
+    assert [dict(item["facts"])["Parcel number"] for item in candidates] == ["001", "002"]
+    assert all(dict(item["facts"])["Retrieved"] == stamp for item in candidates)
+
+    page = output.read_bytes()
+    select = [*argv, "--feature", index]
+    assert cli.main(select) == 1
     assert "exists" in capsys.readouterr().err
-    assert (
-        cli.main(["map", str(response), str(tmp_path / "m.html"), "--feature", "0", "--replace"])
-        == 0
-    )
+    assert output.read_bytes() == page
+    assert cli.main([*select, "--replace"]) == 0
+    assert json.loads(capsys.readouterr().out)["features"] == 1
+    (selected,) = embedded_data(output)
+    assert selected["label"] is None and dict(selected["facts"])["Parcel number"] == number
+    assert response.read_bytes() == source
 
 
-def test_regrid_fields_cli(monkeypatch, capsys):
-    monkeypatch.delenv("REGRID_TOKEN", raising=False)
-    monkeypatch.setattr(cli, "RegridClient", lambda **kw: pytest.fail("no client for fields"))
+def test_regrid_fields_cli(capsys):
     assert cli.main(["fields", "explain", "owner", "zzz"]) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert [f["name"] for f in out["found"]] == ["owner"] and out["unknown"] == ["zzz"]
-    assert out["found"][0]["description"] == "Owner name"
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {"found": [OWNER], "unknown": ["zzz"]}
 
 
 def test_regrid_fields_search_cli(capsys):
@@ -83,73 +92,83 @@ def test_regrid_fields_search_cli(capsys):
 
 def test_regrid_fields_cli_supports_zipimport_resource(tmp_path, monkeypatch, capsys):
     archive = tmp_path / "regrid.zip"
-    source = Path(__file__).resolve().parents[1] / "src/regrid/data/parcel_fields.json"
+    archived = {**OWNER, "description": "Archived owner record"}
     with zipfile.ZipFile(archive, "w") as zf:
-        zf.write(source, "data/parcel_fields.json")
+        zf.writestr("data/parcel_fields.json", json.dumps({"fields": [archived]}))
     monkeypatch.setattr(cli, "files", lambda _pkg: zipfile.Path(archive))
-    assert cli.main(["fields", "explain", "owner"]) == 0
+    assert cli.main(["fields", "explain", "owner", "parcelnumb"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
-    out = json.loads(captured.out)
-    assert [f["name"] for f in out["found"]] == ["owner"] and out["unknown"] == []
+    assert json.loads(captured.out) == {"found": [archived], "unknown": ["parcelnumb"]}
+    assert cli.main(["fields", "search", "archived"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"matches": [archived]}
 
 
-def test_export_cli_offline(tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv("REGRID_TOKEN", raising=False)
-    monkeypatch.setattr(cli, "RegridClient", lambda **kw: pytest.fail("no client for export"))
-    response = write_response(tmp_path / "r.json", good_feature())
-    argv = ["export", str(response), "--csv", str(tmp_path / "o.csv")]
-    assert cli.main([*argv, "--geojson", str(tmp_path / "o.geojson"), "--all-fields"]) == 0
+def test_export_replace_changes_only_requested_output(tmp_path, capsys):
+    item = good_feature(owner="First, LLC", zoning="R1")
+    response = write_response(tmp_path / "r.json", item)
+    table = tmp_path / "o.csv"
+    geo = tmp_path / "o.geojson"
+    argv = ["export", str(response), "--csv", str(table)]
+    assert cli.main([*argv, "--geojson", str(geo), "--all-fields"]) == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["features"] == 1 and summary["geojson"] == str(tmp_path / "o.geojson")
-    assert summary["csv"] == str(tmp_path / "o.csv") and "ll_gissqft" in summary["columns"]
-    assert (tmp_path / "o.csv").exists() and (tmp_path / "o.geojson").exists()
+    assert summary["features"] == 1 and summary["geojson"] == str(geo)
+    assert summary["csv"] == str(table) and "ll_gissqft" in summary["columns"]
+    with table.open(encoding="utf-8-sig", newline="") as stream:
+        (row,) = csv.DictReader(stream)
+    assert list(row) == summary["columns"]
+    assert row["owner"] == "First, LLC" and row["zoning"] == "R1"
+    (feature,) = json.loads(geo.read_bytes())["features"]
+    assert feature["geometry"] == item["geometry"] and feature["properties"]["zoning"] == "R1"
+
+    original_csv, original_geo = table.read_bytes(), geo.read_bytes()
+    write_response(response, good_feature(owner="Second, LLC", zoning="R2"))
     assert cli.main(argv) == 1
     assert "--replace" in capsys.readouterr().err
+    assert table.read_bytes() == original_csv
     assert cli.main([*argv, "--replace"]) == 0
-    assert json.loads(capsys.readouterr().out)["geojson"] is None
+    replaced = json.loads(capsys.readouterr().out)
+    assert replaced["geojson"] is None and geo.read_bytes() == original_geo
+    with table.open(encoding="utf-8-sig", newline="") as stream:
+        (row,) = csv.DictReader(stream)
+    assert list(row) == replaced["columns"]
+    assert row["owner"] == "Second, LLC" and "zoning" not in row
+
+
+def test_export_requires_a_destination(tmp_path, capsys):
+    response = write_response(tmp_path / "r.json", good_feature())
     assert cli.main(["export", str(response)]) == 1
     assert capsys.readouterr().err == "regrid: Choose --csv and/or --geojson\n"
 
 
-def test_export_cli_non_finite_is_one_line(tmp_path, capsys):
-    response = tmp_path / "r.json"
-    response.write_text(
-        '{"parcels":{"features":[{"type":"Feature","geometry":null,'
-        '"properties":{"path":"/us/nj/x","headline":Infinity,"fields":{}}}]}}',
-        encoding="utf-8",
-    )
-    argv = ["export", str(response), "--geojson", str(tmp_path / "o.geojson")]
-    assert cli.main(argv) == 1
-    err = capsys.readouterr().err
-    assert err.startswith("regrid: ") and err.count("\n") == 1
-    assert not (tmp_path / "o.geojson").exists()
-
-
+@pytest.mark.parametrize("kind", ["csv", "geojson"])
 @pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
-def test_export_cli_csv_only_non_finite_is_one_line(tmp_path, capsys, literal):
-    response = tmp_path / "r.json"
-    response.write_text(
-        '{"parcels":{"features":[{"type":"Feature","geometry":null,'
-        f'"properties":{{"path":"/us/nj/x","headline":{literal},"fields":{{}}}}}}]}}}}',
-        encoding="utf-8",
-    )
-    out = tmp_path / "o.csv"
-    assert cli.main(["export", str(response), "--csv", str(out)]) == 1
-    err = capsys.readouterr().err
-    assert err.startswith("regrid: ") and "NaN or Infinity" in err and err.count("\n") == 1
+def test_export_cli_non_finite_is_one_line(tmp_path, capsys, literal, kind):
+    item = good_feature()
+    item["properties"]["headline"] = float(literal)
+    response = write_response(tmp_path / "r.json", item)
+    out = tmp_path / f"o.{kind}"
+    assert cli.main(["export", str(response), f"--{kind}", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "NaN or Infinity" in captured.err and captured.err.count("\n") == 1
+    assert captured.err.startswith("regrid: ")
     assert not out.exists()
 
 
-def test_map_neighbours_passthrough(tmp_path, capsys):
-    response = write_response(tmp_path / "r.json", good_feature())
-    other = good_feature()
+def test_map_excludes_subject_from_neighbour_layer(tmp_path, capsys):
+    subject = good_feature(owner="Subject LLC")
+    response = write_response(tmp_path / "r.json", subject)
+    other = good_feature(owner="Nearby LLC")
     other["properties"]["ll_uuid"] = "00000000-0000-4000-8000-000000000002"
-    neighbours = write_response(tmp_path / "n.json", good_feature(), other)
+    neighbours = write_response(tmp_path / "n.json", subject, other)
     out = tmp_path / "m.html"
     assert cli.main(["map", str(response), str(out), "--neighbours", str(neighbours)]) == 0
     assert json.loads(capsys.readouterr().out)["neighbours"] == 1
-    assert out.exists()
+    (parcel,) = embedded_data(out)
+    (neighbour,) = embedded_data(out, "neighbour-data")
+    assert dict(parcel["facts"])["Owner"] == "Subject LLC"
+    assert dict(neighbour["facts"])["Owner"] == "Nearby LLC"
 
 
 def _loop(tmp_path):

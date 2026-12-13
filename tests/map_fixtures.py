@@ -1,7 +1,16 @@
-"""Shared parcel-response builders for map tests."""
+"""Shared parcel-response builders and map output readers."""
 
 import json
 import math
+from pathlib import Path
+
+
+def embedded_data(path: Path, name: str = "parcel-data") -> list[dict]:
+    """Read the JSON actually embedded in the saved map."""
+    page = path.read_text(encoding="utf-8")
+    marker = f'id="{name}">'
+    assert page.count(marker) == 1, f"Expected exactly one {name} layer in {path.name}"
+    return json.loads(page.split(marker, 1)[1].split("</script>", 1)[0])
 
 
 def square(lon=-75.03, lat=39.9, size=0.001):

@@ -46,20 +46,33 @@ def test_packaged_catalog_loads_outside_repository(monkeypatch, tmp_path):
     assert catalog.country == "us"
     assert catalog.metadata_reviewed_on == "2026-10-27"
     assert catalog.query_documentation_url.endswith("/filter-parcels-query-by-field")
-    assert catalog.fields[0].name == "ogc_fid"
-    assert catalog.fields[-1].name == "lowest_parcel_elevation"
+    assert catalog.version == CATALOG_VERSION
+    assert list(PARCEL_FIELDS.items()) == [(field.name, field) for field in catalog.fields]
 
 
-@pytest.mark.parametrize("problem", ["duplicate", "alternative", "datatype", "extra"])
-def test_invalid_catalog_changes_fail_before_use(problem):
-    data = json.loads(files("regrid").joinpath("data/parcel_fields.json").read_text())
-    if problem == "duplicate":
-        data["fields"].append(data["fields"][0])
-    elif problem == "alternative":
-        data["fields"][0]["preferred_alternatives"] = ["nonexistent_field"]
-    elif problem == "datatype":
-        data["fields"][0]["datatype"] = "money"
-    else:
-        data["fields"][0]["typo"] = True
-    with pytest.raises(ValidationError):
-        ParcelCatalog.model_validate_json(json.dumps(data))
+@pytest.fixture
+def catalog_data():
+    return json.loads(
+        files("regrid").joinpath("data/parcel_fields.json").read_text(encoding="utf-8")
+    )
+
+
+def test_catalog_rejects_duplicate_names_even_when_descriptions_differ(catalog_data):
+    fields = catalog_data["fields"]
+    fields.append({**fields[0], "description": "New description for an existing name"})
+    with pytest.raises(ValidationError, match="Duplicate parcel field names"):
+        ParcelCatalog.model_validate_json(json.dumps(catalog_data))
+
+
+def test_catalog_rejects_unknown_alternative_alongside_known_field(catalog_data):
+    catalog_data["fields"][0]["preferred_alternatives"] = ["scity", "nonexistent_field"]
+    with pytest.raises(ValidationError, match="Unknown preferred parcel field"):
+        ParcelCatalog.model_validate_json(json.dumps(catalog_data))
+
+
+@pytest.mark.parametrize(("key", "value"), [("datatype", "money"), ("typo", True)])
+def test_catalog_reports_invalid_field_metadata(catalog_data, key, value):
+    catalog_data["fields"][0][key] = value
+    with pytest.raises(ValidationError) as caught:
+        ParcelCatalog.model_validate_json(json.dumps(catalog_data))
+    assert caught.value.errors()[0]["loc"] == ("fields", 0, key)

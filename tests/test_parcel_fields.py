@@ -91,19 +91,20 @@ def test_opt_in_rejects_bad_known_fields_without_changing_raw(field, value):
         ParcelFields.model_validate({field: value})
 
 
-def test_property_validates_current_fields_instead_of_returning_stale_cached_values():
-    properties = ParcelProperties(fields={"owner": "First owner"})
-    assert properties.typed_fields.owner == "First owner"
-    properties.fields["owner"] = "New owner"
-    assert properties.typed_fields.owner == "New owner"
-
-
-def test_opt_in_validation_does_not_leak_sensitive_input():
-    properties = ParcelProperties(fields={"yearbuilt": "private-record-value"})
+def test_typed_fields_revalidates_mutations_and_recovers_after_invalid_input():
+    properties = ParcelProperties(fields={"yearbuilt": 1980, "owner": "First owner"})
+    original = properties.typed_fields
+    assert original.yearbuilt == 1980
+    properties.fields["yearbuilt"] = "private-record-value"
     with pytest.raises(RegridDecodeError) as error:
         properties.typed_fields
     assert "private-record-value" not in str(error.value)
     assert error.value.__context__ is None
+    assert properties.fields["yearbuilt"] == "private-record-value"
+
+    properties.fields.update(yearbuilt=2001, owner="New owner")
+    assert properties.typed_fields.to_dict() == {"yearbuilt": 2001, "owner": "New owner"}
+    assert original.to_dict() == {"yearbuilt": 1980, "owner": "First owner"}
 
 
 def test_generated_attributes_match_catalog_without_runtime_model_construction():
@@ -140,7 +141,9 @@ def test_generated_attributes_match_catalog_without_runtime_model_construction()
     ],
 )
 def test_ll_updated_at_accepts_timezone_aware_timestamps_unchanged(value):
-    assert ParcelFields.model_validate({"ll_updated_at": value}).ll_updated_at == value
+    fields = ParcelFields.model_validate({"ll_updated_at": value})
+    assert fields.ll_updated_at == value
+    assert fields.to_dict() == {"ll_updated_at": value}
 
 
 @pytest.mark.parametrize(
@@ -171,11 +174,6 @@ def test_ll_updated_at_accepts_timezone_aware_timestamps_unchanged(value):
 def test_ll_updated_at_rejects_naive_date_only_and_garbage(value):
     with pytest.raises(ValidationError):
         ParcelFields.model_validate({"ll_updated_at": value})
-
-
-def test_parcel_fields_validates_live_ll_updated_at_shape():
-    fields = ParcelFields.model_validate({"ll_updated_at": "2025-03-14 09:26:53 -0400"})
-    assert fields.to_dict() == {"ll_updated_at": "2025-03-14 09:26:53 -0400"}
 
 
 def test_generator_checks_missing_stale_crlf_and_writes_lf(tmp_path, capsys):

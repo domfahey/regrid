@@ -1,7 +1,10 @@
 """Boundary and invalid-response checks that prevent accidental API calls."""
 
+import json
+
 import httpx
 import pytest
+from http_fixtures import response_transport
 
 from regrid import RegridClient, RegridDecodeError, RegridError
 
@@ -63,7 +66,12 @@ def test_reject_unexpected_response_without_disclosing_body(payload, error):
         ("area", {"geojson": "broken"}, ValueError, "Invalid Regrid GeoJSON request"),
         ("area", {"geojson": "[]"}, ValueError, GENERIC),
         ("area", {"geojson": {}}, ValueError, GENERIC),
-        ("area", {"geojson": {"type": "Point"}, "method": "DELETE"}, ValueError, GENERIC),
+        (
+            "area",
+            {"geojson": {"type": "Point", "coordinates": [0, 0]}, "method": "DELETE"},
+            ValueError,
+            GENERIC,
+        ),
         ("point", {"lat": 1, "lon": 2, "method": "DELETE"}, ValueError, GENERIC),
         ("point", {"lat": 1, "lon": 2, "offset_id": -1}, ValueError, GENERIC),
         ("point", {"lat": 1, "lon": 2, "offset_id": True}, ValueError, GENERIC),
@@ -86,14 +94,31 @@ def test_invalid_arguments_never_reach_transport(method, kwargs, error, message)
     assert str(caught.value) == message
 
 
-def test_string_geometry_roundtrips_and_null_options_are_omitted():
-    def handler(request):
-        assert request.url.params["geojson"] == '{"type":"Point","coordinates":[0,0]}'
-        assert "radius" not in request.url.params
-        assert request.url.params["offset_id"] == "0"
-        return httpx.Response(200, json={"count": 1})
-
-    with RegridClient("test-placeholder", transport=httpx.MockTransport(handler)) as client:
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_string_geometry_roundtrips_and_null_options_are_omitted(method):
+    seen = []
+    transport = response_transport([{"count": 1}], seen=seen)
+    with RegridClient("test-placeholder", transport=transport) as client:
         assert client.area(
-            '{"type":"Point","coordinates":[0,0]}', radius=None, offset_id=0, return_count=True
+            '{"type": "Point", "coordinates": [0, 0]}',
+            method=method,
+            radius=None,
+            offset_id=0,
+            return_count=True,
         ) == {"count": 1}
+    (request,) = seen
+    assert request.method == method
+    assert request.url.path == "/api/v2/parcels/area"
+    expected = {
+        "limit": "5",
+        "token": "test-placeholder",
+        "return_parcels": "true",
+        "return_count": "true",
+        "offset_id": "0",
+    }
+    if method == "GET":
+        expected["geojson"] = '{"type":"Point","coordinates":[0,0]}'
+        assert request.content == b""
+    else:
+        assert json.loads(request.content) == {"geojson": {"type": "Point", "coordinates": [0, 0]}}
+    assert sorted(request.url.params.multi_items()) == sorted(expected.items())

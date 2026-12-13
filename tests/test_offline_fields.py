@@ -64,12 +64,15 @@ def test_search_matches_description_case_insensitive():
 
 
 def test_compact_and_full_catalogs_agree():
-    compact = fields.load_catalog(SKILL_FIELDS)
-    full = fields.load_catalog(ROOT / "src/regrid/data/parcel_fields.json")
-    assert [f["name"] for f in compact] == sorted(f["name"] for f in full)
-    assert len(compact) == len(full)
-    assert set(compact[0]) == {"name", "datatype", "tier", "category", "description"}
-    assert set(full[0]) == set(compact[0])
+    source = ROOT / "src/regrid/data/parcel_fields.json"
+    assert fields.DEFAULT_CATALOG == source
+    entries = json.loads(source.read_text(encoding="utf-8"))["fields"]
+    expected = [
+        {key: entry[key] for key in ("name", "datatype", "tier", "category", "description")}
+        for entry in sorted(entries, key=lambda entry: entry["name"])
+    ]
+    assert fields.load_catalog(SKILL_FIELDS) == expected
+    assert fields.load_catalog(fields.DEFAULT_CATALOG) == expected
 
 
 def test_skill_catalog_is_current():
@@ -156,12 +159,6 @@ def test_main_reports_missing_default_catalog(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.err == "fields: No field catalog found\n"
     assert captured.out == ""
-
-
-def test_sdk_copy_falls_back_to_packaged_catalog():
-    assert fields.DEFAULT_CATALOG == ROOT / "src/regrid/data/parcel_fields.json"
-    packaged = json.loads(fields.DEFAULT_CATALOG.read_text(encoding="utf-8"))["fields"]
-    assert len(fields.load_catalog(fields.DEFAULT_CATALOG)) == len(packaged)
 
 
 def test_fields_helper_runs_from_extracted_archive(tmp_path):

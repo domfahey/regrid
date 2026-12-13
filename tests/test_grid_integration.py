@@ -2,8 +2,8 @@
 
 import json
 
-import httpx
 import pytest
+from http_fixtures import install_bodies, response_transport
 
 from regrid import RegridClient, RegridDecodeError, TypedRegridClient, cli
 from regrid.models import UTFGridResponse
@@ -17,13 +17,12 @@ def test_public_grid_discovers_template_and_retains_response(typed):
     seen = []
     payload = {**PAYLOAD, "future": {"nullable": None}}
 
-    def handle(request):
-        seen.append(request)
-        return httpx.Response(200, json=METADATA if len(seen) == 1 else payload)
-
     client_type = TypedRegridClient if typed else RegridClient
-    with client_type("current", transport=httpx.MockTransport(handle)) as client:
+    with client_type(
+        "current", transport=response_transport([METADATA, payload], seen=seen)
+    ) as client:
         result = client.grid(10, 3, 4)
+        assert client.request_count == 2
     assert (result.to_dict() if typed else result) == payload
     if typed:
         assert isinstance(result, UTFGridResponse)
@@ -34,34 +33,25 @@ def test_public_grid_discovers_template_and_retains_response(typed):
     ]
 
 
-@pytest.mark.parametrize("payload", [{}, {**PAYLOAD, "grid": [123]}, {**PAYLOAD, "keys": "bad"}])
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {**PAYLOAD, "grid": [123]}, {**PAYLOAD, "keys": "bad"}, {**PAYLOAD, "data": []}],
+    ids=["empty", "invalid-row", "invalid-keys", "invalid-data"],
+)
 def test_typed_grid_rejects_malformed_payload_without_sensitive_context(payload):
     payload = {**payload, "private": "response-secret"}
-    with TypedRegridClient(
-        "current", transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
-    ) as client:
+    with TypedRegridClient("current", transport=response_transport([payload])) as client:
         with pytest.raises(RegridDecodeError) as caught:
             client.grid(10, 3, 4, metadata=METADATA)
+        assert client.request_count == 1
     assert "response-secret" not in str(caught.value)
     assert caught.value.__context__ is None
 
 
 @pytest.mark.parametrize("source", ["discovery", "inline", "file"])
 def test_cli_grid_runs_real_sdk_and_outputs_json(source, monkeypatch, capsys, tmp_path):
-    seen = []
-
-    def handle(request):
-        seen.append(request)
-        return httpx.Response(
-            200, json=METADATA if request.url.path == "/api/v1/parcels" else PAYLOAD
-        )
-
-    monkeypatch.setenv("REGRID_TOKEN", "current")
-    monkeypatch.setattr(
-        cli,
-        "RegridClient",
-        lambda **kwargs: RegridClient(**kwargs, transport=httpx.MockTransport(handle)),
-    )
+    bodies = [METADATA, PAYLOAD] if source == "discovery" else [PAYLOAD]
+    seen = install_bodies(monkeypatch, bodies)
     argv = ["grid", "10", "3", "4"]
     if source == "inline":
         argv += ["--metadata", json.dumps(METADATA)]
@@ -72,36 +62,26 @@ def test_cli_grid_runs_real_sdk_and_outputs_json(source, monkeypatch, capsys, tm
     assert cli.main(argv) == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out) == PAYLOAD
-    expected_count = 2 if source == "discovery" else 1
-    assert captured.err == f"regrid: requests made: {expected_count}\n"
-    assert len(seen) == expected_count
-    assert str(seen[-1].url) == "https://tiles.regrid.com/interactive/10/3/4?token=current"
+    expected = ["https://tiles.regrid.com/interactive/10/3/4?token=secret"]
+    if source == "discovery":
+        expected.insert(0, "https://tiles.regrid.com/api/v1/parcels?token=secret")
+    assert captured.err == f"regrid: requests made: {len(expected)}\n"
+    assert [str(request.url) for request in seen] == expected
 
 
-def test_cli_grid_rejects_cross_origin_metadata_before_network(monkeypatch, capsys):
-    seen = []
-    monkeypatch.setenv("REGRID_TOKEN", "current")
-    monkeypatch.setattr(
-        cli,
-        "RegridClient",
-        lambda **kwargs: RegridClient(
-            **kwargs, transport=httpx.MockTransport(lambda request: seen.append(request))
-        ),
-    )
-    assert (
-        cli.main(
-            [
-                "grid",
-                "10",
-                "3",
-                "4",
-                "--metadata",
-                '{"grid":"https://evil.example/{z}/{x}/{y}?token=metadata-secret"}',
-            ]
-        )
-        == 1
-    )
-    assert seen == []
+@pytest.mark.parametrize("discover", [False, True], ids=["inline", "discovery"])
+def test_cli_grid_rejects_cross_origin_without_fetching_grid(discover, monkeypatch, capsys):
+    metadata = {"grid": "https://evil.example/{z}/{x}/{y}?token=metadata-secret"}
+    seen = install_bodies(monkeypatch, [metadata] if discover else [])
+    argv = ["grid", "10", "3", "4"]
+    if not discover:
+        argv += ["--metadata", json.dumps(metadata)]
+    assert cli.main(argv) == 1
+    expected = ["https://tiles.regrid.com/api/v1/parcels?token=secret"] if discover else []
+    assert [str(request.url) for request in seen] == expected
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == "regrid: Invalid input or output file\nregrid: requests made: 0\n"
+    assert (
+        captured.err
+        == f"regrid: Invalid input or output file\nregrid: requests made: {len(expected)}\n"
+    )

@@ -5,7 +5,9 @@ Query-string example paths in the document normalize to the ordinary query route
 """
 
 import json
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -482,6 +484,19 @@ GET_OPTION_CASES = {
     and "country" not in op.kwargs
     and op.path != "/usage/detailed"
 }
+
+
+def test_sdk_and_cli_matrix_covers_each_documented_operation_once():
+    inventory = Path(__file__).resolve().parents[1] / "docs/api-coverage.md"
+    # Only the HTTP operation column is needed. The other columns contain examples.
+    documented = re.findall(
+        r"^\s*\|\s*([A-Z]+)\s+`?(/[^`\s|]+)`?\s*\|",
+        inventory.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    covered = {(op.verb, op.path.replace(UUID, "{ll_uuid}")) for op in OPERATIONS}
+    assert covered == set(documented)
+    assert len(OPERATIONS) == len(covered) == len(documented) == 33
 
 
 def assert_contract(request, operation):

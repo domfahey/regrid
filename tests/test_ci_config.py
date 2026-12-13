@@ -77,28 +77,34 @@ def test_check_job_matrix_python_versions():
     assert versions == ["3.11", "3.12", "3.13", "3.14"]
 
 
-def test_check_job_gates_lint_typecheck_and_build_to_python_312():
-    steps = job_steps(job_section("check"))
-
-    def step_for(command_fragment: str) -> str:
-        matches = [step for step in steps if command_fragment in step]
-        assert len(matches) == 1, f"expected 1 step containing {command_fragment!r}, got {matches}"
-        return matches[0]
-
-    assert "if:" not in step_for("make install")
-    assert "if: matrix.python == '3.12'" in step_for("make check")
-    assert "if: matrix.python != '3.12'" in step_for("make test")
-    assert "if:" not in step_for("make e2e")
-    assert "if: matrix.python == '3.12'" in step_for("scripts/build_claude_plugins.py")
-    assert "if: matrix.python == '3.12'" in step_for("uv build")
+def run_step(step: str) -> tuple[str | None, str | None]:
+    """Pair a single-line run command with the guard on that same step."""
+    fields = {
+        name: value.strip()
+        for name, value in re.findall(r"^ *(?:- +)?(run|if): *(.+)$", step, re.M)
+    }
+    return fields.get("run"), fields.get("if")
 
 
-def test_windows_job_runs_on_windows():
-    assert "runs-on: windows-latest" in job_section("windows")
+def test_check_job_runs_full_matrix_and_limits_builds_to_python_312():
+    body = job_section("check")
+    assert re.search(r"^ +runs-on: ubuntu-latest$", body, re.M)
+    assert re.search(r"^ +python-version: \$\{\{ matrix\.python \}\}$", body, re.M)
+    commands = [run_step(step) for step in job_steps(body)]
+    for command, guard in [
+        ("make install", None),
+        ("make check", "matrix.python == '3.12'"),
+        ("make test", "matrix.python != '3.12'"),
+        ("make e2e", None),
+        (".venv/bin/python scripts/build_claude_plugins.py", "matrix.python == '3.12'"),
+        ("uv build", "matrix.python == '3.12'"),
+    ]:
+        assert [condition for run, condition in commands if run == command] == [guard], command
 
 
-def test_windows_job_runs_full_non_e2e_suite():
-    steps = job_steps(job_section("windows"))
-    pytest_steps = [step for step in steps if "pytest" in step]
-    assert len(pytest_steps) == 1
-    assert re.search(r'^\s*(?:-\s*)?run:\s*uv run pytest -m "not e2e"\s*$', pytest_steps[0], re.M)
+def test_windows_job_runs_full_non_e2e_suite_on_python_312():
+    body = job_section("windows")
+    assert re.search(r"^ +runs-on: windows-latest$", body, re.M)
+    assert re.search(r"""^ +python-version: ['"]3\.12['"]$""", body, re.M)
+    pytest_steps = [run_step(step) for step in job_steps(body) if "pytest" in step]
+    assert pytest_steps == [('uv run pytest -m "not e2e"', None)]

@@ -1,7 +1,10 @@
 """Response contracts for the documented premium and metadata datasets."""
 
+from unittest.mock import Mock
+
 import httpx
 import pytest
+from http_fixtures import response_transport
 from pydantic import ValidationError
 
 from regrid import RegridDecodeError, TypedRegridClient
@@ -141,14 +144,19 @@ def test_premium_datasets_are_typed_without_losing_nested_fields():
     }
     seen = []
 
-    def handler(request):
-        seen.append(request)
-        assert request.url.params["return_enhanced_ownership"] == "true"
-        return httpx.Response(200, json=payload)
-
-    with TypedRegridClient("test-token", transport=httpx.MockTransport(handler)) as client:
+    with TypedRegridClient(
+        "test-token", transport=response_transport([payload], seen=seen)
+    ) as client:
         result = client.address("Main St", return_enhanced_ownership=True)
-    assert len(seen) == 1
+    (request,) = seen
+    expected = {
+        "query": "Main St",
+        "limit": "1",
+        "token": "test-token",
+        "return_parcels": "true",
+        "return_enhanced_ownership": "true",
+    }
+    assert sorted(request.url.params.multi_items()) == sorted(expected.items())
     properties = result.parcels.features[0].properties
     assert isinstance(properties.addresses[0], MatchedAddress)
     assert properties.addresses[0].a_szip5 == "0001"
@@ -180,6 +188,8 @@ def test_missing_null_and_empty_parcel_datasets_stay_distinct(field):
         {"parcels": {"features": [{"properties": {"enhanced_ownership": [{"eo_owner": 123}]}}]}},
         {"buildings": {"features": [{"properties": {"ll_uuids": [1]}}]}},
         {"buildings": {"features": [{"properties": {"ed_stories": 1.5}}]}},
+        {"buildings": {"features": [{"properties": {"ed_mean_slope": 2.5}}]}},
+        {"zoning": {"features": [{"properties": {"municipality_id": 3.5}}]}},
         {"zoning": {"features": [{"properties": {"landuse_classes": {"permitted": [1]}}}]}},
     ],
 )
@@ -308,66 +318,59 @@ def test_country_metadata_includes_remaining_documented_fields():
     assert result.to_dict() == payload
 
 
-def test_schema_response_caches_direct_field_definitions(monkeypatch):
-    calls = 0
-    real_validate = SchemaField.model_validate
+@pytest.fixture
+def schema_validator(monkeypatch):
+    validate = Mock(wraps=SchemaField.model_validate)
+    monkeypatch.setattr(SchemaField, "model_validate", validate)
+    return validate
 
-    def spy_validate(cls, obj, *args, **kwargs):
-        nonlocal calls
-        calls += 1
-        return real_validate(obj, *args, **kwargs)
 
-    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
-    payload = {f"field_{i}": {"type": "text", "human": f"Field {i}"} for i in range(5)}
-    payload["revision"] = 3
+def test_schema_response_caches_direct_field_definitions(schema_validator):
+    fields = {f"field_{i}": {"type": "text", "human": f"Field {i}"} for i in range(5)}
+    payload = {**fields, "revision": 3}
     result = SchemaResponse.model_validate(payload)
-    assert calls == 5
+    assert schema_validator.call_count == 5
 
     for _ in range(5):
-        defs = result.field_definitions
-        assert len(defs) == 5
-        assert defs["field_0"].type == "text"
-    assert calls == 5
+        assert {k: field.to_dict() for k, field in result.field_definitions.items()} == fields
+    assert schema_validator.call_count == 5
     assert result.to_dict() == payload
     assert result.model_extra == payload
 
 
-def test_schema_response_invalidates_cache_when_model_extra_mutates(monkeypatch):
-    calls = 0
-    real_validate = SchemaField.model_validate
-
-    def spy_validate(cls, obj, *args, **kwargs):
-        nonlocal calls
-        calls += 1
-        return real_validate(obj, *args, **kwargs)
-
-    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
+def test_schema_response_invalidates_cache_when_model_extra_mutates(schema_validator):
     result = SchemaResponse.model_validate({"a": {"type": "text"}, "revision": 1})
-    assert calls == 1
     assert result.field_definitions["a"].type == "text"
-    assert calls == 1
+    assert schema_validator.call_count == 1
 
-    # In-place nested mutation and top-level addition must invalidate the cache.
+    # Exercise each edit separately so adding a key cannot mask a stale nested value.
     result.model_extra["a"]["type"] = "integer"
-    result.model_extra["b"] = {"type": "boolean"}
-    defs = result.field_definitions
-    assert defs["a"].type == "integer"
-    assert defs["b"].type == "boolean"
-    assert calls == 3
-
-    # Repeated unchanged reads remain cached.
     assert result.field_definitions["a"].type == "integer"
-    assert calls == 3
+    result.model_extra["b"] = {"type": "boolean"}
+    assert {k: field.type for k, field in result.field_definitions.items()} == {
+        "a": "integer",
+        "b": "boolean",
+    }
+    refreshed = schema_validator.call_count
+    # At most one validation per field for each distinct version of the map.
+    assert refreshed <= 1 + 1 + 2
+    assert result.field_definitions["a"].type == "integer"
+    assert schema_validator.call_count == refreshed
 
-    # Key deletion must also invalidate the cache.
+    result.model_extra["a"]["type"] = 123
+    with pytest.raises(ValidationError) as caught:
+        result.field_definitions
+    assert caught.value.errors()[0]["loc"] == ("type",)
+    result.model_extra["a"]["type"] = "numeric"
+    assert result.field_definitions["a"].type == "numeric"
+
     del result.model_extra["a"]
-    defs_after_delete = result.field_definitions
-    assert "a" not in defs_after_delete
-    assert list(defs_after_delete) == ["b"]
+    assert {k: field.type for k, field in result.field_definitions.items()} == {"b": "boolean"}
+    assert result.to_dict() == {"b": {"type": "boolean"}, "revision": 1}
 
 
-def test_schema_response_deep_examples_does_not_hit_recursion_error():
-    nested: dict[str, object] = {}
+def test_schema_response_deep_examples_remain_independent_across_reads():
+    nested: dict[str, object] = {"value": "original"}
     for _ in range(500):
         nested = {"child": nested}
     payload = {"owner": {"type": "text", "examples": [nested]}}
@@ -377,11 +380,16 @@ def test_schema_response_deep_examples_does_not_hit_recursion_error():
     ) as client:
         result = client.schema()
 
-    first_read = result.field_definitions
-    assert first_read["owner"].type == "text"
-    assert isinstance(first_read["owner"].examples, list)
-    first_read["owner"].examples.append("POISONED")
-    assert len(result.field_definitions["owner"].examples or []) == 1
+    for _ in range(2):
+        owner = result.field_definitions["owner"]
+        assert owner.type == "text"
+        assert isinstance(owner.examples, list)
+        (leaf,) = owner.examples
+        for _ in range(500):
+            leaf = leaf["child"]
+        assert leaf == {"value": "original"}
+        leaf["value"] = "changed"
+        owner.examples.append("changed")
 
 
 def test_schema_response_distinguishes_int_and_bool_on_cache_invalidation():
@@ -414,17 +422,14 @@ def test_schema_response_field_definitions_copy_prevents_cache_poisoning():
     assert result.to_dict()["owner"]["meta"]["tags"] == ["a"]
 
 
-def test_schema_response_uncacheable_extras_recomputes_without_error(monkeypatch):
-    calls = 0
-    real_validate = SchemaField.model_validate
-
-    def spy_validate(cls, obj, *args, **kwargs):
-        nonlocal calls
-        calls += 1
-        return real_validate(obj, *args, **kwargs)
-
-    monkeypatch.setattr(SchemaField, "model_validate", classmethod(spy_validate))
-    result = SchemaResponse.model_validate({"owner": {"type": "text", "examples": [object()]}})
-    assert calls == 1
-    assert result.field_definitions["owner"].type == "text"
-    assert calls == 2
+def test_schema_response_uncacheable_extras_recomputes_without_error(schema_validator):
+    # A set cannot be fingerprinted as JSON.
+    marker = {"owner", "agent"}
+    result = SchemaResponse.model_validate({"owner": {"type": "text", "examples": [marker]}})
+    assert schema_validator.call_count == 1
+    owner = result.field_definitions["owner"]
+    assert owner.type == "text"
+    assert owner.examples == [marker]
+    assert schema_validator.call_count == 2
+    result.model_extra["owner"]["type"] = "integer"
+    assert result.field_definitions["owner"].type == "integer"

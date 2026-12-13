@@ -4,6 +4,7 @@ import os
 import stat
 import sys
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,14 @@ COLLECTION = {
 }
 # The real /verse body wraps the collection under a top-level "verse" key.
 VERSE = {"verse": COLLECTION}
+CAMDEN_DATES = {
+    "path": "/us/nj/camden",
+    "county": "Camden",
+    "state": "NJ",
+    "last_refresh": "2026-09-01",
+    "assessor_data_date": "2026-08-15",
+    "usps_data_date": None,
+}
 
 
 def test_county_path_trims_parcel_path():
@@ -53,21 +62,11 @@ def test_county_path_rejects(bad):
         freshness.county_path(bad)
 
 
-def test_county_dates_reports_dates_only():
-    result = freshness.county_dates(VERSE, "/us/nj/camden/haddonfield/123")
-    assert result == {
-        "path": "/us/nj/camden",
-        "county": "Camden",
-        "state": "NJ",
-        "last_refresh": "2026-09-01",
-        "assessor_data_date": "2026-08-15",
-        "usps_data_date": None,
-    }
-
-
-def test_county_dates_accepts_legacy_bare_collection():
-    result = freshness.county_dates(COLLECTION, "/us/nj/camden")
-    assert result["path"] == "/us/nj/camden" and result["last_refresh"] == "2026-09-01"
+@pytest.mark.parametrize(
+    "document", [VERSE, COLLECTION, COLLECTION["features"][0]], ids=["wrapped", "bare", "feature"]
+)
+def test_county_dates_reports_dates_only(document):
+    assert freshness.county_dates(document, "/us/nj/camden/haddonfield/123") == CAMDEN_DATES
 
 
 def test_county_dates_wrapped_without_features_is_not_found():
@@ -90,13 +89,7 @@ def test_county_dates_resolves_real_wrapped_sample():
         }
     }
     result = freshness.county_dates(real, "/us/nj/camden/x/1")
-    assert result["county"] == "Camden" and result["last_refresh"] == "2026-08-19"
-
-
-def test_county_dates_accepts_single_feature():
-    result = freshness.county_dates(COLLECTION["features"][0], "/us/nj/camden")
-    assert result["path"] == "/us/nj/camden"
-    assert result["county"] == "Camden" and result["last_refresh"] == "2026-09-01"
+    assert result == {**CAMDEN_DATES, "last_refresh": "2026-08-19", "assessor_data_date": None}
 
 
 def test_county_dates_non_string_values_become_none():
@@ -384,8 +377,7 @@ def test_helper_cli_county(tmp_path, capsys):
     verse.write_text(json.dumps(VERSE))
     assert freshness.main(["county", str(verse), "--path", "/us/nj/camden/x/1"]) == 0
     captured = capsys.readouterr()
-    assert json.loads(captured.out) == freshness.county_dates(VERSE, "/us/nj/camden")
-    assert json.loads(captured.out)["state"] == "NJ" and captured.err == ""
+    assert json.loads(captured.out) == CAMDEN_DATES and captured.err == ""
 
 
 def test_helper_cli_errors(tmp_path, capsys):
@@ -431,7 +423,7 @@ def test_helper_cli_main_guard(tmp_path):
         text=True,
     )
     assert result.returncode == 0 and result.stderr == ""
-    assert json.loads(result.stdout) == freshness.county_dates(VERSE, "/us/nj/camden")
+    assert json.loads(result.stdout) == CAMDEN_DATES
 
 
 def test_cache_base_url_round_trip_and_mismatch(tmp_path):
@@ -442,21 +434,20 @@ def test_cache_base_url_round_trip_and_mismatch(tmp_path):
     assert freshness.read_cache(cache) == ("2026-11-19T00:00:00Z", VERSE)
 
 
-def test_is_stale():
-    from datetime import datetime, timezone
-
+def test_cache_expires_only_after_the_maximum_age():
     now = datetime(2026, 11, 19, tzinfo=timezone.utc)
-    assert not freshness.is_stale("2026-10-25T00:00:00Z", 30, now)
-    assert freshness.is_stale("2026-10-19T00:00:00Z", 30, now)
+    assert not freshness.is_stale("2026-10-20T00:00:00Z", 30, now)
+    assert freshness.is_stale("2026-10-19T23:59:59Z", 30, now)
+    assert not freshness.is_stale("2026-11-18T07:00:00-05:00", 0.5, now)
+    assert freshness.is_stale("2026-11-18T06:59:59-05:00", 0.5, now)
     assert freshness.is_stale("garbage", 30, now)
     assert not freshness.is_stale("2026-10-19T00:00:00Z", 60, now)
-    assert freshness.is_stale("2026-10-19T00:00:00", 30, now) is True  # naive treated as UTC
+    assert not freshness.is_stale("2026-10-20T00:00:00", 30, now)  # naive treated as UTC
+    assert freshness.is_stale("2026-10-19T23:59:59", 30, now)
 
 
 @pytest.mark.parametrize("age", [float("inf"), float("nan"), 1e18, -1e18])
 def test_is_stale_rejects_unusable_max_age(age):
-    from datetime import datetime, timezone
-
     now = datetime(2026, 11, 19, tzinfo=timezone.utc)
     with pytest.raises(ValueError, match="max_age_days"):
         freshness.is_stale("2026-10-19T00:00:00Z", age, now)
@@ -493,12 +484,10 @@ def test_cache_normalises_trailing_slash_in_base_url(tmp_path):
 
 
 def test_future_retrieved_at_is_stale():
-    from datetime import datetime, timezone
-
     now = datetime(2026, 11, 1, tzinfo=timezone.utc)
     assert freshness.is_stale("2999-01-01T00:00:00Z", 30, now)
-    assert freshness.is_stale("2026-11-01T00:10:00Z", 30, now)
-    assert not freshness.is_stale("2026-11-01T00:02:00Z", 30, now)  # small clock skew
+    assert freshness.is_stale("2026-11-01T00:05:01Z", 30, now)
+    assert not freshness.is_stale("2026-11-01T00:05:00Z", 30, now)
 
 
 def test_read_cache_treats_deeply_nested_json_as_corrupt(tmp_path):

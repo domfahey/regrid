@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -28,6 +29,7 @@ COLLECTION = {
 }
 # The real /verse body wraps the collection under a top-level "verse" key.
 VERSE = {"verse": COLLECTION}
+DEFAULT_BASE = "https://app.regrid.com/api/v2"
 
 
 def _install(monkeypatch, handler):
@@ -60,26 +62,20 @@ def test_freshness_caches_and_reuses(tmp_path, verse_server, capsys, monkeypatch
     assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
     first = capsys.readouterr()
     out = json.loads(first.out)
-    assert "requests made: 1" in first.err and out["cache"] == "miss"
+    assert first.err == "regrid: requests made: 1\n" and out["cache"] == "miss"
     assert out["last_refresh"] == "2026-09-01" and out["verse_retrieved_at"]
+    assert json.loads(cache.read_bytes()) == {
+        "base_url": DEFAULT_BASE,
+        "retrieved_at": out["verse_retrieved_at"],
+        "response": VERSE,
+    }
     assert verse_server[0].url.path == "/api/v2/verse"
     assert dict(verse_server[0].url.params)["return_geometry"] == "false"
     assert cli.main(["freshness", "--path", "/us/nj/camden/x/1", "--cache", str(cache)]) == 0
     second = capsys.readouterr()
     assert "requests made: 0" in second.err and len(verse_server) == 1
-    assert json.loads(second.out)["cache"] == "hit"
+    assert json.loads(second.out) == {**out, "cache": "hit"}
     assert "secret" not in cache.read_text()
-
-
-def test_refresh_forces_request(tmp_path, verse_server, capsys):
-    cache = tmp_path / "verse.json"
-    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
-    assert cli.main(args) == 0
-    first = json.loads(capsys.readouterr().out)
-    assert cli.main([*args, "--refresh"]) == 0
-    second = json.loads(capsys.readouterr().out)
-    assert len(verse_server) == 2
-    assert first["cache"] == "miss" and second["cache"] == "miss"
 
 
 @pytest.mark.parametrize(
@@ -130,15 +126,16 @@ def test_unknown_county_exits_1_without_retry(tmp_path, verse_server, capsys):
     assert "requests made: 0" in err and "use --refresh" in err
 
 
-def test_bad_path_makes_no_request(tmp_path, verse_server, capsys):
-    assert cli.main(["freshness", "--path", "/ca/on/x", "--cache", str(tmp_path / "v.json")]) == 1
-    assert verse_server == [] and "requests made: 0" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("path", ["/us/ / ", "/us/nj/   ", "/us/\t/camden"])
-def test_whitespace_path_makes_no_request(tmp_path, verse_server, capsys, path):
-    assert cli.main(["freshness", "--path", path, "--cache", str(tmp_path / "v.json")]) == 1
-    assert verse_server == [] and "requests made: 0" in capsys.readouterr().err
+@pytest.mark.parametrize("path", ["/ca/on/x", "/us/ / ", "/us/nj/   ", "/us/\t/camden"])
+def test_bad_path_makes_no_request_or_cache(tmp_path, verse_server, capsys, path):
+    cache = tmp_path / "v.json"
+    assert cli.main(["freshness", "--path", path, "--cache", str(cache)]) == 1
+    captured = capsys.readouterr()
+    assert verse_server == [] and captured.out == "" and not cache.exists()
+    assert captured.err.splitlines() == [
+        "regrid: requests made: 0",
+        "regrid: Expected a US path with state and county, e.g. /us/nj/camden",
+    ]
 
 
 def test_api_error_reports_count(tmp_path, monkeypatch, capsys):
@@ -233,12 +230,16 @@ def test_cache_changed_while_staging_refresh_is_protected(
     assert cache.read_text() == "unrelated" and list(tmp_path.iterdir()) == [cache]
 
 
-def test_default_cache_still_self_heals(tmp_path, verse_server, monkeypatch, capsys):
+@pytest.mark.parametrize("corrupt", [False, True], ids=["missing", "corrupt"])
+def test_default_cache_uses_environment_and_self_heals(
+    tmp_path, verse_server, monkeypatch, capsys, corrupt
+):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     cache = tmp_path / "regrid" / "verse.json"
-    cache.parent.mkdir()
-    cache.write_text("garbage")
+    if corrupt:
+        cache.parent.mkdir()
+        cache.write_text("garbage")
     assert cli.main(["freshness", "--path", "/us/nj/camden"]) == 0
     assert freshness.read_cache(cache)[1] == VERSE and len(verse_server) == 1
     assert capsys.readouterr().err == "regrid: requests made: 1\n"
@@ -283,15 +284,6 @@ def test_malformed_first_response_is_never_cached(tmp_path, monkeypatch, capsys)
     assert "secret" not in capsys.readouterr().err
 
 
-def test_default_cache_location_from_environment(tmp_path, verse_server, monkeypatch, capsys):
-    # The default directory comes from LOCALAPPDATA on Windows and XDG_CACHE_HOME elsewhere.
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    assert cli.main(["freshness", "--path", "/us/nj/camden"]) == 0
-    capsys.readouterr()
-    assert (tmp_path / "regrid" / "verse.json").exists()
-
-
 @pytest.mark.parametrize("nested", [False, True], ids=["blocked-parent", "blocked-ancestor"])
 def test_unwritable_cache_keeps_result(tmp_path, verse_server, capsys, nested):
     blocker = tmp_path / "file"
@@ -334,48 +326,78 @@ def test_freshness_keeps_result_when_cache_cannot_be_serialized(tmp_path, monkey
     assert not cache.exists() and list(tmp_path.iterdir()) == []
 
 
-DEFAULT_BASE = "https://app.regrid.com/api/v2"
-
-
 def _aged(days):
     when = datetime.now(timezone.utc) - timedelta(days=days)
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def test_cache_stores_base_url(tmp_path, verse_server, capsys):
+@pytest.mark.parametrize(
+    ("age", "options"),
+    [
+        (29, []),
+        (40, ["--max-age-days", "60"]),
+        (0.25, ["--max-age-days", "0.5"]),
+        (365, ["--max-age-days", "36500"]),
+    ],
+    ids=["default", "extended", "fractional", "maximum"],
+)
+def test_fresh_cache_hits_without_token_or_rewrite(
+    tmp_path, verse_server, monkeypatch, capsys, age, options
+):
+    monkeypatch.delenv("REGRID_TOKEN")
     cache = tmp_path / "verse.json"
-    assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
-    assert json.loads(cache.read_text())["base_url"] == DEFAULT_BASE
-
-
-def test_old_cache_is_refetched_and_reported(tmp_path, verse_server, capsys):
-    cache = tmp_path / "verse.json"
-    freshness.write_cache(cache, _aged(40), VERSE, DEFAULT_BASE)
-    assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
-    captured = capsys.readouterr()
-    assert len(verse_server) == 1 and "requests made: 1" in captured.err
-    assert "older than 30 days" in captured.err
-    out = json.loads(captured.out)
-    assert out["cache"] == "miss" and out["verse_retrieved_at"] != _aged(40)
-
-
-def test_max_age_days_extends_cache_lifetime(tmp_path, verse_server, capsys):
-    cache = tmp_path / "verse.json"
-    freshness.write_cache(cache, _aged(40), VERSE, DEFAULT_BASE)
+    stamp = _aged(age)
+    # Different formatting exposes a rewrite even when the cached values do not change.
+    document = {"retrieved_at": stamp, "base_url": DEFAULT_BASE, "response": VERSE}
+    original = json.dumps(document, indent=2).encode("utf-8")
+    cache.write_bytes(original)
     args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
-    assert cli.main([*args, "--max-age-days", "60"]) == 0
+    assert cli.main([*args, *options]) == 0
     captured = capsys.readouterr()
-    assert verse_server == [] and json.loads(captured.out)["cache"] == "hit"
-    assert "requests made: 0" in captured.err
-    assert cli.main([*args, "--max-age-days", "10"]) == 0
-    assert len(verse_server) == 1
+    out = json.loads(captured.out)
+    assert out["cache"] == "hit" and out["verse_retrieved_at"] == stamp
+    assert out["last_refresh"] == "2026-09-01"
+    assert captured.err == "regrid: requests made: 0\n" and verse_server == []
+    assert cache.read_bytes() == original
 
 
-def test_recent_cache_is_a_hit(tmp_path, verse_server, capsys):
+@pytest.mark.parametrize(
+    ("age", "options", "stale_limit"),
+    [
+        (1, ["--refresh"], None),
+        (40, [], "30"),
+        (15, ["--max-age-days", "10"], "10"),
+        (0.75, ["--max-age-days", "0.5"], "0.5"),
+        (1, ["--max-age-days", "0"], "0"),
+    ],
+    ids=["forced", "default", "shortened", "fractional", "zero"],
+)
+def test_refetch_replaces_dates_for_next_lookup(
+    tmp_path, verse_server, capsys, age, options, stale_limit
+):
     cache = tmp_path / "verse.json"
-    freshness.write_cache(cache, _aged(29), VERSE, DEFAULT_BASE)
-    assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
-    assert verse_server == [] and json.loads(capsys.readouterr().out)["cache"] == "hit"
+    old = deepcopy(VERSE)
+    old["verse"]["features"][0]["properties"]["last_refresh"] = "2025-01-01"
+    stamp = _aged(age)
+    freshness.write_cache(cache, stamp, old, DEFAULT_BASE)
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+    assert cli.main([*args, *options]) == 0
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert out["cache"] == "miss" and out["last_refresh"] == "2026-09-01"
+    assert out["verse_retrieved_at"] != stamp and len(verse_server) == 1
+    warning = (
+        f"regrid: cached verse is older than {stale_limit} days; refetching\n"
+        if stale_limit is not None
+        else ""
+    )
+    assert captured.err == warning + "regrid: requests made: 1\n"
+    assert freshness.read_cache(cache, DEFAULT_BASE) == (out["verse_retrieved_at"], VERSE)
+
+    assert cli.main(args) == 0
+    hit = capsys.readouterr()
+    assert json.loads(hit.out) == {**out, "cache": "hit"}
+    assert hit.err == "regrid: requests made: 0\n" and len(verse_server) == 1
 
 
 def test_unparseable_timestamp_is_refetched(tmp_path, verse_server, capsys):
@@ -415,16 +437,6 @@ def test_max_age_days_rejects_unsafe_values(tmp_path, verse_server, capsys, valu
     assert verse_server == [] and captured.out == ""
     assert "--max-age-days" in captured.err and "secret" not in captured.err
     assert json.loads(cache.read_text())["retrieved_at"] == stamp
-
-
-@pytest.mark.parametrize("value", ["0", "36500", "0.5"])
-def test_max_age_days_accepts_bounds(tmp_path, verse_server, capsys, value):
-    cache = tmp_path / "verse.json"
-    argv = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache), "--max-age-days", value]
-    assert cli.main(argv) == 0
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["last_refresh"] == "2026-09-01"
-    assert len(verse_server) == 1 and "requests made: 1" in captured.err
 
 
 def test_trailing_slash_base_url_shares_cache(tmp_path, verse_server, capsys):

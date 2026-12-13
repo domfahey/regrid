@@ -84,13 +84,21 @@ def test_resume_skips_success_and_pending_without_resetting_budget(tmp_path):
 
 def test_supplied_evidence_and_duplicate_input_reuse_need_no_attempt():
     doc = workflow.new_workflow("supplied", [request(), request()], 1, 1)
-    doc = workflow.set_result(doc, success(doc["results"][0]))
-    doc = workflow.reuse_result(doc, "input-000001", "input-000002")
-    assert workflow.pending_input_ids(doc) == []
-    assert doc["attempts"] == []
-    assert doc["budget"]["attempted_requests"] == 0
-    assert doc["results"][1]["candidates"] == doc["results"][0]["candidates"]
-    assert doc["results"][1]["input_id"] == "input-000002"
+    original = deepcopy(doc)
+    source = success(doc["results"][0])
+    source["missing_fields"] = ["sale_price"]
+    source["notes"] = ["Supplied by caller"]
+    doc = workflow.set_result(doc, source)
+    reused = workflow.reuse_result(doc, "input-000001", "input-000002")
+    assert workflow.pending_input_ids(reused) == []
+    assert reused == {
+        **original,
+        "results": [source, {**source, "input_id": "input-000002"}],
+    }
+    # Updating a duplicate must not retroactively edit the original observation.
+    reused["results"][1]["candidates"][0]["facts"]["recorded_owner"] = "Corrected LLC"
+    assert reused["results"][0] == source
+    assert doc == {**original, "results": [source, original["results"][1]]}
 
 
 def test_reuse_rejects_different_requested_property():
@@ -106,8 +114,9 @@ def test_checkpoint_requires_request_and_never_overwrites_implicitly(tmp_path):
     assert not path.exists()
     workflow.save_checkpoint(state(), path, requested=True)
     original = path.read_bytes()
+    changed = workflow.reserve_attempt(state(), ["input-000002"], 1)
     with pytest.raises(FileExistsError):
-        workflow.save_checkpoint(state(), path, requested=True)
+        workflow.save_checkpoint(changed, path, requested=True)
     assert path.read_bytes() == original
     assert list(tmp_path.iterdir()) == [path]
 
@@ -208,7 +217,10 @@ def test_conflicting_evidence_cannot_be_silently_discarded():
         workflow.set_result(doc, conflicting)
     conflicting["candidates"].extend(doc["results"][0]["candidates"])
     retained = workflow.set_result(doc, conflicting)
-    assert len(retained["results"][0]["candidates"]) == 2
+    assert [
+        (item["provenance"]["evidence_id"], item["facts"]["recorded_owner"])
+        for item in retained["results"][0]["candidates"]
+    ] == [("e-2", "Another LLC"), ("e-1", "Example LLC")]
 
 
 def test_authorized_retry_preserves_old_attempt_and_respects_shared_budget():
@@ -295,14 +307,28 @@ def test_extracted_standalone_helper_validates_and_resumes_checkpoint(tmp_path):
     assert json.loads(destination.read_text(encoding="utf-8")) == doc
 
 
-def test_generated_attempt_id_does_not_collide_with_caller_ledger_ids():
-    doc = workflow.reserve_attempt(state(), ["input-000001"], 1)
+def test_batch_reservations_keep_caller_ids_and_settle_out_of_order():
+    doc = workflow.new_workflow("batch", [request(), request("B"), request("C")], 2, 4)
+    inputs = ["input-000001", "input-000003"]
+    doc = workflow.reserve_attempt(doc, inputs, 3)
     doc["attempts"][0]["attempt_id"] = "attempt-000002"
-    next_doc = workflow.reserve_attempt(doc, ["input-000002"], 1)
-    assert [attempt["attempt_id"] for attempt in next_doc["attempts"]] == [
-        "attempt-000002",
-        "attempt-000003",
+    inputs[:] = ["input-000002"]
+    assert workflow.pending_input_ids(doc) == ["input-000002"]
+    reserved = workflow.reserve_attempt(doc, inputs, 1)
+    assert [(a["attempt_id"], a["input_ids"]) for a in reserved["attempts"]] == [
+        ("attempt-000002", ["input-000001", "input-000003"]),
+        ("attempt-000003", ["input-000002"]),
     ]
+    partial = workflow.complete_attempt(reserved, "attempt-000003", "error", 0)
+    assert partial["budget"]["uncertain_records"] == 3
+    settled = workflow.complete_attempt(partial, "attempt-000002", "success", 2)
+    assert settled["attempts"] == [
+        {**reserved["attempts"][0], "state": "success", "returned_records": 2},
+        {**reserved["attempts"][1], "state": "error", "returned_records": 0},
+    ]
+    assert settled["budget"]["returned_records"] == 2
+    assert settled["budget"]["uncertain_records"] == 0
+    assert workflow.pending_input_ids(settled) == []
 
 
 @pytest.mark.parametrize("across_rows", [False, True])
@@ -334,8 +360,7 @@ def test_one_response_id_can_cover_distinct_parcels_and_repeat_identical_observa
     doc = workflow.set_result(doc, row)
     doc = workflow.reuse_result(doc, "input-000001", "input-000002")
     workflow.validate(doc)
-    assert doc["results"][0]["candidates"] == doc["results"][1]["candidates"]
-    assert len(doc["results"][0]["candidates"]) == 2
+    assert doc["results"] == [row, {**row, "input_id": "input-000002"}]
 
 
 def run_cli(monkeypatch, capsys, *args):
@@ -739,7 +764,10 @@ def test_json_compatible_edge_types_accepted_and_saved(tmp_path):
     dest = tmp_path / "edge.json"
     workflow.save_checkpoint(doc, dest, requested=True)
     loaded = workflow.load_checkpoint(dest)
-    assert loaded["results"][0]["candidates"][0]["facts"]["tuple_val"] == ["a", [1, True, None]]
+    facts = loaded["results"][0]["candidates"][0]["facts"]
+    assert facts == {"tuple_val": ["a", [1, True, None]], "enum_val": 1, "float_sub": 2.5}
+    assert type(facts["enum_val"]) is int
+    assert facts["tuple_val"][1][1] is True
 
 
 def test_save_checkpoint_dumps_once(tmp_path, monkeypatch):

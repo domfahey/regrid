@@ -32,10 +32,28 @@ def test_feature_suite_has_the_eight_scenarios():
     assert all(case["us_only"] is True for case in cases)
 
 
-def test_all_suite_includes_feature_and_unique_ids():
-    ids = [case["id"] for case in run.load_cases("all")]
-    assert CASE_IDS <= set(ids)
-    assert len(ids) == len(set(ids))
+def test_all_suite_preserves_cases_and_rejects_cross_suite_id_collisions(tmp_path, monkeypatch):
+    expected = {
+        case["id"]: case
+        for name in ("cases.json", "composition-cases.json", "feature-cases.json")
+        for case in _load(name)["cases"]
+    }
+    combined = run.load_cases("all")
+    assert len(combined) == len(expected)
+    assert {case["id"]: case for case in combined} == expected
+
+    # A valid feature case and its rubric can still collide with a research case.
+    _copy_all_eval_files(tmp_path)
+    feature = _load("feature-cases.json")
+    rubric = _load("feature-rubric.json")
+    old_id = feature["cases"][0]["id"]
+    shared_id = _load("cases.json")["cases"][0]["id"]
+    feature["cases"][0]["id"] = shared_id
+    rubric["criteria"][shared_id] = rubric["criteria"].pop(old_id)
+    _write(tmp_path, monkeypatch, cases=feature, rubric=rubric)
+    assert run.load_cases("feature") == feature["cases"]
+    with pytest.raises(AssertionError, match="Duplicate case ID across suites"):
+        run.load_cases("all")
 
 
 def test_trigger_cases_cover_every_label():
