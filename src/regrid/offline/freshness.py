@@ -44,6 +44,10 @@ class FreshnessError(ValueError):
     """A diagnostic containing only fixed invariants or a county path."""
 
 
+class CacheConflictError(FileExistsError):
+    """The destination itself is occupied and cannot be replaced."""
+
+
 def county_path(path: str) -> str:
     """Return the first three segments of a US path: /us/<state>/<county>."""
     segments = path.split("/") if isinstance(path, str) else []
@@ -218,7 +222,11 @@ def write_cache(
         if replace and (managed or read_cache(path) is not None):
             os.replace(temp_name, path)
         else:
-            os.link(temp_name, path)
+            try:
+                os.link(temp_name, path)
+            except FileExistsError as exc:
+                # Creating a parent directory can also raise FileExistsError.
+                raise CacheConflictError from exc
     finally:
         with suppress(OSError):
             os.unlink(temp_name)

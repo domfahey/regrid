@@ -377,11 +377,11 @@ def _freshness(args: dict[str, Any], sent: list[int]) -> None:
         state = "miss"
         try:
             if protected:
-                raise FileExistsError
+                raise county_freshness.CacheConflictError
             county_freshness.write_cache(
                 cache_path, retrieved_at, verse, base_url, replace=replace, managed=managed
             )
-        except FileExistsError:
+        except county_freshness.CacheConflictError:
             print(
                 "regrid: warning: --cache file is not a verse cache; not overwritten",
                 file=sys.stderr,

@@ -248,15 +248,19 @@ def test_default_cache_location_from_environment(tmp_path, verse_server, monkeyp
     assert (tmp_path / "regrid" / "verse.json").exists()
 
 
-def test_unwritable_cache_keeps_result(tmp_path, verse_server, capsys):
+@pytest.mark.parametrize("nested", [False, True], ids=["blocked-parent", "blocked-ancestor"])
+def test_unwritable_cache_keeps_result(tmp_path, verse_server, capsys, nested):
     blocker = tmp_path / "file"
     blocker.write_text("x")
-    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(blocker / "sub" / "v.json")]
+    parent = blocker / "sub" if nested else blocker
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(parent / "v.json")]
     assert cli.main(args) == 0
     captured = capsys.readouterr()
+    assert blocker.read_text() == "x" and len(verse_server) == 1
     assert json.loads(captured.out)["cache"] == "miss"
     assert "requests made: 1" in captured.err
     assert "regrid: warning: verse cache not saved" in captured.err
+    assert "not a verse cache" not in captured.err
     assert str(tmp_path) not in captured.err
 
 
