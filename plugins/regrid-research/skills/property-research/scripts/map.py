@@ -18,7 +18,9 @@ import re
 import secrets
 import sys
 import unicodedata
+from collections import deque
 from collections.abc import Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -192,17 +194,20 @@ def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]
         if outer_area < MIN_RING_AREA_M2:
             warnings.append(DEGENERATE)
             continue
-        solid: list[Any] = []
-        hole_areas: list[float] = []
+        rings = [outer]
+        ring_areas = [outer_area]
         for hole in holes:
             hole_area = _ring_area_m2(hole)
             if hole_area >= MIN_RING_AREA_M2:
-                solid.append(hole)
-                hole_areas.append(hole_area)
+                rings.append(hole)
+                ring_areas.append(hole_area)
             else:
                 warnings.append(DEGENERATE)
-        kept.append([outer, *solid])
-        polygon_areas.append(outer_area - sum(hole_areas))
+        net_area = _polygon_area_m2(rings, ring_areas=ring_areas)
+        if net_area <= 0:
+            raise MapError("Polygon has nonpositive net area")
+        kept.append(rings)
+        polygon_areas.append(net_area)
     if not kept:
         raise MapError("Polygon ring has zero area")
     area_m2 = sum(polygon_areas)
@@ -216,8 +221,8 @@ def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
     """Validate a geometry and drop degenerate rings; returns (geometry, warnings).
 
     A ring is degenerate when it encloses under 0.01 square metres. Degenerate holes and
-    degenerate member polygons are dropped, each with a warning; the geometry fails with
-    "Polygon ring has zero area" only when no non-degenerate polygon remains.
+    degenerate member polygons are dropped, each with a warning. Raise MapError when a
+    retained polygon has nonpositive net area or no non-degenerate polygon remains.
     """
     pruned, warnings, _ = _prune_geometry_with_area(geometry)
     return pruned, warnings
@@ -229,23 +234,93 @@ def validate_geometry(geometry: object) -> None:
 
 def _wrap(delta: float) -> float:
     """Shortest longitude step, so rings crossing 180 degrees are measured correctly."""
-    if abs(delta) < 180.0:
-        return delta  # exact: wrapping would add rounding error (~0.03 m2) to tiny rings
-    return (delta + 180.0) % 360.0 - 180.0
+    return math.remainder(delta, 360.0)
+
+
+def _collinear_middle(a: list[float], b: list[float], c: list[float]) -> bool:
+    """Whether round-trip decimal coordinates put b exactly on the shortest edge a-c."""
+    ax, cx = _wrap(a[0] - b[0]), _wrap(c[0] - b[0])
+    ay, cy = a[1] - b[1], c[1] - b[1]
+    crosses_seam = abs(a[0] - b[0]) > 180 or abs(c[0] - b[0]) > 180
+    if not crosses_seam:
+        if ax * cx > 0 or ay * cy > 0 or abs(ax - cx) >= 180:
+            return False
+        if (ay == 0 and cy == 0) or (ax == 0 and cx == 0):
+            return True
+        left, right = ax * cy, ay * cx
+        # Bound coordinate conversion, subtraction and product roundoff only to skip
+        # obvious corners. Exact decimal arithmetic below decides whether to collapse.
+        error = 4 * max(math.ulp(value) for point in (a, b, c) for value in point[:2])
+        bound = error * (abs(ax) + abs(ay) + abs(cx) + abs(cy) + 2 * error)
+        bound += 8 * sys.float_info.epsilon * (abs(left) + abs(right))
+        if abs(left - right) > bound:
+            return False
+    exact_ax = (Fraction(str(a[0])) - Fraction(str(b[0])) + 180) % 360 - 180
+    exact_cx = (Fraction(str(c[0])) - Fraction(str(b[0])) + 180) % 360 - 180
+    exact_ay = Fraction(str(a[1])) - Fraction(str(b[1]))
+    exact_cy = Fraction(str(c[1])) - Fraction(str(b[1]))
+    return (
+        exact_ax * exact_cy == exact_ay * exact_cx
+        and exact_ax * exact_cx <= 0
+        and exact_ay * exact_cy <= 0
+        and abs(exact_ax - exact_cx) < 180
+    )
+
+
+def _area_ring(ring: list[list[float]]) -> list[list[float]]:
+    """Remove exact straight-edge subdivisions for measurement, leaving input untouched."""
+    points: list[list[float]] = []
+    for point in ring[:-1]:
+        while len(points) >= 2 and _collinear_middle(points[-2], points[-1], point):
+            points.pop()
+        points.append(point)
+    ends = deque(points)
+    while len(ends) >= 3:
+        if _collinear_middle(ends[-2], ends[-1], ends[0]):
+            ends.pop()
+        elif _collinear_middle(ends[-1], ends[0], ends[1]):
+            ends.popleft()
+        else:
+            break
+    return [*ends, ends[0]]
 
 
 def _ring_area_m2(ring: list[list[float]]) -> float:
-    total = 0.0
-    for (lon1, lat1, *_), (lon2, lat2, *_) in zip(ring, ring[1:]):
-        total += math.radians(_wrap(lon2 - lon1)) * (
-            2 + math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))
-        )
+    # Give the same ring the same area when its starting vertex or winding changes.
+    # Equivalent boundaries also need identical terms when edges have extra vertices.
+    ring = _area_ring(ring)
+    total = math.fsum(
+        math.radians(_wrap(lon2 - lon1))
+        * (2 + (math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))))
+        for (lon1, lat1, *_), (lon2, lat2, *_) in zip(ring, ring[1:])
+    )
     return abs(total) * R * R / 2
 
 
-def _polygon_area_m2(polygon: list[list[list[float]]]) -> float:
-    outer, *holes = polygon
-    return _ring_area_m2(outer) - sum(_ring_area_m2(hole) for hole in holes)
+def _twice_planar_area(ring: list[list[float]]) -> Fraction:
+    """Exact shoelace area in decimal degrees, with shortest longitude steps."""
+    points = ((Fraction(str(p[0])), Fraction(str(p[1]))) for p in ring)
+    x, y = next(points)
+    total = Fraction()
+    for next_x, next_y in points:
+        total += ((next_x - x + 180) % 360 - 180) * (next_y + y)
+        x, y = next_x, next_y
+    return abs(total)
+
+
+def _polygon_area_m2(
+    polygon: list[list[list[float]]], *, ring_areas: list[float] | None = None
+) -> float:
+    if ring_areas is None:
+        ring_areas = [_ring_area_m2(ring) for ring in polygon]
+    area = ring_areas[0] - math.fsum(ring_areas[1:])
+    # Adjacent holes can tile the shell even when their separately rounded spherical
+    # areas leave a sliver. Check the sign exactly without rounding small gaps to zero.
+    if area > 0 and len(polygon) > 2:
+        outer, *holes = polygon
+        if sum(_twice_planar_area(hole) for hole in holes) >= _twice_planar_area(outer):
+            return 0.0
+    return area
 
 
 def geometry_area_sqft(geometry: dict) -> float:
@@ -270,7 +345,10 @@ def area_check(
     elif computed_sqft is not None:
         computed = computed_sqft
     else:
-        computed = geometry_area_sqft(geometry)
+        areas = [_polygon_area_m2(polygon) for polygon in _polygons(geometry)]
+        computed = sum(areas) * SQFT_PER_SQM if all(area > 0 for area in areas) else None
+    if computed is not None and (not math.isfinite(computed) or computed <= 0):
+        computed = None
     if computed is None or recorded is None:
         return {
             "status": "unavailable",
@@ -329,6 +407,23 @@ def _fields(feature: dict) -> dict:
     return fields if isinstance(fields, dict) else {}
 
 
+def _parcel_path(feature: dict, fields: dict) -> Any:
+    """Use the property path when present, otherwise the cataloged field path."""
+    properties = feature.get("properties")
+    path = properties.get("path") if isinstance(properties, dict) else None
+    return path if isinstance(path, str) and path else fields.get("path")
+
+
+def _check_us_paths(feature: dict, *, prefix: str = "") -> None:
+    """Both explicit path locations must respect US scope, including conflicting records."""
+    properties = feature.get("properties")
+    fields = properties.get("fields") if isinstance(properties, dict) else None
+    for source in (properties, fields):
+        path = source.get("path") if isinstance(source, dict) else None
+        if isinstance(path, str) and path and not path.startswith("/us/"):
+            raise MapError(f"{prefix}{OUTSIDE_US}")
+
+
 def feature_uuid(feature: Any) -> str | None:
     """The parcel's ll_uuid: a non-empty ``properties.ll_uuid``, else ``properties.fields.ll_uuid``."""
     properties = feature.get("properties") if isinstance(feature, dict) else None
@@ -360,14 +455,14 @@ def _display_geometry(geometry: dict) -> dict:
     polygons = _polygons(geometry)
     lons = [p[0] for polygon in polygons for ring in polygon for p in ring]
     if max(lons) - min(lons) <= 180:
-        return geometry
+        return {"type": geometry["type"], "coordinates": geometry["coordinates"]}
 
     def shift(position: list[float]) -> list[float]:
         return [position[0] + 360 if position[0] < 0 else position[0], *position[1:]]
 
     shifted = [[[shift(p) for p in ring] for ring in polygon] for polygon in polygons]
     coordinates = shifted if geometry["type"] == "MultiPolygon" else shifted[0]
-    return {**geometry, "coordinates": coordinates}
+    return {"type": geometry["type"], "coordinates": coordinates}
 
 
 def _feature_data(feature: dict, label: str | None, retrieved_at: str | None) -> dict[str, Any]:
@@ -378,7 +473,7 @@ def _feature_data(feature: dict, label: str | None, retrieved_at: str | None) ->
         ["Headline", _text(properties.get("headline"))],
         ["Owner", _text(fields.get("owner"))],
         ["Parcel number", _text(fields.get("parcelnumb"))],
-        ["Path", _text(properties.get("path"))],
+        ["Path", _text(_parcel_path(feature, fields))],
         ["Last refreshed", _text(fields.get("ll_last_refresh"))],
         ["GIS acres", _text(fields.get("ll_gisacre"))],
         ["Retrieved", _text(retrieved_at)],
@@ -406,9 +501,7 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
         raise MapError("Neighbour is not a parcel feature")
     properties = feature.get("properties")
     properties = properties if isinstance(properties, dict) else {}
-    path = properties.get("path")
-    if isinstance(path, str) and not path.startswith("/us/"):
-        raise MapError(OUTSIDE_US)
+    _check_us_paths(feature)
     geometry = feature.get("geometry")
     if geometry is None:
         raise MapError("Neighbour has no boundary")
@@ -420,6 +513,7 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
             ["Address", _text(properties.get("headline"))],
             ["Owner", _text(fields.get("owner"))],
             ["Parcel number", _text(fields.get("parcelnumb"))],
+            ["Path", _text(_parcel_path(feature, fields))],
         ],
         "geometry": _display_geometry(geometry),
     }
@@ -685,10 +779,7 @@ def _check_and_prune_with_area(
     feature: dict, *, label: str | None = None
 ) -> tuple[dict, list[str], float | None]:
     prefix = f"{label}: " if label else ""
-    properties = feature.get("properties")
-    path = properties.get("path") if isinstance(properties, dict) else None
-    if isinstance(path, str) and not path.startswith("/us/"):
-        raise MapError(f"{prefix}{OUTSIDE_US}")
+    _check_us_paths(feature, prefix=prefix)
     if "geometry" not in feature:
         raise MapError(f"{prefix}response omits geometry; it was requested without boundaries")
     geometry = feature["geometry"]
@@ -833,6 +924,8 @@ def _csv_cell(value: object) -> str:
 
 def _core_value(feature: dict, name: str, fields: dict | None = None) -> Any:
     resolved_fields = _fields(feature) if fields is None else fields
+    if name == "path":
+        return _parcel_path(feature, resolved_fields)
     if name == "ll_uuid":
         properties = feature.get("properties")
         empty = None
@@ -883,10 +976,7 @@ def export(
         if not isinstance(feature, dict):
             raise MapError("Expected a Regrid parcel response with parcels.features")
         name = f"Feature {number}"
-        properties = feature.get("properties")
-        path = properties.get("path") if isinstance(properties, dict) else None
-        if isinstance(path, str) and not path.startswith("/us/"):
-            raise MapError(f"{name}: {OUTSIDE_US}")
+        _check_us_paths(feature, prefix=f"{name}: ")
         if geojson_path is not None and "geometry" not in feature:
             raise MapError(f"{name}: response omits geometry; it was requested without boundaries")
         if feature.get("geometry") is not None:

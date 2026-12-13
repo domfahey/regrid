@@ -359,15 +359,33 @@ def _freshness(args: dict[str, Any], sent: list[int]) -> None:
     if cached is not None:
         (retrieved_at, verse), state = cached, "hit"
     else:
+        # Only the managed default may replace a corrupt file. A new explicit path
+        # must still be absent at publication, even if the request takes a while.
+        managed = args["cache"] is None
+        replace = managed or os.path.lexists(cache_path)
+        protected = (
+            not managed and replace and not county_freshness.is_replaceable_cache(cache_path)
+        )
         with _client(args) as client:
             try:
                 verse = client.verse(return_geometry=False)
             finally:
                 sent.append(client.request_count)
+        if not county_freshness.is_verse_response(verse):
+            raise ValueError("Invalid verse response")
         retrieved_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         state = "miss"
         try:
-            county_freshness.write_cache(cache_path, retrieved_at, verse, base_url)
+            if protected:
+                raise county_freshness.CacheConflictError
+            county_freshness.write_cache(
+                cache_path, retrieved_at, verse, base_url, replace=replace, managed=managed
+            )
+        except county_freshness.CacheConflictError:
+            print(
+                "regrid: warning: --cache file is not a verse cache; not overwritten",
+                file=sys.stderr,
+            )
         except (OSError, ValueError, RecursionError):
             print("regrid: warning: verse cache not saved", file=sys.stderr)
     try:

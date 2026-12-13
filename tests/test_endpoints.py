@@ -244,6 +244,15 @@ def test_specific_invalid_requests_name_the_problem_before_transport(
     assert not requests
 
 
+def test_invalid_uuid_does_not_retain_input_context(recording_client):
+    client, requests = recording_client
+    # 32 non-hex characters reach UUID's integer parser, which echoes the rejected value.
+    with pytest.raises(ValueError, match="^ll_uuid must be a valid UUID$") as excinfo:
+        client.parcel("z" * 32)
+    assert excinfo.value.__context__ is None and excinfo.value.__cause__ is None
+    assert not requests
+
+
 def test_json_error_does_not_retain_input_context(recording_client):
     client, _ = recording_client
     with pytest.raises(ValueError, match="Invalid Regrid JSON request") as excinfo:

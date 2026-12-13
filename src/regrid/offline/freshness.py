@@ -10,12 +10,14 @@ import argparse
 import json
 import math
 import os
+import stat
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, TypeGuard
 
 MAX_AGE_DAYS_LIMIT = 36500
 FUTURE_SKEW = timedelta(minutes=5)
@@ -42,6 +44,10 @@ class FreshnessError(ValueError):
     """A diagnostic containing only fixed invariants or a county path."""
 
 
+class CacheConflictError(FileExistsError):
+    """The destination itself is occupied and cannot be replaced."""
+
+
 def county_path(path: str) -> str:
     """Return the first three segments of a US path: /us/<state>/<county>."""
     segments = path.split("/") if isinstance(path, str) else []
@@ -66,6 +72,35 @@ def _features(verse: object) -> list[object]:
     if isinstance(verse, dict) and isinstance(verse.get("features"), list):
         return verse["features"]
     return [verse]
+
+
+def is_verse_response(verse: object) -> TypeGuard[dict[str, Any]]:
+    """Require a usable county entry, independent of which county was requested."""
+    if not isinstance(verse, dict):
+        return False
+    wrapped = verse.get("verse")
+    if wrapped is not None and not isinstance(wrapped, dict):
+        return False
+    body = wrapped if isinstance(wrapped, dict) else verse
+    if (
+        wrapped is not None
+        or body.get("type") == "FeatureCollection"
+        or body.get("features") is not None
+    ):
+        if body.get("type", "FeatureCollection") != "FeatureCollection" or not isinstance(
+            body.get("features"), list
+        ):
+            return False
+    # Use the same single unwrap as county_dates, including explicit-null optional fields.
+    for feature in _features(verse):
+        if not isinstance(feature, dict) or feature.get("type", "Feature") != "Feature":
+            continue
+        props = feature.get("properties")
+        if isinstance(props, dict) and isinstance(path := props.get("path"), str):
+            with suppress(FreshnessError):
+                if county_path(path) == path:
+                    return True
+    return False
 
 
 def county_dates(verse: dict, path: str) -> dict[str, Any]:
@@ -137,6 +172,25 @@ def is_stale(retrieved_at: str, max_age_days: float, now: datetime | None = None
     return age > limit or age < -FUTURE_SKEW
 
 
+def _open_cache(path: str, flags: int) -> int:
+    # The entry may have changed to a symlink or FIFO since lstat.
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def _cache_version(info: os.stat_result) -> tuple[int, ...]:
+    # Reading may update atime. A rewrite can keep both the inode and the size.
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _read_regular(path: Path, expected: os.stat_result, limit: int = -1) -> str | None:
+    if not stat.S_ISREG(expected.st_mode):
+        return None
+    with open(path, encoding="utf-8", opener=_open_cache) as stream:
+        if not os.path.samestat(expected, os.fstat(stream.fileno())):
+            return None
+        return stream.read(limit)
+
+
 def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict] | None:
     """Return ``(retrieved_at, response)`` or None if the cache is absent or unusable.
 
@@ -144,37 +198,106 @@ def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict] | No
     (or no) base URL is a miss.
     """
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        path = Path(path)
+        before = path.lstat()
+        raw = _read_regular(path, before)
+        if raw is None:
+            return None
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return None
+        retrieved_at, response = data.get("retrieved_at"), data.get("response")
+        if not isinstance(retrieved_at, str) or not is_verse_response(response):
+            return None
+        if base_url is not None and data.get("base_url") != base_url.rstrip("/"):
+            return None
+        # The decoded document must still describe the file at this path.
+        if _cache_version(before) != _cache_version(path.lstat()):
+            return None
     except (OSError, ValueError, RecursionError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    retrieved_at, response = data.get("retrieved_at"), data.get("response")
-    if not isinstance(retrieved_at, str) or not isinstance(response, dict):
-        return None
-    if base_url is not None and data.get("base_url") != base_url.rstrip("/"):
         return None
     return retrieved_at, response
 
 
-def write_cache(path: Path, retrieved_at: str, response: dict, base_url: str | None = None) -> None:
-    """Atomically write the cache; the directory is created private where supported."""
+def is_replaceable_cache(path: Path) -> bool:
+    """Allow an absent path or an existing verse cache, regardless of host or age."""
+    return not os.path.lexists(path) or read_cache(path) is not None
+
+
+def _discard_partial(path: Path, created: os.stat_result, body: str) -> None:
+    """Clean up a failed exclusive write only if the file still holds our bytes."""
+    with suppress(OSError, UnicodeError):
+        current = path.lstat()
+        if not os.path.samestat(created, current):
+            return
+        partial = _read_regular(path, current, len(body) + 1)
+        if partial is not None and body.startswith(partial):
+            if _cache_version(current) == _cache_version(path.lstat()):
+                path.unlink()
+
+
+def _publish_new(path: Path, staged: str, body: str) -> None:
+    """Create a cache without replacing any entry that appeared during the request."""
+    try:
+        os.link(staged, path)
+        return
+    except FileExistsError:
+        raise
+    except OSError:
+        if os.name == "nt":
+            # Unlike POSIX rename, Windows rename refuses an existing destination.
+            os.rename(staged, path)
+            return
+
+    # No hard links. Exclusive creation keeps no-clobber semantics, though another
+    # reader can see incomplete JSON until close and treat it as a cache miss.
+    created = None
+    try:
+        with open(path, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as stream:
+            created = os.fstat(stream.fileno())
+            stream.write(body)
+    except BaseException:
+        if created is not None:
+            _discard_partial(path, created, body)
+        raise
+
+
+def write_cache(
+    path: Path,
+    retrieved_at: str,
+    response: dict,
+    base_url: str | None = None,
+    *,
+    replace: bool = True,
+    managed: bool = False,
+) -> None:
+    """Publish a staged cache. Only the managed default may replace a corrupt cache.
+
+    Pass replace=False for an explicit path that was absent before the request.
+    """
+    if not is_verse_response(response):
+        raise FreshnessError("Invalid verse response")
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     base_url = base_url.rstrip("/") if base_url is not None else None
     document = {"retrieved_at": retrieved_at, "base_url": base_url, "response": response}
-    body = json.dumps(document, allow_nan=False)
+    body = json.dumps(document, allow_nan=False) + "\n"
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".verse-", suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as temp:
-            temp.write(body + "\n")
-        os.replace(temp_name, path)
-    except BaseException:
-        try:
+            temp.write(body)
+        # Recheck ownership after staging, just before replacing an existing cache.
+        if replace and (managed or read_cache(path) is not None):
+            os.replace(temp_name, path)
+        else:
+            try:
+                _publish_new(path, temp_name, body)
+            except FileExistsError as exc:
+                # Creating a parent directory can also raise FileExistsError.
+                raise CacheConflictError from exc
+    finally:
+        with suppress(OSError):
             os.unlink(temp_name)
-        except OSError:
-            pass
-        raise
 
 
 def main(argv: Sequence[str] | None = None) -> int:

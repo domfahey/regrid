@@ -1,5 +1,6 @@
 """Tests for scripts/check_module_coverage.py per-module coverage gate."""
 
+import gc
 import importlib.util
 import subprocess
 import sys
@@ -111,7 +112,9 @@ def test_main_rejects_out_of_range_and_non_finite_thresholds(
 
 
 @pytest.mark.parametrize("content", [b"", b"not-a-sqlite-db"], ids=["empty", "corrupt"])
-def test_main_handles_missing_empty_and_corrupt_data_files(tmp_path, monkeypatch, capsys, content):
+def test_main_handles_missing_empty_and_corrupt_data_files(
+    tmp_path, monkeypatch, capsys, recwarn, content
+):
     monkeypatch.chdir(tmp_path)
     missing = tmp_path / "missing.coverage"
     assert checker.main(["--data-file", str(missing), "--fail-under", "95"]) == 1
@@ -119,8 +122,15 @@ def test_main_handles_missing_empty_and_corrupt_data_files(tmp_path, monkeypatch
 
     bad = tmp_path / "bad.coverage"
     bad.write_bytes(content)
+    gc.collect()
+    recwarn.clear()
     assert checker.main(["--data-file", str(bad), "--fail-under", "95"]) == 1
     assert capsys.readouterr().err.startswith("module-coverage:")
+    # Python 3.13+ reports unclosed SQLite connections when they are collected.
+    gc.collect()
+    assert not [
+        w for w in recwarn if w.category is ResourceWarning and "database" in str(w.message)
+    ]
 
 
 def test_main_defaults_to_95_when_config_omits_fail_under(tmp_path, monkeypatch, capsys):

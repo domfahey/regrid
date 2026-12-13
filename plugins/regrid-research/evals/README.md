@@ -161,9 +161,14 @@ python3 plugins/regrid-research/evals/discovery.py compare \
 Records written by `discovery.py record` retain requested/observed model IDs, CLI
 version, file hashes, read paths, tool inputs and embedded raw trace events (while
 `run_discovery_claude.py` also writes `trace.jsonl` alongside `record.json`).
+Manual recording derives status from the last terminal `result`. A successful result
+means `completed`, an explicit error means `failed`, and an absent or unrecognized
+result means `incomplete`. A supplied manifest status cannot override that evidence.
 Comparison requires the same case, requested model and CLI version. It rejects differing observed model IDs or shared input
-hashes, and marks missing model/input evidence incomplete. It reports observations
-without assigning a quality score.
+hashes, and marks missing model/input evidence or non-completed status incomplete.
+Historical summaries without a status remain supported. Any embedded trace must
+show successful completion. The comparison reports observations without assigning
+a quality score.
 Grade both variants independently against `discovery-rubric.json`; compare semantic
 outcomes and necessary/unnecessary reads. A missing trace, model run, helper
 execution or grade is **not run/not observed**, never a pass. Actual Haiku, Sonnet,

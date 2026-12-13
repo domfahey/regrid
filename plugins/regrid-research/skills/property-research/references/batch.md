@@ -65,9 +65,9 @@ Ledger invariants:
 - Remaining requests: `max_requests - attempted_requests`.
 - Available records: `max_records - returned_records - uncertain_records`.
 
-If the server returns more than `record_limit`, record the actual count, stop further
-retrieval, and report the overshoot; never clamp facts. New authorization may adjust
-limits, never consumption.
+If the server returns more than `record_limit`, record the actual count and report the overshoot.
+The helper blocks further reservations on that checkpoint, including when reconciliation proves
+the overrun and the total still has room. Preserve the recorded consumption.
 
 In `1.1`, reserve diagnostics with
 `reserve_attempt(..., input_ids=[], record_limit=0, kind="diagnostic")` and lookups with
@@ -81,15 +81,15 @@ per-attempt receipt using
 nullable `source_url`. Aggregate usage is insufficient, and parsing alone never
 justifies `evidence_verified=True`. Reconciliation appends a record while keeping the
 original uncertain attempt, replaces the reservation with the proven count, preserves
-request consumption, and never retries or alters input results; stop on overshoot.
+request consumption, and never retries or alters input results.
 
 ## CLI and suggestion requests
 
 Every request needs a reserved attempt, including CLI and suggestion calls. The CLI is
-ledger-unaware: reserve before each command that can make a request, then complete from
-the last stderr line starting `regrid: requests made: N` (`address-map` and `freshness`
-print it before their error line, so match the prefix, not the position); an unreadable
-line leaves the attempt uncertain and is never retried. A cache hit reports 0.
+ledger-unaware. Reserve before dispatch and read the `regrid: requests made: N` line for
+the request count. Match the prefix because `address-map` and `freshness` can print it before
+later diagnostics. Use raw responses or verified per-attempt receipts for the returned count.
+Keep unknown attempts uncertain with their reservations and skip retries. A cache hit reports 0.
 
 - No-record calls (`regrid freshness`, typeahead over CLI or MCP, schema, usage, tiles):
   `reserve_attempt(doc, [], 0, kind="diagnostic")`, then complete with the actual
@@ -106,9 +106,10 @@ requested limit (three pages, three attempts; the CLI prints `regrid: up to K re
 so reserve K attempts). The first page reserves normally; every later page reuses the same
 input ID, so reserve it with `authorized_retry=True`. Each page requests at most the
 remaining count, so the workflow needs K = ceil(N / limit) requests and N records
-remaining. If it cannot cover that, refuse to page and report the shortfall. Paging
-positions are not saved in checkpoints; a resumed open-ended search needs fresh
-authorization before it pages again.
+remaining. Debit every raw row returned, including repeated IDs. If the budget cannot cover
+the search, report the shortfall and stop. The CLI shows merged features, so use raw pages or
+verified per-attempt receipts to settle individual attempts. Paging positions are
+not saved in checkpoints. A resumed open-ended search needs fresh authorization before it pages again.
 
 ## Neighbour requests
 

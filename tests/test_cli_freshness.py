@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -47,7 +49,13 @@ def verse_server(monkeypatch):
     return _install(monkeypatch, lambda request: httpx.Response(200, json=VERSE))
 
 
-def test_freshness_caches_and_reuses(tmp_path, verse_server, capsys):
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_freshness_caches_and_reuses(tmp_path, verse_server, capsys, monkeypatch, hard_links):
+    def unsupported(*args):
+        raise OSError(errno.ENOTSUP, "no hard links")
+
+    if not hard_links:
+        monkeypatch.setattr(os, "link", unsupported)
     cache = tmp_path / "verse.json"
     assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
     first = capsys.readouterr()
@@ -72,6 +80,40 @@ def test_refresh_forces_request(tmp_path, verse_server, capsys):
     second = json.loads(capsys.readouterr().out)
     assert len(verse_server) == 2
     assert first["cache"] == "miss" and second["cache"] == "miss"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {**COLLECTION, "verse": None},
+        {**COLLECTION["features"][0], "features": None},
+    ],
+    ids=["null-wrapper", "null-sibling"],
+)
+def test_bare_responses_with_null_optional_fields_hit_and_refresh(
+    tmp_path, monkeypatch, capsys, response
+):
+    cache = tmp_path / "verse.json"
+    cache.write_text(
+        json.dumps({"retrieved_at": _aged(1), "base_url": DEFAULT_BASE, "response": response})
+    )
+    seen = _install(monkeypatch, lambda request: httpx.Response(200, json=response))
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+
+    for _ in range(2):
+        assert cli.main(args) == 0
+        hit = capsys.readouterr()
+        assert json.loads(hit.out)["cache"] == "hit"
+        assert hit.err == "regrid: requests made: 0\n" and seen == []
+
+    assert cli.main([*args, "--refresh"]) == 0
+    refreshed = capsys.readouterr()
+    result = json.loads(refreshed.out)
+    assert result["cache"] == "miss" and result["last_refresh"] == "2026-09-01"
+    assert refreshed.err == "regrid: requests made: 1\n" and len(seen) == 1
+    assert freshness.read_cache(cache)[1] == response
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["cache"] == "hit" and len(seen) == 1
 
 
 def test_unknown_county_exits_1_without_retry(tmp_path, verse_server, capsys):
@@ -107,11 +149,138 @@ def test_api_error_reports_count(tmp_path, monkeypatch, capsys):
     assert "secret" not in err and not (tmp_path / "v").exists()
 
 
-def test_corrupt_cache_is_refetched(tmp_path, verse_server, capsys):
-    cache = tmp_path / "verse.json"
-    cache.write_text("garbage")
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize(
+    "original",
+    [
+        b"garbage",
+        b"\xff",
+        b'{"parcels": {"features": []}}',
+        b'{"retrieved_at":"today","response":{"parcels":{}}}',
+        b'{"verse":{"features":[]}}',
+    ],
+)
+def test_explicit_cache_never_overwrites_foreign_files(
+    tmp_path, verse_server, capsys, original, refresh
+):
+    cache = tmp_path / "response.json"
+    cache.write_bytes(original)
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+    assert cli.main([*args, "--refresh"] if refresh else args) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["cache"] == "miss" and len(verse_server) == 1
+    assert cache.read_bytes() == original and list(tmp_path.iterdir()) == [cache]
+    assert captured.err.splitlines() == [
+        "regrid: warning: --cache file is not a verse cache; not overwritten",
+        "regrid: requests made: 1",
+    ]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Creating symlinks can require privileges on Windows")
+@pytest.mark.parametrize("dangling", [True, False])
+def test_explicit_cache_neither_follows_nor_replaces_symlinks(
+    tmp_path, verse_server, capsys, dangling
+):
+    cache = tmp_path / "link"
+    target = tmp_path / "target"
+    if not dangling:
+        freshness.write_cache(target, _aged(1), VERSE, DEFAULT_BASE)
+        original = target.read_bytes()
+    cache.symlink_to(target)
     assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
-    assert json.loads(capsys.readouterr().out)["cache"] == "miss" and len(verse_server) == 1
+    captured = capsys.readouterr()
+    assert cache.is_symlink() and len(verse_server) == 1
+    assert not target.exists() if dangling else target.read_bytes() == original
+    assert "not a verse cache; not overwritten" in captured.err
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_cache_path_changed_during_request_is_protected(tmp_path, monkeypatch, capsys, exists):
+    cache = tmp_path / "verse.json"
+    if exists:
+        freshness.write_cache(cache, _aged(1), VERSE, DEFAULT_BASE)
+
+    def replace_during_fetch(request):
+        cache.write_text("unrelated")
+        return httpx.Response(200, json=VERSE)
+
+    seen = _install(monkeypatch, replace_during_fetch)
+    assert (
+        cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache), "--refresh"]) == 0
+    )
+    captured = capsys.readouterr()
+    assert cache.read_text() == "unrelated" and list(tmp_path.iterdir()) == [cache]
+    assert len(seen) == 1 and json.loads(captured.out)["cache"] == "miss"
+    assert "not overwritten" in captured.err
+
+
+def test_cache_changed_while_staging_refresh_is_protected(
+    tmp_path, verse_server, monkeypatch, capsys
+):
+    cache = tmp_path / "verse.json"
+    freshness.write_cache(cache, _aged(1), VERSE, DEFAULT_BASE)
+    mkstemp = freshness.tempfile.mkstemp
+
+    def stage(**kwargs):
+        cache.write_text("unrelated")
+        return mkstemp(**kwargs)
+
+    monkeypatch.setattr(freshness.tempfile, "mkstemp", stage)
+    assert (
+        cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache), "--refresh"]) == 0
+    )
+    assert len(verse_server) == 1 and "not overwritten" in capsys.readouterr().err
+    assert cache.read_text() == "unrelated" and list(tmp_path.iterdir()) == [cache]
+
+
+def test_default_cache_still_self_heals(tmp_path, verse_server, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    cache = tmp_path / "regrid" / "verse.json"
+    cache.parent.mkdir()
+    cache.write_text("garbage")
+    assert cli.main(["freshness", "--path", "/us/nj/camden"]) == 0
+    assert freshness.read_cache(cache)[1] == VERSE and len(verse_server) == 1
+    assert capsys.readouterr().err == "regrid: requests made: 1\n"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"message": "secret"},
+        {"verse": None},
+        {"verse": {"features": "secret"}},
+        {"verse": {"features": [{"properties": None}]}},
+        {"verse": {**COLLECTION, "type": "Feature"}},
+        {"type": "FeatureCollection", "features": [{"properties": {"path": 5}}]},
+        {"verse": {"type": "FeatureCollection", "features": [], "verse": COLLECTION}},
+        {"type": "FeatureCollection", "features": None},
+        {**COLLECTION["features"][0], "features": "secret"},
+    ],
+)
+def test_malformed_successful_refresh_preserves_usable_cache(tmp_path, monkeypatch, capsys, bad):
+    cache = tmp_path / "verse.json"
+    freshness.write_cache(cache, _aged(1), VERSE, DEFAULT_BASE)
+    original = cache.read_bytes()
+    seen = _install(monkeypatch, lambda request: httpx.Response(200, json=bad))
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+    assert cli.main([*args, "--refresh"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "regrid: requests made: 1\nregrid: Invalid verse response\n"
+    assert cache.read_bytes() == original and list(tmp_path.iterdir()) == [cache]
+    assert cli.main(args) == 0 and len(seen) == 1
+    hit = capsys.readouterr()
+    assert json.loads(hit.out)["cache"] == "hit" and "requests made: 0" in hit.err
+
+
+def test_malformed_first_response_is_never_cached(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    seen = _install(monkeypatch, lambda request: httpx.Response(200, json={"error": "secret"}))
+    assert cli.main(["freshness", "--path", "/us/nj/camden"]) == 1
+    assert not (tmp_path / "regrid" / "verse.json").exists() and len(seen) == 1
+    assert "secret" not in capsys.readouterr().err
 
 
 def test_default_cache_location_from_environment(tmp_path, verse_server, monkeypatch, capsys):
@@ -123,15 +292,19 @@ def test_default_cache_location_from_environment(tmp_path, verse_server, monkeyp
     assert (tmp_path / "regrid" / "verse.json").exists()
 
 
-def test_unwritable_cache_keeps_result(tmp_path, verse_server, capsys):
+@pytest.mark.parametrize("nested", [False, True], ids=["blocked-parent", "blocked-ancestor"])
+def test_unwritable_cache_keeps_result(tmp_path, verse_server, capsys, nested):
     blocker = tmp_path / "file"
     blocker.write_text("x")
-    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(blocker / "sub" / "v.json")]
+    parent = blocker / "sub" if nested else blocker
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(parent / "v.json")]
     assert cli.main(args) == 0
     captured = capsys.readouterr()
+    assert blocker.read_text() == "x" and len(verse_server) == 1
     assert json.loads(captured.out)["cache"] == "miss"
     assert "requests made: 1" in captured.err
     assert "regrid: warning: verse cache not saved" in captured.err
+    assert "not a verse cache" not in captured.err
     assert str(tmp_path) not in captured.err
 
 

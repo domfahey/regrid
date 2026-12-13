@@ -57,6 +57,9 @@ python3 "<skill>/scripts/map.py" render RESPONSE.json OUTPUT.html --neighbours N
 
 The CLI equivalent, `regrid address-map ADDRESS OUTPUT.html --neighbours`, makes the
 extra request (counted in its `requests made: N`) and saves `OUTPUT.neighbours.json`.
+Before that request, it checks that the subject has usable coordinates and is
+mappable, including both parcel path locations and boundary validation. An invalid
+subject skips the neighbour request. The saved subject response remains available.
 
 Ledger and budget: follow [batch](batch.md#neighbour-requests); never call when it says
 the budget is short.
@@ -75,6 +78,8 @@ ll_gisacre, ll_gissqft, lat, lon); `--all-fields` appends the rest, sorted. Cell
 start with `=`, `+`, `-`, `@`, tab or CR get a `'` prefix, except plain numbers (`-75.1`
 stays as is). GeoJSON keeps geometry verbatim with the same properties as the CSV (core
 columns; `--all-fields` adds the rest, sorted). Regrid IDs are exported as given. Never paste geometry into chat.
+Maps and both export formats use `properties.path`, falling back to
+`properties.fields.path` when the first lacks a nonempty string.
 
 ## Limits
 
@@ -86,7 +91,15 @@ columns; `--all-fields` adds the rest, sorted). Regrid IDs are exported as given
   and says so. A feature with no `geometry` field at all means boundaries were not
   returned; the helper exits 1. Report that, and re-request with geometry only if the
   user authorizes another request.
-- Parcels whose Regrid path does not start with `/us/` are refused. Coordinates are
-  checked against coarse US boxes that catch corruption but include border areas of
-  Canada and Mexico.
+- Any nonempty path in `properties.path` or `properties.fields.path` must start
+  with `/us/`, even when the other location contains a US path. This applies to
+  subjects, neighbours and exports. Coordinates are checked against coarse US
+  boxes that catch corruption but include border areas of Canada and Mexico.
+- A polygon whose holes leave zero or negative net area is refused, including an
+  invalid member of an otherwise positive-area MultiPolygon. Extra vertices on a
+  straight edge do not change the measured area. Invalid neighbours are skipped
+  with a warning.
+- The page embeds only the checked geometry type and coordinates. Display may drop
+  degenerate rings and shift longitudes across the antimeridian. GeoJSON exports
+  retain the original geometry, including its additional members and coordinates.
 - Keep geometry out of chat; the page is the deliverable.

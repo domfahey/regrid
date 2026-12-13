@@ -136,6 +136,8 @@ class Runner:
         enterprise: bool,
         max_requests: int,
     ):
+        if type(max_requests) is not int or max_requests < 1:
+            raise ValueError("max_requests must be a positive integer")
         self.client = client
         self.bad_client = bad_client
         self.address = address
@@ -298,8 +300,8 @@ class Runner:
             features = _features(payload)
             if not features:
                 raise CheckFailed("no features")
-            match = feature_uuid(features[0]) == subject.ll_uuid
-            return Outcome(f"{len(features)} feature(s)", [f"match: {str(match).lower()}"])
+            match = self._match_note(features[0], subject)
+            return Outcome(f"{len(features)} feature(s)", [f"match: {match}"])
 
         self.step("apn", 1, check)
 
@@ -316,12 +318,17 @@ class Runner:
             features = _features(payload)
             if not features:
                 raise CheckFailed("no features")
-            match = feature_uuid(features[0]) == subject.ll_uuid
-            return Outcome(
-                f"{len(features)} feature(s)", [f"first is subject: {str(match).lower()}"]
-            )
+            match = self._match_note(features[0], subject)
+            return Outcome(f"{len(features)} feature(s)", [f"first is subject: {match}"])
 
         self.step("owner", 1, check)
+
+    @staticmethod
+    def _match_note(feature: dict[str, Any], subject: Subject) -> str:
+        returned_uuid = feature_uuid(feature)
+        if subject.ll_uuid is None or returned_uuid is None:
+            return "unknown"
+        return str(returned_uuid == subject.ll_uuid).lower()
 
     def point_get(self) -> None:
         subject = self.needs("point GET", lat=True, lon=True)

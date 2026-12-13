@@ -305,7 +305,7 @@ def test_middle_failure_is_isolated(capsys):
     assert any(line.startswith("PASS bad token") for line in output)
 
 
-@pytest.mark.parametrize("cap", [3, 8, 12])
+@pytest.mark.parametrize("cap", [1, 3, 8, 12])
 def test_request_cap(cap, capsys):
     server = Server()
     assert run_full(server, max_requests=cap) == 0
@@ -315,6 +315,36 @@ def test_request_cap(cap, capsys):
     assert output[-1] == f"NOTE requests made: {len(server.requests)}"
     if cap >= 8:
         assert any(line.startswith(("PASS final usage")) for line in output)
+
+
+@pytest.mark.parametrize("cap", [0, -1, True, 1.5])
+def test_invalid_request_cap_never_sends_http(cap):
+    server = Server()
+    with pytest.raises(ValueError, match="max_requests"):
+        run_full(server, max_requests=cap)
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("check", ["apn", "owner"])
+@pytest.mark.parametrize("subject_uuid,result_uuid", [(None, None), (None, UUID), (UUID, None)])
+def test_missing_uuid_match_is_unknown(check, subject_uuid, result_uuid, capsys):
+    def respond(request):
+        feature = {"id": 1, "properties": {"ll_uuid": result_uuid}}
+        return httpx.Response(200, json={"parcels": {"features": [feature]}})
+
+    transport = httpx.MockTransport(respond)
+    with (
+        RegridClient(TOKEN, transport=transport) as client,
+        RegridClient(live_full.BAD_TOKEN, transport=transport) as bad,
+    ):
+        runner = live_full.Runner(client, bad, "private-address", False, 30)
+        runner.subject = live_full.Subject(
+            ll_uuid=subject_uuid, parcelnumb="private-apn", county=COUNTY, owner="private-owner"
+        )
+        getattr(runner, check)()
+        assert client.request_count == 1
+    expected = "match: unknown" if check == "apn" else "first is subject: unknown"
+    assert f"NOTE {check}: {expected}" in lines(capsys)
 
 
 @pytest.mark.parametrize("repeat", [True, False])

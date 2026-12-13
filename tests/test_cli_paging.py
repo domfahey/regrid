@@ -316,6 +316,16 @@ def test_page_without_parcels_or_features_is_empty(monkeypatch, capsys, body):
     assert data["parcels"]["features"] == [] and data["complete"] is True
 
 
+def test_later_page_without_parcels_prints_incomplete(monkeypatch, capsys):
+    seen = install_bodies(monkeypatch, [_page([1, 2]), {"status": "ok"}, _page([3, 4])])
+    assert cli.main([*POINT, "--max-records", "6", "--options", '{"limit":2}']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {**_page([1, 2]), "pages": 2, "complete": False}
+    assert len(seen) == 2
+    assert "regrid: paging stopped: page has no parcels" in err
+    assert err.splitlines()[-1] == "regrid: requests made: 2"
+
+
 def fc(ids):
     return {"type": "FeatureCollection", "features": feats(*ids)}
 
@@ -637,10 +647,24 @@ def _page(ids, **extra):
 
 def test_merge_adds_keys_first_seen_on_later_pages(monkeypatch, capsys):
     coll = {"type": "FeatureCollection", "features": [{"id": 9}]}
-    _paged(monkeypatch, _page([1, 2]), _page([2, 3], extras=[1], buildings=coll))
+    first = _page([1, 2], status="first")
+    second = _page(
+        [3],
+        extras=[1],
+        buildings=coll,
+        metadata={"revision": 3},
+        warning="partial",
+        flag=False,
+        explicit_null=None,
+        status="second",
+    )
+    _paged(monkeypatch, first, second)
     assert cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}']) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["extras"] == [1] and data["buildings"]["features"] == [{"id": 9}]
+    assert data["metadata"] == {"revision": 3} and data["warning"] == "partial"
+    assert data["flag"] is False and data["explicit_null"] is None
+    assert data["status"] == "first"
 
 
 def test_merge_shape_mismatch_keeps_first_and_notes_once(monkeypatch, capsys):
@@ -657,7 +681,7 @@ def test_merge_shape_mismatch_keeps_first_and_notes_once(monkeypatch, capsys):
 
 
 def test_string_digit_cursor_is_accepted(monkeypatch, capsys):
-    seen = install(monkeypatch, [feats(1, "10"), feats("11", "12")])
+    seen = install(monkeypatch, [feats(1, "10"), feats("11")])
     assert cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}']) == 0
     data = json.loads(capsys.readouterr().out)
     assert [f["id"] for f in data["parcels"]["features"]] == [1, "10", "11"]
@@ -1006,7 +1030,7 @@ def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
     assert cli.main([*POINT, "--max-records", "20", "--options", '{"limit":5}']) == 0
     data = json.loads(capsys.readouterr().out)
     assert len(data["buildings"]["features"]) == 17
-    assert len(calls) == 40
+    assert len(calls) == 20
 
 
 def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):

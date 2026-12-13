@@ -3,6 +3,7 @@
 import csv
 import importlib.util
 import json
+import math
 import os
 import re
 import stat
@@ -22,6 +23,277 @@ SCRIPT = (
 )
 
 MapError = parcel_map.MapError
+
+
+def _embedded_data(path, name="parcel-data"):
+    page = path.read_text(encoding="utf-8")
+    payload = page.split(f'id="{name}">', 1)[1].split("</script>", 1)[0]
+    return json.loads(payload)
+
+
+@pytest.mark.parametrize("top_path", [None, "", 17])
+@pytest.mark.parametrize("all_fields", [False, True])
+def test_field_path_survives_map_and_exports(tmp_path, top_path, all_fields):
+    parcel_path = "/us/nj/camden/haddonfield/field-only"
+    item = good_feature(path=parcel_path)
+    if top_path is None:
+        del item["properties"]["path"]
+    else:
+        item["properties"]["path"] = top_path
+    response = write_response(tmp_path / "r.json", item)
+    output = tmp_path / "m.html"
+    parcel_map.render(response, output)
+    assert ["Path", parcel_path] in _embedded_data(output)[0]["facts"]
+    csv_path, geo_path = tmp_path / "o.csv", tmp_path / "o.geojson"
+    parcel_map.export(response, csv_path=csv_path, geojson_path=geo_path, all_fields=all_fields)
+    with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+        assert next(csv.DictReader(stream))["path"] == parcel_path
+    assert json.loads(geo_path.read_text())["features"][0]["properties"]["path"] == parcel_path
+
+
+@pytest.mark.parametrize(
+    ("top_path", "field_path"),
+    [
+        (None, "/ca/on/example"),
+        ("", "/ca/on/example"),
+        ("/us/nj/example", "/ca/on/example"),
+        ("/ca/on/example", "/us/nj/example"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["render", "export", "mappable", "neighbour"])
+def test_either_non_us_path_blocks_parcel(tmp_path, top_path, field_path, operation):
+    item = good_feature(path=field_path)
+    if top_path is None:
+        del item["properties"]["path"]
+    else:
+        item["properties"]["path"] = top_path
+    response = write_response(tmp_path / "r.json", item)
+    if operation == "neighbour":
+        subject = good_feature()
+        subject["properties"]["ll_uuid"] = "subject"
+        source = write_response(tmp_path / "subject.json", subject)
+        result = parcel_map.render(source, tmp_path / "m.html", neighbours_path=response)
+        assert result["neighbours"] == 0
+        assert any("outside the United States" in warning for warning in result["warnings"])
+    else:
+        with pytest.raises(MapError, match="outside the United States"):
+            if operation == "render":
+                parcel_map.render(response, tmp_path / "m.html")
+            elif operation == "export":
+                parcel_map.export(response, csv_path=tmp_path / "o.csv")
+            else:
+                parcel_map.check_mappable(item)
+        assert not (tmp_path / "m.html").exists() and not (tmp_path / "o.csv").exists()
+
+
+@pytest.mark.parametrize("neighbour", [False, True])
+@pytest.mark.parametrize("antimeridian", [False, True])
+@pytest.mark.parametrize("pruned", [False, True])
+def test_display_geometry_excludes_unchecked_members(tmp_path, neighbour, antimeridian, pruned):
+    geometry = (
+        _ring([[179.95, 52.0], [-179.95, 52.0], [-179.95, 52.1], [179.95, 52.1]])
+        if antimeridian
+        else square()
+    )
+    geometry.update(features=[{"type": "Feature", "geometry": square(-80.0)}], bbox=[0, 0, 1, 1])
+    if pruned:
+        geometry["coordinates"].append(_sliver(*geometry["coordinates"][0][0]))
+    item = feature(geometry)
+    source = write_response(tmp_path / "r.json", item)
+    output = tmp_path / "m.html"
+    if neighbour:
+        subject = good_feature()
+        subject["properties"]["ll_uuid"] = "subject"
+        source = write_response(tmp_path / "s.json", subject)
+        parcel_map.render(source, output, neighbours_path=tmp_path / "r.json")
+    else:
+        parcel_map.render(source, output)
+    embedded = _embedded_data(output, "neighbour-data" if neighbour else "parcel-data")
+    displayed = embedded[0]["geometry"]
+    assert set(displayed) == {"type", "coordinates"}
+    if antimeridian:
+        assert all(position[0] > 0 for position in displayed["coordinates"][0])
+    parcel_map.export(tmp_path / "r.json", geojson_path=tmp_path / "o.geojson")
+    exported = json.loads((tmp_path / "o.geojson").read_text())["features"][0]["geometry"]
+    assert exported == geometry
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize("larger_hole", [False, True])
+def test_nonpositive_polygon_net_area_never_compares(tmp_path, multi, larger_hole):
+    geometry = square()
+    hole = square(size=0.002)["coordinates"][0] if larger_hole else geometry["coordinates"][0]
+    geometry["coordinates"].append(hole)
+    if multi:
+        geometry = {
+            "type": "MultiPolygon",
+            "coordinates": [geometry["coordinates"], square(size=0.003)["coordinates"]],
+        }
+    item = feature(geometry, ll_gissqft=500)
+    check = parcel_map.area_check(item)
+    assert check["status"] == "unavailable" and check["ratio"] is None
+    source = write_response(tmp_path / "r.json", item)
+    with pytest.raises(MapError, match="nonpositive net area"):
+        parcel_map.render(source, tmp_path / "m.html")
+
+
+@pytest.mark.parametrize(
+    ("points", "reverse", "rotation"),
+    [
+        ([[-74.99874991, 40], [-75.0009173, 40.00158881], [-75.00055422, 39.99904007]], False, 2),
+        ([[-74.99874991, 40], [-75.0009173, 40.00158881], [-75.00055422, 39.99904007]], True, 1),
+        ([[-179.99848916, 52], [179.99952702, 52.00064602], [179.99937106, 51.99908385]], True, 0),
+    ],
+    ids=["rotated", "reversed-and-rotated", "reversed-at-antimeridian"],
+)
+def test_identical_exterior_and_hole_have_zero_net_area(tmp_path, points, reverse, rotation):
+    hole = points[::-1] if reverse else points
+    hole = hole[rotation:] + hole[:rotation]
+    geometry = {"type": "Polygon", "coordinates": [points + points[:1], hole + hole[:1]]}
+    item = feature(geometry, ll_gissqft=500)
+    assert parcel_map.area_check(item)["status"] == "unavailable"
+    source = write_response(tmp_path / "r.json", item)
+    with pytest.raises(MapError, match="nonpositive net area"):
+        parcel_map.render(source, tmp_path / "m.html")
+
+
+def test_render_accepts_small_positive_net_area(tmp_path):
+    size = 0.001
+    inset = 1e-10
+    geometry = square(size=size)
+    lon, lat = geometry["coordinates"][0][0]
+    hole = square(lon=lon + inset, lat=lat + inset, size=size - 2 * inset)
+    geometry["coordinates"].append(hole["coordinates"][0])
+    source = write_response(tmp_path / "r.json", feature(geometry, ll_gissqft=500))
+    result = parcel_map.render(source, tmp_path / "m.html")
+    check = result["area_checks"][0]
+    assert check["status"] == "mismatch"
+    assert 0 < check["computed_sqft"] < parcel_map.MIN_RING_AREA_M2 * parcel_map.SQFT_PER_SQM
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("points", "split"),
+    [
+        (
+            [[-75, 40], [-74.9999, 40], [-74.9999, 40.0001], [-75, 40.0001]],
+            [-74.99997, 40],
+        ),
+        (
+            [[179.75, 52], [-179.75, 52], [-179.75, 52.25], [179.75, 52.25]],
+            [179.875, 52],
+        ),
+        (
+            [[-75, 40], [-74.75, 40.25], [-75, 40.5]],
+            [-74.875, 40.125],
+        ),
+        (
+            [[179.75, 52], [-179.75, 52.25], [179.75, 52.5]],
+            [179.875, 52.0625],
+        ),
+        (
+            [[-75, 40], [-74.9999, 40.0001], [-75, 40.0002]],
+            [-74.99997, 40.00003],
+        ),
+        (
+            [[179.9999, 52], [-179.9999, 52.0002], [179.9999, 52.0004]],
+            [179.99997, 52.00007],
+        ),
+    ],
+    ids=[
+        "horizontal",
+        "antimeridian",
+        "diagonal",
+        "antimeridian-diagonal",
+        "decimal-diagonal",
+        "decimal-antimeridian-diagonal",
+    ],
+)
+def test_split_edge_hole_equal_to_shell_is_unavailable(tmp_path, multi, reverse, points, split):
+    outer = points + points[:1]
+    hole = [points[0], split, *points[1:], points[0]]
+    hole = hole[::-1] if reverse else hole
+    # Start inside the split edge so cyclic simplification must check the closure too.
+    hole = hole[1:-1] + hole[:2]
+    geometry = {"type": "Polygon", "coordinates": [outer, hole]}
+    if multi:
+        geometry = {
+            "type": "MultiPolygon",
+            "coordinates": [square()["coordinates"], geometry["coordinates"]],
+        }
+    item = feature(geometry, ll_gissqft=500)
+    check = parcel_map.area_check(item)
+    assert check["status"] == "unavailable" and check["computed_sqft"] is None
+    with pytest.raises(MapError, match="nonpositive net area"):
+        parcel_map.prune_geometry(geometry)
+    with pytest.raises(MapError, match="nonpositive net area"):
+        parcel_map.render(write_response(tmp_path / "r.json", item), tmp_path / "m.html")
+
+
+def test_split_edges_preserve_small_positive_net_area_and_original_export(tmp_path):
+    geometry = square()
+    lon, lat = geometry["coordinates"][0][0]
+    inset = 1e-11
+    hole = square(lon=lon + inset, lat=lat + inset, size=0.001 - 2 * inset)["coordinates"][0]
+    hole.insert(1, [lon + 0.0003, lat + inset])
+    geometry["coordinates"].append(hole)
+    item = feature(geometry, ll_gissqft=500)
+    check = parcel_map.area_check(item)
+    assert 0 < check["computed_sqft"] < parcel_map.MIN_RING_AREA_M2 * parcel_map.SQFT_PER_SQM
+    source = write_response(tmp_path / "r.json", item)
+    rendered = parcel_map.render(source, tmp_path / "m.html")
+    assert rendered["area_checks"][0] == check
+    parcel_map.export(source, geojson_path=tmp_path / "o.geojson")
+    assert json.loads((tmp_path / "o.geojson").read_text())["features"][0]["geometry"] == geometry
+
+
+@pytest.mark.parametrize(
+    "west,split,east,south,north",
+    [
+        (-75, -74.99997, -74.9999, 40, 40.0001),
+        (179.9999, 179.99997, -179.9999, 52, 52.0002),
+    ],
+    ids=["ordinary", "antimeridian"],
+)
+@pytest.mark.parametrize("inset", [0, 1e-11], ids=["tiled", "thin-gap"])
+def test_holes_together_can_exhaust_a_polygon(west, split, east, south, north, inset):
+    def rectangle(left, right, bottom, top):
+        return [[left, bottom], [right, bottom], [right, top], [left, top], [left, bottom]]
+
+    rings = [
+        rectangle(west, east, south, north),
+        rectangle(west + inset, split - inset, south + inset, north - inset)[::-1],
+        rectangle(split + inset, east - inset, south + inset, north - inset)[::-1],
+    ]
+    geometry = {"type": "Polygon", "coordinates": rings}
+    check = parcel_map.area_check(feature(geometry, ll_gissqft=500))
+    if inset:
+        parcel_map.validate_geometry(geometry)
+        assert 0 < check["computed_sqft"] < parcel_map.MIN_RING_AREA_M2 * parcel_map.SQFT_PER_SQM
+    else:
+        assert check["status"] == "unavailable" and check["computed_sqft"] is None
+        with pytest.raises(MapError, match="nonpositive net area"):
+            parcel_map.validate_geometry(geometry)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [[-75, 40], [-74.875, 40.125], [-74.75, 40.25], [-75, 40.5]],
+        [[179.75, 52], [179.875, 52.0625], [-179.75, 52.25], [179.75, 52.5]],
+        [[-75, 40], [-74.99997, 40.00003], [-74.9999, 40.0001], [-75, 40.0002]],
+        [[179.9999, 52], [179.99997, 52.00007], [-179.9999, 52.0002], [179.9999, 52.0004]],
+    ],
+    ids=["binary", "binary-antimeridian", "decimal", "decimal-antimeridian"],
+)
+def test_area_does_not_collapse_near_collinear_vertices(points):
+    unsplit = _ring([points[0], *points[2:]])
+    split = _ring(points)
+    assert parcel_map.geometry_area_sqft(split) == parcel_map.geometry_area_sqft(unsplit)
+    # One representable latitude step makes this an actual corner, not a subdivision.
+    points[1][1] = math.nextafter(points[1][1], math.inf)
+    assert parcel_map.geometry_area_sqft(split) != parcel_map.geometry_area_sqft(unsplit)
 
 
 @pytest.mark.parametrize("document", [{}, [], {"parcels": {}}])
