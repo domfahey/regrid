@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -48,7 +49,13 @@ def verse_server(monkeypatch):
     return _install(monkeypatch, lambda request: httpx.Response(200, json=VERSE))
 
 
-def test_freshness_caches_and_reuses(tmp_path, verse_server, capsys):
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_freshness_caches_and_reuses(tmp_path, verse_server, capsys, monkeypatch, hard_links):
+    def unsupported(*args):
+        raise OSError(errno.ENOTSUP, "no hard links")
+
+    if not hard_links:
+        monkeypatch.setattr(os, "link", unsupported)
     cache = tmp_path / "verse.json"
     assert cli.main(["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]) == 0
     first = capsys.readouterr()
@@ -73,6 +80,40 @@ def test_refresh_forces_request(tmp_path, verse_server, capsys):
     second = json.loads(capsys.readouterr().out)
     assert len(verse_server) == 2
     assert first["cache"] == "miss" and second["cache"] == "miss"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {**COLLECTION, "verse": None},
+        {**COLLECTION["features"][0], "features": None},
+    ],
+    ids=["null-wrapper", "null-sibling"],
+)
+def test_bare_responses_with_null_optional_fields_hit_and_refresh(
+    tmp_path, monkeypatch, capsys, response
+):
+    cache = tmp_path / "verse.json"
+    cache.write_text(
+        json.dumps({"retrieved_at": _aged(1), "base_url": DEFAULT_BASE, "response": response})
+    )
+    seen = _install(monkeypatch, lambda request: httpx.Response(200, json=response))
+    args = ["freshness", "--path", "/us/nj/camden", "--cache", str(cache)]
+
+    for _ in range(2):
+        assert cli.main(args) == 0
+        hit = capsys.readouterr()
+        assert json.loads(hit.out)["cache"] == "hit"
+        assert hit.err == "regrid: requests made: 0\n" and seen == []
+
+    assert cli.main([*args, "--refresh"]) == 0
+    refreshed = capsys.readouterr()
+    result = json.loads(refreshed.out)
+    assert result["cache"] == "miss" and result["last_refresh"] == "2026-09-01"
+    assert refreshed.err == "regrid: requests made: 1\n" and len(seen) == 1
+    assert freshness.read_cache(cache)[1] == response
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["cache"] == "hit" and len(seen) == 1
 
 
 def test_unknown_county_exits_1_without_retry(tmp_path, verse_server, capsys):
@@ -212,6 +253,9 @@ def test_default_cache_still_self_heals(tmp_path, verse_server, monkeypatch, cap
         {"verse": {"features": [{"properties": None}]}},
         {"verse": {**COLLECTION, "type": "Feature"}},
         {"type": "FeatureCollection", "features": [{"properties": {"path": 5}}]},
+        {"verse": {"type": "FeatureCollection", "features": [], "verse": COLLECTION}},
+        {"type": "FeatureCollection", "features": None},
+        {**COLLECTION["features"][0], "features": "secret"},
     ],
 )
 def test_malformed_successful_refresh_preserves_usable_cache(tmp_path, monkeypatch, capsys, bad):

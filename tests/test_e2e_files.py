@@ -173,8 +173,13 @@ def test_fields_explain_and_search_offline():
     assert "requests made" not in search.stderr.decode()
 
 
-def test_freshness_cache_lifecycle(regrid_server, tmp_path):
-    regrid_server.route("/api/v2/verse", json=VERSE)
+@pytest.mark.parametrize(
+    "response",
+    [VERSE, {**COLLECTION, "verse": None}, {**COLLECTION["features"][0], "features": None}],
+    ids=["wrapped", "null-wrapper", "null-sibling"],
+)
+def test_freshness_cache_lifecycle(regrid_server, tmp_path, response):
+    regrid_server.route("/api/v2/verse", json=response)
     cache = tmp_path / "sub" / "verse.json"
     cache.parent.mkdir()
     args = ["--path", "/us/nj/camden", "--cache", str(cache)]

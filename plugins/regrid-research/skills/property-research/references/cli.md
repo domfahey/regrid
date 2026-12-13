@@ -153,8 +153,10 @@ response is cached in `~/.cache/regrid/verse.json` (`%LOCALAPPDATA%\regrid\verse
 on Windows) and reused unless `--refresh` is given, no cache exists, the cache was
 stored for a different `--base-url`, or it is older than 30 days (`--max-age-days N`
 changes the limit); an old cache is refetched automatically with one request and a
-stderr note. With `--cache FILE`, an unrelated existing file is preserved and the CLI warns,
-including with `--refresh`. A malformed `/verse` response fails without replacing the cache.
+stderr note. The cache accepts bare features and collections with null optional fields.
+With `--cache FILE`, the CLI warns and skips replacement for unrelated files, symlinks
+or changes detected during validation, including with `--refresh`. A malformed `/verse`
+response fails without replacing the cache.
 
 ## Ledger
 

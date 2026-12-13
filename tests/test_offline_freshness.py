@@ -1,7 +1,9 @@
+import errno
 import json
 import os
 import stat
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -225,6 +227,130 @@ def test_cache_exclusive_publication_preserves_file_created_at_publish_time(tmp_
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.parametrize("change", ["replace", "rewrite"])
+@pytest.mark.parametrize("operation", ["read", "refresh"])
+def test_cache_changed_during_decode_is_neither_used_nor_overwritten(
+    tmp_path, monkeypatch, change, operation
+):
+    path = tmp_path / "verse.json"
+    freshness.write_cache(path, "old", VERSE)
+    original = path.stat()
+    unrelated = b"x" * original.st_size
+    loads = json.loads
+
+    def change_during_decode(raw):
+        if change == "replace":
+            other = tmp_path / "other"
+            other.write_bytes(unrelated)
+            os.utime(other, ns=(original.st_atime_ns, original.st_mtime_ns))
+            other.replace(path)
+        else:
+            path.write_bytes(unrelated)
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns - 10**10))
+        return loads(raw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", change_during_decode)
+        if operation == "read":
+            assert freshness.read_cache(path) is None
+        else:
+            with pytest.raises(freshness.CacheConflictError):
+                freshness.write_cache(path, "new", VERSE)
+    assert path.read_bytes() == unrelated
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(
+    "symlink",
+    [
+        False,
+        pytest.param(True, marks=pytest.mark.skipif(os.name == "nt", reason="Symlink privileges")),
+    ],
+)
+def test_cache_entry_changed_before_open_is_not_decoded(tmp_path, monkeypatch, symlink):
+    path, other = tmp_path / "cache", tmp_path / "other"
+    freshness.write_cache(path, "old", VERSE)
+    freshness.write_cache(other, "new", VERSE)
+    if symlink:
+        link = tmp_path / "link"
+        link.symlink_to(other)
+        other = link
+    lstat = Path.lstat
+
+    def swap_after_stat(candidate):
+        info = lstat(candidate)
+        if candidate == path:
+            other.replace(path)
+        return info
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", swap_after_stat)
+        patch.setattr(json, "loads", lambda raw: pytest.fail("decoded a different file"))
+        assert freshness.read_cache(path) is None
+    assert json.loads(path.read_text())["retrieved_at"] == "new"
+    assert path.is_symlink() == symlink
+
+
+def test_cache_first_write_without_hard_links_is_private(tmp_path, monkeypatch):
+    path = tmp_path / "verse.json"
+
+    def unsupported(*args):
+        raise OSError(errno.ENOTSUP, "no hard links")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    freshness.write_cache(path, "t", VERSE, replace=False)
+    assert freshness.read_cache(path) == ("t", VERSE)
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_cache_fallback_never_clobbers_a_late_file(tmp_path, monkeypatch):
+    path = tmp_path / "verse.json"
+
+    def unsupported(*args):
+        path.write_text("saved elsewhere")
+        raise OSError(errno.EPERM, "no hard links")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    with pytest.raises(freshness.CacheConflictError):
+        freshness.write_cache(path, "t", VERSE, replace=False)
+    assert path.read_text() == "saved elsewhere"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows rename refuses existing destinations")
+@pytest.mark.parametrize("change", [None, "replace", "rewrite"])
+def test_cache_fallback_write_failure_cleans_only_its_own_file(tmp_path, monkeypatch, change):
+    path = tmp_path / "verse.json"
+
+    def unsupported(*args):
+        raise OSError(errno.ENOTSUP, "no hard links")
+
+    @contextmanager
+    def failing_write(file, mode="r", **kwargs):
+        with open(file, mode, **kwargs) as stream:
+            yield stream
+            if mode != "x":
+                return
+            stream.flush()
+            if change == "replace":
+                other = tmp_path / "other"
+                other.write_text("saved elsewhere")
+                other.replace(path)
+            elif change == "rewrite":
+                path.write_text("saved elsewhere")
+            raise OSError("disk full")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(freshness, "open", failing_write, raising=False)
+    with pytest.raises(OSError, match="disk full"):
+        freshness.write_cache(path, "t", VERSE, replace=False)
+    if change:
+        assert path.read_text() == "saved elsewhere"
+    assert list(tmp_path.iterdir()) == ([path] if change else [])
+
+
 def test_write_cache_preserves_unrelated_files_by_default(tmp_path):
     cache = tmp_path / "parcel.json"
     cache.write_text("not a cache")
@@ -237,6 +363,7 @@ def test_write_cache_preserves_unrelated_files_by_default(tmp_path):
     "bad",
     [
         None,
+        {"verse": "not a collection"},
         {"verse": {"features": []}},
         {"features": ["invalid"]},
         {"features": [{"properties": {"path": "/us/nj/camden/town/parcel"}}]},

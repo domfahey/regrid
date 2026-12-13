@@ -18,7 +18,9 @@ import re
 import secrets
 import sys
 import unicodedata
+from collections import deque
 from collections.abc import Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -192,19 +194,19 @@ def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]
         if outer_area < MIN_RING_AREA_M2:
             warnings.append(DEGENERATE)
             continue
-        solid: list[Any] = []
-        hole_areas: list[float] = []
+        rings = [outer]
+        ring_areas = [outer_area]
         for hole in holes:
             hole_area = _ring_area_m2(hole)
             if hole_area >= MIN_RING_AREA_M2:
-                solid.append(hole)
-                hole_areas.append(hole_area)
+                rings.append(hole)
+                ring_areas.append(hole_area)
             else:
                 warnings.append(DEGENERATE)
-        net_area = outer_area - sum(hole_areas)
+        net_area = _polygon_area_m2(rings, ring_areas=ring_areas)
         if net_area <= 0:
             raise MapError("Polygon has nonpositive net area")
-        kept.append([outer, *solid])
+        kept.append(rings)
         polygon_areas.append(net_area)
     if not kept:
         raise MapError("Polygon ring has zero area")
@@ -235,8 +237,58 @@ def _wrap(delta: float) -> float:
     return math.remainder(delta, 360.0)
 
 
+def _collinear_middle(a: list[float], b: list[float], c: list[float]) -> bool:
+    """Whether round-trip decimal coordinates put b exactly on the shortest edge a-c."""
+    ax, cx = _wrap(a[0] - b[0]), _wrap(c[0] - b[0])
+    ay, cy = a[1] - b[1], c[1] - b[1]
+    crosses_seam = abs(a[0] - b[0]) > 180 or abs(c[0] - b[0]) > 180
+    if not crosses_seam:
+        if ax * cx > 0 or ay * cy > 0 or abs(ax - cx) >= 180:
+            return False
+        if (ay == 0 and cy == 0) or (ax == 0 and cx == 0):
+            return True
+        left, right = ax * cy, ay * cx
+        # Bound coordinate conversion, subtraction and product roundoff only to skip
+        # obvious corners. Exact decimal arithmetic below decides whether to collapse.
+        error = 4 * max(math.ulp(value) for point in (a, b, c) for value in point[:2])
+        bound = error * (abs(ax) + abs(ay) + abs(cx) + abs(cy) + 2 * error)
+        bound += 8 * sys.float_info.epsilon * (abs(left) + abs(right))
+        if abs(left - right) > bound:
+            return False
+    exact_ax = (Fraction(str(a[0])) - Fraction(str(b[0])) + 180) % 360 - 180
+    exact_cx = (Fraction(str(c[0])) - Fraction(str(b[0])) + 180) % 360 - 180
+    exact_ay = Fraction(str(a[1])) - Fraction(str(b[1]))
+    exact_cy = Fraction(str(c[1])) - Fraction(str(b[1]))
+    return (
+        exact_ax * exact_cy == exact_ay * exact_cx
+        and exact_ax * exact_cx <= 0
+        and exact_ay * exact_cy <= 0
+        and abs(exact_ax - exact_cx) < 180
+    )
+
+
+def _area_ring(ring: list[list[float]]) -> list[list[float]]:
+    """Remove exact straight-edge subdivisions for measurement, leaving input untouched."""
+    points: list[list[float]] = []
+    for point in ring[:-1]:
+        while len(points) >= 2 and _collinear_middle(points[-2], points[-1], point):
+            points.pop()
+        points.append(point)
+    ends = deque(points)
+    while len(ends) >= 3:
+        if _collinear_middle(ends[-2], ends[-1], ends[0]):
+            ends.pop()
+        elif _collinear_middle(ends[-1], ends[0], ends[1]):
+            ends.popleft()
+        else:
+            break
+    return [*ends, ends[0]]
+
+
 def _ring_area_m2(ring: list[list[float]]) -> float:
     # Give the same ring the same area when its starting vertex or winding changes.
+    # Equivalent boundaries also need identical terms when edges have extra vertices.
+    ring = _area_ring(ring)
     total = math.fsum(
         math.radians(_wrap(lon2 - lon1))
         * (2 + (math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))))
@@ -245,9 +297,30 @@ def _ring_area_m2(ring: list[list[float]]) -> float:
     return abs(total) * R * R / 2
 
 
-def _polygon_area_m2(polygon: list[list[list[float]]]) -> float:
-    outer, *holes = polygon
-    return _ring_area_m2(outer) - sum(_ring_area_m2(hole) for hole in holes)
+def _twice_planar_area(ring: list[list[float]]) -> Fraction:
+    """Exact shoelace area in decimal degrees, with shortest longitude steps."""
+    points = ((Fraction(str(p[0])), Fraction(str(p[1]))) for p in ring)
+    x, y = next(points)
+    total = Fraction()
+    for next_x, next_y in points:
+        total += ((next_x - x + 180) % 360 - 180) * (next_y + y)
+        x, y = next_x, next_y
+    return abs(total)
+
+
+def _polygon_area_m2(
+    polygon: list[list[list[float]]], *, ring_areas: list[float] | None = None
+) -> float:
+    if ring_areas is None:
+        ring_areas = [_ring_area_m2(ring) for ring in polygon]
+    area = ring_areas[0] - math.fsum(ring_areas[1:])
+    # Adjacent holes can tile the shell even when their separately rounded spherical
+    # areas leave a sliver. Check the sign exactly without rounding small gaps to zero.
+    if area > 0 and len(polygon) > 2:
+        outer, *holes = polygon
+        if sum(_twice_planar_area(hole) for hole in holes) >= _twice_planar_area(outer):
+            return 0.0
+    return area
 
 
 def geometry_area_sqft(geometry: dict) -> float:

@@ -96,8 +96,9 @@ Maps and both export formats use `properties.path`, falling back to
   subjects, neighbours and exports. Coordinates are checked against coarse US
   boxes that catch corruption but include border areas of Canada and Mexico.
 - A polygon whose holes leave zero or negative net area is refused, including an
-  invalid member of an otherwise positive-area MultiPolygon. It is not reported
-  as an area mismatch. Invalid neighbours are skipped with a warning.
+  invalid member of an otherwise positive-area MultiPolygon. Extra vertices on a
+  straight edge do not change the measured area. Invalid neighbours are skipped
+  with a warning.
 - The page embeds only the checked geometry type and coordinates. Display may drop
   degenerate rings and shift longitudes across the antimeridian. GeoJSON exports
   retain the original geometry, including its additional members and coordinates.

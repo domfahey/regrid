@@ -60,9 +60,11 @@ Response models validate known fields while allowing unknown fields. County attr
 
 Address, ownership, building, zoning, typeahead, and county properties are typed while retaining unknown fields. Direct schema maps expose validated `.field_definitions` without changing their serialized shape. Enveloped schema fields remain accessible through `.schema_`. The API models check GeoJSON structure and leave polygon topology and area checks to the server.
 
-The offline map helper checks both parcel path locations for US scope and validates boundaries before rendering. Each retained polygon must have positive net area. HTML receives only checked geometry types and coordinates. GeoJSON export keeps the source geometry.
+The offline map helper checks both parcel path locations for US scope and validates boundaries before rendering. Each retained polygon must have positive net area. For measurement only, the helper removes redundant vertices on straight edges, including edges crossing the antimeridian. When several holes share a polygon, an exact planar check catches holes that consume the entire shell despite spherical rounding. Reported areas still use the spherical calculation. HTML receives only checked geometry types and coordinates. GeoJSON export keeps the source geometry.
 
-The freshness CLI caches only responses containing usable US county data. An explicit destination is checked before the request. Newly created caches use exclusive publication, and existing caches are rechecked before atomic replacement. The managed default location can recover from corrupt files.
+The freshness CLI caches only responses containing usable US county data. Validation and county lookup unwrap the same collection. For an explicit cache, the CLI checks the destination before dispatch and again after staging. It verifies the open file's identity and rechecks the path's identity, size and timestamps after decoding. A detected change prevents replacement. The final check and atomic rename are separate filesystem operations, so callers should avoid concurrent edits to that path. The managed default can recover from corrupt files.
+
+New explicit caches use an exclusive hard link to the staged file. If hard links are unavailable, Windows uses a rename that refuses existing destinations. POSIX uses exclusive creation with mode `0600`. A concurrent reader may see incomplete JSON during that fallback and treat it as a miss.
 
 ## Credentials and Errors
 

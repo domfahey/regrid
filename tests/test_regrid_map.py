@@ -3,6 +3,7 @@
 import csv
 import importlib.util
 import json
+import math
 import os
 import re
 import stat
@@ -168,6 +169,131 @@ def test_render_accepts_small_positive_net_area(tmp_path):
     check = result["area_checks"][0]
     assert check["status"] == "mismatch"
     assert 0 < check["computed_sqft"] < parcel_map.MIN_RING_AREA_M2 * parcel_map.SQFT_PER_SQM
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("points", "split"),
+    [
+        (
+            [[-75, 40], [-74.9999, 40], [-74.9999, 40.0001], [-75, 40.0001]],
+            [-74.99997, 40],
+        ),
+        (
+            [[179.75, 52], [-179.75, 52], [-179.75, 52.25], [179.75, 52.25]],
+            [179.875, 52],
+        ),
+        (
+            [[-75, 40], [-74.75, 40.25], [-75, 40.5]],
+            [-74.875, 40.125],
+        ),
+        (
+            [[179.75, 52], [-179.75, 52.25], [179.75, 52.5]],
+            [179.875, 52.0625],
+        ),
+        (
+            [[-75, 40], [-74.9999, 40.0001], [-75, 40.0002]],
+            [-74.99997, 40.00003],
+        ),
+        (
+            [[179.9999, 52], [-179.9999, 52.0002], [179.9999, 52.0004]],
+            [179.99997, 52.00007],
+        ),
+    ],
+    ids=[
+        "horizontal",
+        "antimeridian",
+        "diagonal",
+        "antimeridian-diagonal",
+        "decimal-diagonal",
+        "decimal-antimeridian-diagonal",
+    ],
+)
+def test_split_edge_hole_equal_to_shell_is_unavailable(tmp_path, multi, reverse, points, split):
+    outer = points + points[:1]
+    hole = [points[0], split, *points[1:], points[0]]
+    hole = hole[::-1] if reverse else hole
+    # Start inside the split edge so cyclic simplification must check the closure too.
+    hole = hole[1:-1] + hole[:2]
+    geometry = {"type": "Polygon", "coordinates": [outer, hole]}
+    if multi:
+        geometry = {
+            "type": "MultiPolygon",
+            "coordinates": [square()["coordinates"], geometry["coordinates"]],
+        }
+    item = feature(geometry, ll_gissqft=500)
+    check = parcel_map.area_check(item)
+    assert check["status"] == "unavailable" and check["computed_sqft"] is None
+    with pytest.raises(MapError, match="nonpositive net area"):
+        parcel_map.prune_geometry(geometry)
+    with pytest.raises(MapError, match="nonpositive net area"):
+        parcel_map.render(write_response(tmp_path / "r.json", item), tmp_path / "m.html")
+
+
+def test_split_edges_preserve_small_positive_net_area_and_original_export(tmp_path):
+    geometry = square()
+    lon, lat = geometry["coordinates"][0][0]
+    inset = 1e-11
+    hole = square(lon=lon + inset, lat=lat + inset, size=0.001 - 2 * inset)["coordinates"][0]
+    hole.insert(1, [lon + 0.0003, lat + inset])
+    geometry["coordinates"].append(hole)
+    item = feature(geometry, ll_gissqft=500)
+    check = parcel_map.area_check(item)
+    assert 0 < check["computed_sqft"] < parcel_map.MIN_RING_AREA_M2 * parcel_map.SQFT_PER_SQM
+    source = write_response(tmp_path / "r.json", item)
+    rendered = parcel_map.render(source, tmp_path / "m.html")
+    assert rendered["area_checks"][0] == check
+    parcel_map.export(source, geojson_path=tmp_path / "o.geojson")
+    assert json.loads((tmp_path / "o.geojson").read_text())["features"][0]["geometry"] == geometry
+
+
+@pytest.mark.parametrize(
+    "west,split,east,south,north",
+    [
+        (-75, -74.99997, -74.9999, 40, 40.0001),
+        (179.9999, 179.99997, -179.9999, 52, 52.0002),
+    ],
+    ids=["ordinary", "antimeridian"],
+)
+@pytest.mark.parametrize("inset", [0, 1e-11], ids=["tiled", "thin-gap"])
+def test_holes_together_can_exhaust_a_polygon(west, split, east, south, north, inset):
+    def rectangle(left, right, bottom, top):
+        return [[left, bottom], [right, bottom], [right, top], [left, top], [left, bottom]]
+
+    rings = [
+        rectangle(west, east, south, north),
+        rectangle(west + inset, split - inset, south + inset, north - inset)[::-1],
+        rectangle(split + inset, east - inset, south + inset, north - inset)[::-1],
+    ]
+    geometry = {"type": "Polygon", "coordinates": rings}
+    check = parcel_map.area_check(feature(geometry, ll_gissqft=500))
+    if inset:
+        parcel_map.validate_geometry(geometry)
+        assert 0 < check["computed_sqft"] < parcel_map.MIN_RING_AREA_M2 * parcel_map.SQFT_PER_SQM
+    else:
+        assert check["status"] == "unavailable" and check["computed_sqft"] is None
+        with pytest.raises(MapError, match="nonpositive net area"):
+            parcel_map.validate_geometry(geometry)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [[-75, 40], [-74.875, 40.125], [-74.75, 40.25], [-75, 40.5]],
+        [[179.75, 52], [179.875, 52.0625], [-179.75, 52.25], [179.75, 52.5]],
+        [[-75, 40], [-74.99997, 40.00003], [-74.9999, 40.0001], [-75, 40.0002]],
+        [[179.9999, 52], [179.99997, 52.00007], [-179.9999, 52.0002], [179.9999, 52.0004]],
+    ],
+    ids=["binary", "binary-antimeridian", "decimal", "decimal-antimeridian"],
+)
+def test_area_does_not_collapse_near_collinear_vertices(points):
+    unsplit = _ring([points[0], *points[2:]])
+    split = _ring(points)
+    assert parcel_map.geometry_area_sqft(split) == parcel_map.geometry_area_sqft(unsplit)
+    # One representable latitude step makes this an actual corner, not a subdivision.
+    points[1][1] = math.nextafter(points[1][1], math.inf)
+    assert parcel_map.geometry_area_sqft(split) != parcel_map.geometry_area_sqft(unsplit)
 
 
 @pytest.mark.parametrize("document", [{}, [], {"parcels": {}}])

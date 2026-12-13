@@ -470,6 +470,29 @@ def test_invalid_subject_geometry_skips_neighbours(tmp_path, monkeypatch, capsys
     assert not (tmp_path / "m.neighbours.json").exists() and not (tmp_path / "m.html").exists()
 
 
+@pytest.mark.parametrize("multi", [False, True])
+def test_split_edge_zero_net_area_skips_neighbours(tmp_path, monkeypatch, capsys, multi):
+    ring = [[-75, 40], [-74.9999, 40], [-74.9999, 40.0001], [-75, 40.0001], [-75, 40]]
+    hole = [ring[0], [-74.99997, 40], *ring[1:]]
+    geometry = {"type": "Polygon", "coordinates": [ring, hole[::-1]]}
+    if multi:
+        geometry = {
+            "type": "MultiPolygon",
+            "coordinates": [good_feature()["geometry"]["coordinates"], geometry["coordinates"]],
+        }
+    seen = _subject_variant(monkeypatch, lambda item: item.update(geometry=geometry))
+    out = tmp_path / "m.html"
+    assert cli.main(["address-map", "x", str(out), "--neighbours"]) == 1
+    err = capsys.readouterr().err
+    assert len(seen) == 1 and "neighbours skipped: subject is not mappable" in err
+    assert "requests made: 1" in err and "nonpositive net area" in err
+    assert not out.exists() and not (tmp_path / "m.neighbours.json").exists()
+    assert (
+        json.loads((tmp_path / "m.json").read_text())["parcels"]["features"][0]["geometry"]
+        == geometry
+    )
+
+
 def test_non_string_path_does_not_block_neighbours(tmp_path, monkeypatch):
     def handler(request):
         feature = good_feature(lat=39.9, lon=-75.03)
