@@ -9,13 +9,14 @@ import json
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 import pytest
-from http_fixtures import install_bodies
+from http_fixtures import install_bodies, response_transport
 from map_fixtures import good_feature, square, write_response
 from test_api_contract import GET_OPTION_CASES, US_INPUT
 
-from regrid import cli
+from regrid import cli, endpoints
 from regrid.client import RegridClient
 
 CLI_MD = (
@@ -57,11 +58,8 @@ def _strip_optional(span: str) -> str:
     return "".join(out)
 
 
-def _example(text: str, command: str = "") -> list[str]:
-    prefix = f"{command} " if command else ""
-    match = re.search(rf"`regrid ({prefix}[^`]+)`", text)
-    assert match, f"Missing regrid {command} example in {text!r}"
-    tokens = shlex.split(_strip_optional(match.group(1)))
+def _example_args(span: str) -> list[str]:
+    tokens = shlex.split(_strip_optional(span))
     argv = []
     for token in tokens:
         if token == "L":
@@ -73,23 +71,43 @@ def _example(text: str, command: str = "") -> list[str]:
     return argv
 
 
-def _command_map() -> list[tuple[str, list[str]]]:
-    cases = []
-    for row in _section().splitlines():
+def _examples(text: str, command: str = "") -> list[list[str]]:
+    prefix = f"{command} " if command else ""
+    spans = re.findall(rf"`regrid ({prefix}[^`]+)`", text)
+    assert spans, f"Missing regrid {command} example in {text!r}"
+    return [_example_args(span) for span in spans]
+
+
+def _command_map(section: str) -> dict[str, list[list[str]]]:
+    commands = {}
+    for row in section.splitlines():
         if row.startswith("| `/"):
             _, paths, example = row.split("|", 2)
             for path in re.findall(r"`(/[^`]+)`", paths):
-                args = [path.split("/")[-1] if t == "NAME" else t for t in _example(example)]
-                cases.append((path, args))
-    return cases
+                assert path not in commands, f"Duplicate command map entry for {path}"
+                commands[path] = [
+                    [path.split("/")[-1] if t == "NAME" else t for t in args]
+                    for args in _examples(example)
+                ]
+    return commands
+
+
+COMMAND_MAP = _command_map(_section())
+
+
+def test_command_map_keeps_alternative_invocations_for_the_same_endpoint() -> None:
+    row = "| `/usage` | `regrid usage` or `regrid --timeout 5 usage` |"
+    assert _command_map(row) == {"/usage": [["usage"], ["--timeout", "5", "usage"]]}
 
 
 def test_command_map_covers_each_skill_endpoint_once() -> None:
     contract = json.loads(CLI_MD.with_name("endpoints.json").read_text(encoding="utf-8"))
-    assert sorted(path for path, _ in _command_map()) == sorted(contract["endpoints"])
+    assert set(COMMAND_MAP) == set(contract["endpoints"])
 
 
-@pytest.mark.parametrize("path,argv", _command_map())
+@pytest.mark.parametrize(
+    "path,argv", [(path, args) for path, examples in COMMAND_MAP.items() for args in examples]
+)
 def test_documented_command_calls_the_listed_endpoint(path, argv, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     if path == "/parcels/area":
@@ -120,14 +138,14 @@ def test_documented_command_calls_the_listed_endpoint(path, argv, tmp_path, monk
         assert request.url.params["fields[owner][ilike]"] == "smith"
 
 
-def test_documented_address_map_saves_subject_and_neighbours(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("argv", _examples(_section(), "address-map"))
+def test_documented_address_map_saves_subject_and_neighbours(argv, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     subject = good_feature(lat="39.9", lon="-75.03")
     neighbour = good_feature()
     neighbour["properties"]["ll_uuid"] = UUID
     responses = [{"parcels": {"features": [item]}} for item in (subject, neighbour)]
     requests = install_bodies(monkeypatch, responses)
-    argv = _example(_section(), "address-map")
     assert cli.main(argv) == 0
     out, err = capsys.readouterr()
     assert [r.url.path for r in requests] == ["/api/v2/parcels/address", "/api/v2/parcels/point"]
@@ -140,11 +158,12 @@ def test_documented_address_map_saves_subject_and_neighbours(tmp_path, monkeypat
     assert "12 Example Ave" in Path(summary["output"]).read_text(encoding="utf-8")
 
 
-def test_documented_export_writes_both_formats_offline(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("argv", _examples(_section(), "export"))
+def test_documented_export_writes_both_formats_offline(argv, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     requests = install_bodies(monkeypatch, [])
     write_response(Path("saved.json"), good_feature(parcelnumb="0012-A", extra="preserved"))
-    assert cli.main(_example(_section(), "export")) == 0
+    assert cli.main(argv) == 0
     out, err = capsys.readouterr()
     assert requests == [] and err == ""
     assert json.loads(out)["features"] == 1
@@ -219,8 +238,7 @@ def _options_bullets() -> list[tuple[list[str], list[str], str]]:
     return out
 
 
-def test_documented_options_match_full_get_examples() -> None:
-    # The OpenAPI examples run through both the SDK and CLI in test_api_contract.
+def test_documented_get_options_match_contract_and_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     documented: dict[str, set[str]] = {}
     for commands, keys, body in _options_bullets():
         for command in commands:
@@ -231,6 +249,22 @@ def test_documented_options_match_full_get_examples() -> None:
             if command in {"parcel", "parcel-path"}:
                 assert "`limit` is rejected" in body
     assert documented == {name: set(case.options) for name, case in GET_OPTION_CASES.items()}
+
+    # Examples cannot expose newly accepted keys. Capture the full set each
+    # endpoint sends for validation while still running its real validator.
+    accepted: set[str] = set()
+    validate = endpoints.validate_options
+
+    def record_options(options: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
+        accepted.update(allowed)
+        return validate(options, allowed)
+
+    monkeypatch.setattr(endpoints, "validate_options", record_options)
+    with RegridClient("test", transport=response_transport([{}] * len(GET_OPTION_CASES))) as client:
+        for command, case in GET_OPTION_CASES.items():
+            accepted.clear()
+            getattr(client, case.sdk)(**case.kwargs, **case.options)
+            assert accepted == documented[command], command
 
 
 @pytest.mark.parametrize("command", sorted(GET_OPTION_CASES))

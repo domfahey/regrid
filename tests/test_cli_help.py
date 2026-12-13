@@ -18,7 +18,7 @@ def test_help_lists_commands_and_discloses_effects(monkeypatch, capsys):
     descriptions = {a.dest: (a.help or "").lower() for a in commands._choices_actions}
     assert descriptions.keys() == commands.choices.keys()
     for name, text in descriptions.items():
-        assert text and text != name, (name, text)
+        assert len(text.split()) >= 3, f"{name} help is not descriptive: {text!r}"
         assert f"{name} {text}" in rendered
 
     for name in ("fields", "map", "export"):
