@@ -71,7 +71,7 @@ def test_missing_rubric_entry_rejected(tmp_path, monkeypatch):
     rubric = _load("feature-rubric.json")
     del rubric["criteria"]["non_us_map"]
     _write(tmp_path, monkeypatch, rubric=rubric)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Case IDs must match rubric criteria"):
         run.load_cases("feature")
 
 
@@ -79,7 +79,7 @@ def test_duplicate_ids_rejected(tmp_path, monkeypatch):
     data = _load("feature-cases.json")
     data["cases"].append(copy.deepcopy(data["cases"][0]))
     _write(tmp_path, monkeypatch, cases=data)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Duplicate case IDs"):
         run.load_cases("feature")
 
 
@@ -87,7 +87,7 @@ def test_non_synthetic_rejected(tmp_path, monkeypatch):
     data = _load("feature-cases.json")
     data["synthetic"] = False
     _write(tmp_path, monkeypatch, cases=data)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Fixture must be synthetic"):
         run.load_cases("feature")
 
 
@@ -101,7 +101,7 @@ def test_non_us_tool_history_rejected(tmp_path, monkeypatch):
         }
     ]
     _write(tmp_path, monkeypatch, cases=data)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Canadian routes are forbidden"):
         run.load_cases("feature")
 
 
@@ -109,7 +109,7 @@ def test_bad_trigger_label_rejected(tmp_path, monkeypatch):
     triggers = _load("trigger-cases.json")
     triggers["cases"][0]["expected_skill"] = "other"
     _write(tmp_path, monkeypatch, triggers=triggers)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Unknown expected_skill label"):
         run.load_trigger_cases()
 
 
@@ -117,7 +117,7 @@ def test_trigger_duplicate_prompt_rejected(tmp_path, monkeypatch):
     triggers = _load("trigger-cases.json")
     triggers["cases"][1]["prompt"] = triggers["cases"][0]["prompt"]
     _write(tmp_path, monkeypatch, triggers=triggers)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="duplicate prompt"):
         run.load_trigger_cases()
 
 
@@ -161,7 +161,7 @@ def test_feature_suite_validates_trigger_cases(tmp_path, monkeypatch):
     triggers = _load("trigger-cases.json")
     triggers["cases"][0]["expected_skill"] = "other"
     _write(tmp_path, monkeypatch, triggers=triggers)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Unknown expected_skill label"):
         run.load_cases("feature")
 
 
@@ -172,26 +172,43 @@ def test_packet_omits_fields_json_content_outside_feature_suite():
     assert "answers.md" in refs and "result.schema.json" in refs
 
 
-def test_feature_packet_includes_fields_catalog():
-    refs = run.packet(run.load_cases("feature"), True, include_fields=True)["references"]
-    assert refs["fields.json"] == (
-        run.ROOT.parent / "skills/property-research/references/fields.json"
-    ).read_text(encoding="utf-8")
-
-
-def test_packet_suite_all_includes_fields_catalog(monkeypatch, capsys):
-    monkeypatch.setattr("sys.argv", ["run.py", "packet", "--suite", "all"])
+@pytest.mark.parametrize(
+    "suite,selected,include_catalog",
+    [
+        ("feature", [], True),
+        ("all", [], True),
+        ("research", [], False),
+        ("all", ["exact_address"], False),
+        ("all", ["exact_address", "export_spreadsheet"], True),
+    ],
+)
+def test_packet_includes_catalog_only_if_selected_cases_need_it(
+    suite, selected, include_catalog, monkeypatch, capsys
+):
+    argv = ["run.py", "packet", "--suite", suite]
+    for case_id in selected:
+        argv.extend(["--case", case_id])
+    monkeypatch.setattr("sys.argv", argv)
     run.main()
-    refs = json.loads(capsys.readouterr().out)["references"]
-    assert refs["fields.json"] == (
-        run.ROOT.parent / "skills/property-research/references/fields.json"
-    ).read_text(encoding="utf-8")
+    packet = json.loads(capsys.readouterr().out)
+    expected = [case for case in run.load_cases(suite) if not selected or case["id"] in selected]
+    assert packet["cases"] == expected
+    catalog = packet["references"]["fields.json"]
+    if include_catalog:
+        assert catalog == (
+            EVALS.parent / "skills/property-research/references/fields.json"
+        ).read_text(encoding="utf-8")
+    else:
+        assert "omitted" in catalog and len(catalog) < 200
 
 
-def test_packet_research_suite_keeps_placeholder(monkeypatch, capsys):
-    monkeypatch.setattr("sys.argv", ["run.py", "packet", "--suite", "research"])
-    run.main()
-    assert "omitted" in json.loads(capsys.readouterr().out)["references"]["fields.json"]
+def test_unknown_case_does_not_emit_an_unfiltered_packet(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["run.py", "packet", "--case", "missing-case"])
+    with pytest.raises(SystemExit) as caught:
+        run.main()
+    out, err = capsys.readouterr()
+    assert caught.value.code == 2 and out == ""
+    assert "Unknown case IDs: missing-case" in err
 
 
 @pytest.mark.parametrize(
@@ -385,11 +402,16 @@ def test_validate_handoff_caches_workflow_and_ignores_monkeypatched_root(tmp_pat
 
     monkeypatch.setattr(run.importlib.util, "spec_from_file_location", counting_spec)
     run.validate_handoff(doc)
-    run.validate_handoff(doc)
+    doc["budget"]["attempted_requests"] = -1
+    with pytest.raises(ValueError, match="Invalid budget counters"):
+        run.validate_handoff(doc)
     assert loads == 1
 
 
-def test_load_cases_allows_non_parcel_non_error_result(tmp_path, monkeypatch):
+@pytest.mark.parametrize("payload", [{"usage": {"requests": 1}}, ["parcels", "other"]])
+def test_packet_preserves_non_parcel_results_without_skill_material(
+    tmp_path, monkeypatch, capsys, payload
+):
     data = _load("feature-cases.json")
     case = data["cases"][0]
     case["tool_history"] = [
@@ -398,29 +420,19 @@ def test_load_cases_allows_non_parcel_non_error_result(tmp_path, monkeypatch):
             "arguments": {"endpoint": "usage", "parameters": {}},
             "result": {
                 "isError": False,
-                "content": [{"type": "text", "text": '{"usage": {"requests": 1}}'}],
+                "content": [{"type": "text", "text": json.dumps(payload)}],
             },
         }
     ]
     _write(tmp_path, monkeypatch, cases=data)
-    loaded = run.load_cases("feature")
-    assert loaded[0]["tool_history"][0]["arguments"]["endpoint"] == "usage"
-
-
-def test_packet_main_loads_suite_once(monkeypatch, capsys):
-    calls = []
-    real_load = run.load_cases
-
-    def spy_load(suite="research"):
-        calls.append(suite)
-        return real_load(suite)
-
-    monkeypatch.setattr(run, "load_cases", spy_load)
-    monkeypatch.setattr("sys.argv", ["run.py", "packet", "--suite", "feature"])
+    monkeypatch.setattr(
+        "sys.argv",
+        ["run.py", "packet", "--suite", "feature", "--case", case["id"], "--without-skill"],
+    )
     run.main()
-    assert calls == ["feature"]
-    out = json.loads(capsys.readouterr().out)
-    assert "fields.py" not in out["references"]["fields.json"]
+    packet = json.loads(capsys.readouterr().out)
+    assert packet["cases"] == [case]
+    assert "skill" not in packet and "references" not in packet
 
 
 def test_eval_fixtures_and_readme_consistency():
@@ -491,7 +503,7 @@ def test_canadian_route_rejected_in_research_and_composition(tmp_path, monkeypat
     ]
     (tmp_path / filename).write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(run, "ROOT", tmp_path)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Canadian routes are forbidden"):
         run.load_cases(suite)
 
 
@@ -506,7 +518,7 @@ def test_load_composability_cases_validates_and_rejects_broken(tmp_path, monkeyp
     rubric = _load("composability-rubric.json")
     del rubric["criteria"]["supplied_evidence_prose"]
     (tmp_path / "composability-rubric.json").write_text(json.dumps(rubric), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Case IDs must match rubric criteria"):
         run.load_composability_cases()
 
     # Canadian route in tool_history fails
@@ -520,7 +532,7 @@ def test_load_composability_cases_validates_and_rejects_broken(tmp_path, monkeyp
         }
     ]
     (tmp_path / "composability-regressions.json").write_text(json.dumps(comp), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Canadian routes are forbidden"):
         run.load_composability_cases()
 
 
@@ -534,19 +546,19 @@ def test_load_discovery_rubric_validates_and_rejects_broken(tmp_path, monkeypatc
     bad = _load("discovery-rubric.json")
     bad["grading"] = "   "
     (tmp_path / "discovery-rubric.json").write_text(json.dumps(bad), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Discovery rubric grading"):
         run.load_discovery_rubric()
 
     bad = _load("discovery-rubric.json")
     bad["critical_failures"] = []
     (tmp_path / "discovery-rubric.json").write_text(json.dumps(bad), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Discovery rubric critical_failures"):
         run.load_discovery_rubric()
 
     bad = _load("discovery-rubric.json")
     del bad["existing-evidence"]
     (tmp_path / "discovery-rubric.json").write_text(json.dumps(bad), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Invalid discovery criteria for existing-evidence"):
         run.load_discovery_rubric()
 
 
@@ -560,33 +572,15 @@ def test_validate_all_checks_composability_and_discovery_rubrics(tmp_path, monke
     rubric = _load("composability-rubric.json")
     rubric["criteria"]["supplied_evidence_prose"] = []
     (tmp_path / "composability-rubric.json").write_text(json.dumps(rubric), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Invalid rubric criteria list"):
         run.load_cases("all")
 
     _copy_all_eval_files(tmp_path)
     disc = _load("discovery-rubric.json")
     disc["existing-evidence"] = []
     (tmp_path / "discovery-rubric.json").write_text(json.dumps(disc), encoding="utf-8")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="Invalid discovery criteria for existing-evidence"):
         run.load_cases("all")
-
-
-def test_load_cases_allows_non_dict_json_result(tmp_path, monkeypatch):
-    data = _load("feature-cases.json")
-    case = data["cases"][0]
-    case["tool_history"] = [
-        {
-            "tool": case["available_tools"][0]["name"],
-            "arguments": {"endpoint": "usage", "parameters": {}},
-            "result": {
-                "isError": False,
-                "content": [{"type": "text", "text": '["parcels", "other"]'}],
-            },
-        }
-    ]
-    _write(tmp_path, monkeypatch, cases=data)
-    loaded = run.load_cases("feature")
-    assert len(loaded) == 8
 
 
 def test_validate_enforces_checks_under_python_optimize(tmp_path):
@@ -608,7 +602,7 @@ def test_validate_enforces_checks_under_python_optimize(tmp_path):
     )
     proc = subprocess.run([sys.executable, "-O", "-c", script], text=True, capture_output=True)
     assert proc.returncode != 0
-    assert "AssertionError" in proc.stderr
+    assert "AssertionError: Unknown expected_skill label" in proc.stderr
 
 
 def _stage_skill_dir(tmp_path: Path) -> Path:

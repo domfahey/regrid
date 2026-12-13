@@ -1085,13 +1085,19 @@ def test_save_checkpoint_fallback_cleans_up_on_write_failure_and_fsyncs_on_succe
     assert dest_ok.read_bytes() == b"existing-checkpoint"
 
 
-@pytest.mark.parametrize("depth", [94])
-def test_set_result_and_validate_accept_max_nesting_boundary(depth):
+def test_max_depth_evidence_survives_caller_mutation_and_checkpoint_round_trip(tmp_path):
     doc = workflow.new_workflow("boundary-ok", [request()], 1, 1)
     row = success(doc["results"][0])
-    row["candidates"][0]["facts"] = {"nested": _nested_list(depth)}
+    row["candidates"][0]["facts"] = {"nested": _nested_list(94)}
     updated = workflow.set_result(doc, row)
+    row["candidates"][0]["facts"]["nested"].clear()
     workflow.validate(updated)
+    path = tmp_path / "checkpoint.json"
+    workflow.save_checkpoint(updated, path, requested=True)
+    restored = workflow.load_checkpoint(path)
+    assert restored["results"][0]["candidates"][0]["facts"] == {"nested": _nested_list(94)}
+    assert restored["budget"] == doc["budget"] and restored["attempts"] == []
+    assert doc["results"][0]["candidates"] == []
 
 
 @pytest.mark.parametrize("depth", [95, 96])

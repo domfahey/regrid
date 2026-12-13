@@ -110,9 +110,12 @@ def test_display_geometry_excludes_unchecked_members(tmp_path, neighbour, antime
         parcel_map.render(source, output)
     embedded = _embedded_data(output, "neighbour-data" if neighbour else "parcel-data")
     displayed = embedded[0]["geometry"]
-    assert set(displayed) == {"type", "coordinates"}
-    if antimeridian:
-        assert all(position[0] > 0 for position in displayed["coordinates"][0])
+    expected = (
+        _ring([[179.95, 52.0], [180.05, 52.0], [180.05, 52.1], [179.95, 52.1]])
+        if antimeridian
+        else square()
+    )
+    assert displayed == expected
     parcel_map.export(tmp_path / "r.json", geojson_path=tmp_path / "o.geojson")
     exported = json.loads((tmp_path / "o.geojson").read_text())["features"][0]["geometry"]
     assert exported == geometry
@@ -393,8 +396,15 @@ def test_validate_geometry_rejects_non_us():
         (-170.7, -14.3),  # American Samoa
     ],
 )
-def test_us_bounds_accept_territories_and_aleutians(lon, lat):
-    parcel_map.validate_geometry(square(lon=lon, lat=lat))
+def test_us_bounds_preserve_territory_and_aleutian_geometry(tmp_path, lon, lat):
+    geometry = square(lon=lon, lat=lat)
+    area = expected_sqft(lon=lon, lat=lat)
+    source = write_response(tmp_path / "r.json", feature(geometry, ll_gissqft=area))
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(source, output)
+    assert _embedded_data(output)[0]["geometry"] == geometry
+    assert summary["area_checks"][0]["computed_sqft"] == pytest.approx(area)
+    assert summary["warnings"] == []
 
 
 def test_area_check_ok_mismatch_unavailable():
@@ -622,7 +632,7 @@ def test_extracted_map_helper_renders(tmp_path):
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert output.exists()
+    assert dict(_embedded_data(output)[0]["facts"])["Owner"] == "Example LLC"
     assert json.loads(result.stdout)["features"] == 1
 
 
@@ -654,10 +664,15 @@ def test_single_feature_all_candidates_is_labelled_candidate(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "properties",
-    ["x", {"fields": [1]}, {"fields": "x"}, [1]],
+    "properties,headline",
+    [
+        ("x", "not in record"),
+        ({"fields": [1], "headline": "12 Main St"}, "12 Main St"),
+        ({"fields": "x"}, "not in record"),
+        ([1], "not in record"),
+    ],
 )
-def test_malformed_properties_do_not_traceback(tmp_path, properties):
+def test_malformed_fields_keep_valid_headline_and_geometry(tmp_path, properties, headline):
     bad = {"type": "Feature", "geometry": square(), "properties": properties}
     assert parcel_map.area_check(bad)["status"] == "unavailable"
     response = write_response(tmp_path / "r.json", bad)
@@ -666,16 +681,22 @@ def test_malformed_properties_do_not_traceback(tmp_path, properties):
         capture_output=True,
         text=True,
     )
-    # Malformed properties degrade to "not in record" rather than failing or crashing.
     assert result.returncode == 0 and result.stderr == ""
     assert json.loads(result.stdout)["area_checks"][0]["status"] == "unavailable"
-    assert "not in record" in (tmp_path / "m.html").read_text(encoding="utf-8")
+    (parcel,) = _embedded_data(tmp_path / "m.html")
+    assert parcel["geometry"] == square()
+    facts = dict(parcel["facts"])
+    assert facts["Owner"] == facts["Parcel number"] == "not in record"
+    assert facts["Headline"] == headline
 
 
-def test_missing_fact_renders_not_in_record(tmp_path):
-    response = write_response(tmp_path / "r.json", good_feature())
-    parcel_map.render(response, tmp_path / "m.html")
-    assert "not in record" in (tmp_path / "m.html").read_text(encoding="utf-8")
+def test_missing_owner_is_distinct_from_present_parcel_number(tmp_path):
+    response = write_response(tmp_path / "r.json", good_feature(parcelnumb="0012-A"))
+    output = tmp_path / "m.html"
+    parcel_map.render(response, output)
+    facts = dict(_embedded_data(output)[0]["facts"])
+    assert facts["Owner"] == "not in record"
+    assert facts["Parcel number"] == "0012-A"
 
 
 def test_mismatch_is_named_in_warning_and_guide(tmp_path):
@@ -1540,8 +1561,12 @@ def test_same_file_key_detects_loop_when_resolve_is_silent(tmp_path, monkeypatch
         parcel_map.same_file_key(tmp_path / "a")
 
 
-def test_same_file_key_missing_output_is_fine(tmp_path):
-    assert parcel_map.same_file_key(tmp_path / "nope" / "out.html")
+def test_missing_output_identity_resolves_aliases_without_creating_files(tmp_path):
+    output = tmp_path / "new" / "out.html"
+    alias = tmp_path / "other" / ".." / "new" / "OUT.html"
+    assert parcel_map.same_file_key(output) == parcel_map.same_file_key(alias)
+    assert parcel_map.same_file_key(output) != parcel_map.same_file_key(tmp_path / "out.html")
+    assert not output.parent.exists()
 
 
 def test_same_file_key_other_oserror_is_not_labelled_a_loop(tmp_path, monkeypatch):
@@ -1596,12 +1621,19 @@ def test_render_prunes_geometry_once_per_feature(tmp_path, monkeypatch):
         return real_prune(geometry)
 
     monkeypatch.setattr(parcel_map, "_prune_geometry_with_area", spy_prune)
-    response = write_response(tmp_path / "r.json", good_feature())
-    parcel_map.render(response, tmp_path / "m.html")
-    assert calls == 1
+    first = square()
+    first["coordinates"].append(_sliver(-75.0295, 39.9005))
+    second = square(lon=-75.0, size=0.002)
+    response = write_response(tmp_path / "r.json", feature(first), feature(second))
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, all_candidates=True)
+    assert calls == 2
+    assert [item["geometry"] for item in _embedded_data(output)] == [square(), second]
+    assert summary["warnings"] == ["Candidate 1: Degenerate ring skipped"]
 
 
-def test_export_hoists_fields_once_per_feature(tmp_path, monkeypatch):
+@pytest.mark.parametrize("format_name", ["csv", "geojson"])
+def test_export_uses_each_parcels_own_fields_once(tmp_path, monkeypatch, format_name):
     calls = 0
     real_fields = parcel_map._fields
 
@@ -1611,9 +1643,27 @@ def test_export_hoists_fields_once_per_feature(tmp_path, monkeypatch):
         return real_fields(feat)
 
     monkeypatch.setattr(parcel_map, "_fields", spy_fields)
-    response = write_response(tmp_path / "r.json", good_feature(zoning="R1"))
-    parcel_map.export(response, csv_path=tmp_path / "o.csv")
-    assert calls == 1
+    first = good_feature(parcelnumb="001", owner="First Owner")
+    second = good_feature(parcelnumb="002", owner="=Second", ll_last_refresh="2026-11-03")
+    second["properties"]["ll_uuid"] = "parcel-2"
+    response = write_response(tmp_path / "r.json", first, second)
+    target = tmp_path / f"out.{format_name}"
+    if format_name == "csv":
+        parcel_map.export(response, csv_path=target)
+        with target.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert rows[0]["ll_last_refresh"] == ""
+        assert rows[1]["owner"] == "'=Second"
+    else:
+        parcel_map.export(response, geojson_path=target)
+        rows = [f["properties"] for f in json.loads(target.read_text(encoding="utf-8"))["features"]]
+        assert rows[0]["ll_last_refresh"] is None
+        assert rows[1]["owner"] == "=Second"
+    assert calls == 2
+    assert [row["parcelnumb"] for row in rows] == ["001", "002"]
+    assert rows[0]["owner"] == "First Owner"
+    assert rows[1]["ll_uuid"] == "parcel-2"
+    assert rows[1]["ll_last_refresh"] == "2026-11-03"
 
 
 def _deep_list(depth: int = DEEP_DUMPS_DEPTH) -> list:
@@ -1791,7 +1841,7 @@ def test_render_computes_ring_areas_once_and_matches_geometry_area_sqft(tmp_path
     outer = square()
     hole = square(lon=-75.03 + 0.00025, lat=39.9 + 0.00025, size=0.0005)["coordinates"][0]
     with_hole = {"type": "Polygon", "coordinates": [outer["coordinates"][0], hole]}
-    expected = parcel_map.geometry_area_sqft(with_hole)
+    expected = expected_sqft() - expected_sqft(lat=39.90025, size=0.0005)
     response = write_response(tmp_path / "r.json", feature(with_hole, ll_gissqft=expected))
 
     ring_calls = 0
@@ -1805,7 +1855,7 @@ def test_render_computes_ring_areas_once_and_matches_geometry_area_sqft(tmp_path
     monkeypatch.setattr(parcel_map, "_ring_area_m2", spy_ring_area)
     summary = parcel_map.render(response, tmp_path / "m.html")
     assert ring_calls == 2
-    assert summary["area_checks"][0]["computed_sqft"] == expected
+    assert summary["area_checks"][0]["computed_sqft"] == pytest.approx(expected)
     assert summary["area_checks"][0]["status"] == "ok"
 
 

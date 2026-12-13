@@ -5,6 +5,8 @@ import importlib.util
 import shutil
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SCRIPTS = Path("plugins/regrid-research/skills/property-research/scripts")
 OFFLINE = Path("src/regrid/offline")
@@ -28,30 +30,37 @@ def make_tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_skill_copies_match_sources():
-    assert sync_module.sync(ROOT, check=True) == []
+@pytest.mark.parametrize("name", ["map.py", "fields.py", "freshness.py"])
+def test_skill_copies_match_sources_and_sync_repairs_drift(tmp_path, name):
+    expected = (ROOT / OFFLINE / name).read_bytes()
+    assert (ROOT / SKILL_SCRIPTS / name).read_bytes() == expected
 
-
-def test_check_reports_drift_without_writing(tmp_path):
     fake = make_tree(tmp_path)
-    (fake / SKILL_SCRIPTS / "map.py").write_text("# edited\n", encoding="utf-8")
-    assert sync_module.sync(fake, check=True) == ["map.py"]
-    assert (fake / SKILL_SCRIPTS / "map.py").read_text(encoding="utf-8") == "# edited\n"
+    target = fake / SKILL_SCRIPTS / name
+    # Include a line-ending change. Check mode must leave even this difference intact.
+    edited = expected.replace(b"\n", b"\r\n")
+    target.write_bytes(edited)
+    assert sync_module.sync(fake, check=True) == [name]
+    assert target.read_bytes() == edited
+    assert sync_module.sync(fake, check=False) == [name]
+    assert target.read_bytes() == expected
+    assert (fake / OFFLINE / name).read_bytes() == expected
+    assert sync_module.sync(fake, check=False) == []
 
 
-def test_sync_writes_identical_copy(tmp_path):
+def test_sync_can_rebuild_missing_helpers_without_touching_workflow(tmp_path):
     fake = make_tree(tmp_path)
-    (fake / SKILL_SCRIPTS / "map.py").write_text("# edited\n", encoding="utf-8")
-    assert sync_module.sync(fake, check=False) == ["map.py"]
-    assert sync_module.sync(fake, check=True) == []
-
-
-def test_missing_skill_copy_counts_as_drift(tmp_path):
-    fake = make_tree(tmp_path)
-    (fake / SKILL_SCRIPTS / "map.py").unlink()
-    assert sync_module.sync(fake, check=True) == ["map.py"]
-    assert sync_module.sync(fake, check=False) == ["map.py"]
-    assert (fake / SKILL_SCRIPTS / "map.py").exists()
+    helpers = ["map.py", "fields.py", "freshness.py"]
+    scripts = fake / SKILL_SCRIPTS
+    workflow = (scripts / "workflow.py").read_bytes()
+    for name in helpers:
+        (scripts / name).unlink()
+    assert sorted(sync_module.sync(fake, check=True)) == sorted(helpers)
+    assert not any((scripts / name).exists() for name in helpers)
+    assert sorted(sync_module.sync(fake, check=False)) == sorted(helpers)
+    for name in helpers:
+        assert (scripts / name).read_bytes() == (ROOT / OFFLINE / name).read_bytes()
+    assert (scripts / "workflow.py").read_bytes() == workflow
 
 
 def test_cli_check_exit_codes(tmp_path, capsys):

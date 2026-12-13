@@ -5,13 +5,13 @@ import traceback
 
 import httpx
 import pytest
+from http_fixtures import response_transport
 
 from regrid import (
     AuthenticationError,
     QueryPagingError,
     RegridDecodeError,
     RegridHTTPError,
-    paged_search_typed,
 )
 from regrid.models import (
     ClientTokenResponse,
@@ -417,80 +417,43 @@ def test_typed_validate_query_sends_nothing_and_checks_paging():
     assert seen == []
 
 
-def test_typed_client_property_parity_and_read_only():
+def test_typed_and_raw_share_read_only_settings_and_apply_them_to_requests():
     seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json=PARCELS)
-
+    transport = response_transport([PARCELS, httpx.Response(200, content=b"tile")], seen=seen)
     with TypedRegridClient(
         "test-auth-token",
         base_url="https://example.test/api/v2",
         tiles_base_url="https://tiles.example.test",
         timeout=12.5,
-        transport=httpx.MockTransport(handler),
+        transport=transport,
     ) as client:
         assert client.base_url == client.raw.base_url == "https://example.test/api/v2"
         assert client.tiles_base_url == client.raw.tiles_base_url == "https://tiles.example.test"
         assert client.timeout == client.raw.timeout == 12.5
         assert client.request_count == client.raw.request_count == 0
 
-        client.point(40.5, -105.2)
-        assert client.request_count == client.raw.request_count == 1
-        client.raw.area(POINT)
-        assert client.request_count == client.raw.request_count == 2
-
         for attr, value in (
             ("base_url", "https://other.test/api/v2"),
             ("tiles_base_url", "https://other-tiles.test"),
             ("timeout", 99.0),
-            ("request_count", 0),
+            ("request_count", 1),
         ):
             with pytest.raises(AttributeError):
                 setattr(client, attr, value)
 
+        assert client.point(40.5, -105.2).to_dict() == PARCELS
+        assert client.request_count == client.raw.request_count == 1
+        assert client.raw.tile(10, 0, 0) == b"tile"
+        assert client.request_count == client.raw.request_count == 2
 
-def test_typed_client_paged_search_typed():
-    pages = [
-        {"parcels": {"type": "FeatureCollection", "features": [{"type": "Feature", "id": 1}]}},
-        {"parcels": {"type": "FeatureCollection", "features": [{"type": "Feature", "id": 2}]}},
+    assert [(r.url.host, r.url.path) for r in seen] == [
+        ("example.test", "/api/v2/parcels/point"),
+        ("tiles.example.test", "/api/v1/parcels/10/0/0.mvt"),
     ]
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json=pages[min(len(seen), len(pages)) - 1])
-
-    with TypedRegridClient("test-auth-token", transport=httpx.MockTransport(handler)) as client:
-        result = paged_search_typed(
-            client,
-            "query",
-            max_records=2,
-            limit=1,
-            args={"fields": {"geoid": {"eq": "48113"}}},
+    for request in seen:
+        assert request.extensions["timeout"] == dict.fromkeys(
+            ("connect", "read", "write", "pool"), 12.5
         )
-        assert client.request_count == 2
-    assert isinstance(result, ParcelResponse)
-    assert result.parcels is not None
-    assert [f.id for f in result.parcels.features] == [1, 2]
-    assert result.to_dict()["pages"] == 2
-    assert result.to_dict()["complete"] is True
-
-
-def test_typed_client_paged_search_typed_requires_dataset() -> None:
-    with TypedRegridClient(
-        "test-auth-token",
-        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"unexpected": 1})),
-    ) as client:
-        with pytest.raises(RegridDecodeError, match="response failed schema validation"):
-            paged_search_typed(
-                client,
-                "query",
-                max_records=2,
-                limit=1,
-                args={"fields": {"geoid": {"eq": "48113"}}},
-            )
 
 
 def test_typed_validate_converts_recursion_error_to_sanitized_decode_error(monkeypatch) -> None:
