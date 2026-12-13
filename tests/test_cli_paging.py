@@ -2,6 +2,7 @@ import json
 
 import httpx
 import pytest
+from http_fixtures import install_bodies
 
 from regrid import cli, paging
 from regrid.client import RegridClient
@@ -14,20 +15,10 @@ def feats(*ids):
 
 
 def install(monkeypatch, pages):
-    seen = []
-
-    def handle(request):
-        seen.append(request)
-        body = pages[min(len(seen), len(pages)) - 1]
-        return httpx.Response(
-            200, json={"parcels": {"type": "FeatureCollection", "features": body}}
-        )
-
-    monkeypatch.setenv("REGRID_TOKEN", "secret")
-    monkeypatch.setattr(
-        cli, "RegridClient", lambda **kw: RegridClient(**kw, transport=httpx.MockTransport(handle))
+    return install_bodies(
+        monkeypatch,
+        [{"parcels": {"type": "FeatureCollection", "features": features}} for features in pages],
     )
-    return seen
 
 
 def test_normal_paging(monkeypatch, capsys):
@@ -139,21 +130,43 @@ def test_non_integer_max_records(monkeypatch, capsys):
     assert "argument --max-records: invalid int value: 'x'" in captured.err
 
 
-def test_area_and_query(monkeypatch, capsys):
-    seen = install(monkeypatch, [feats(1, 2), feats(3, 4)])
-    geo = '{"type":"Point","coordinates":[1,2]}'
-    area = ["area", "--geojson", geo, "--max-records", "4", "--options", '{"limit":2}']
-    assert cli.main(area) == 0
-    area_data = json.loads(capsys.readouterr().out)
-    assert [f["id"] for f in area_data["parcels"]["features"]] == [1, 2, 3, 4]
-    query = ["query", "--fields", '{"geoid":{"eq":"48113"}}', "--max-records", "2"]
-    assert cli.main([*query, "--options", '{"limit":2}']) == 0
-    assert len(seen) == 3
-    assert [r.url.path for r in seen] == ["/api/v2/parcels/area"] * 2 + ["/api/v2/parcels/query"]
-    assert [r.url.params["limit"] for r in seen] == ["2", "2", "2"]
-    assert [r.url.params.get("offset_id") for r in seen] == ["0", "2", "0"]
-    assert seen[0].url.params["geojson"] == geo
-    assert seen[2].url.params["fields[geoid][eq]"] == "48113"
+@pytest.mark.parametrize(
+    "command,filters",
+    [
+        (POINT, {"lat": "30.0", "lon": "-90.0"}),
+        (
+            ["area", "--geojson", '{"type":"Point","coordinates":[1,2]}'],
+            {"geojson": '{"type":"Point","coordinates":[1,2]}'},
+        ),
+        (["query", "--fields", '{"geoid":{"eq":"48113"}}'], {"fields[geoid][eq]": "48113"}),
+    ],
+    ids=["point", "area", "query"],
+)
+def test_paging_keeps_filters_and_return_flags_until_budget_is_met(
+    command, filters, monkeypatch, capsys
+):
+    seen = install(monkeypatch, [feats(1, 7), feats(8, 12)])
+    options = '{"limit":2,"return_parcels":true,"return_count":false}'
+    assert cli.main([*command, "--max-records", "4", "--options", options]) == 0
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    assert data["complete"] is True and data["pages"] == 2
+    assert data["parcels"]["features"] == feats(1, 7, 8, 12)
+    assert err.splitlines() == [
+        "regrid: up to 2 requests for 4 records",
+        "regrid: requests made: 2",
+    ]
+    for request, cursor in zip(seen, ("0", "7"), strict=True):
+        assert request.url.path == f"/api/v2/parcels/{command[0]}"
+        expected = {
+            **filters,
+            "limit": "2",
+            "offset_id": cursor,
+            "return_parcels": "true",
+            "return_count": "false",
+        }
+        for key, value in expected.items():
+            assert request.url.params.get_list(key) == [value]
 
 
 def test_mid_paging_error_prints_partial(monkeypatch, capsys):
@@ -238,28 +251,6 @@ def test_incomplete_when_request_cap_reached_short_of_total(monkeypatch, capsys)
     assert cli.main([*POINT, "--max-records", "4", "--options", '{"limit":2}']) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["complete"] is False and len(data["parcels"]["features"]) == 3
-
-
-def test_full_result_at_requested_total_is_complete(monkeypatch, capsys):
-    seen = install(monkeypatch, [feats(1, 2), feats(3, 4)])
-    assert cli.main([*POINT, "--max-records", "4", "--options", '{"limit":2}']) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert len(seen) == 2 and data["complete"] is True and data["pages"] == 2
-    assert [f["id"] for f in data["parcels"]["features"]] == [1, 2, 3, 4]
-
-
-def install_bodies(monkeypatch, bodies):
-    seen = []
-
-    def handle(request):
-        seen.append(request)
-        return httpx.Response(200, json=bodies[min(len(seen), len(bodies)) - 1])
-
-    monkeypatch.setenv("REGRID_TOKEN", "secret")
-    monkeypatch.setattr(
-        cli, "RegridClient", lambda **kw: RegridClient(**kw, transport=httpx.MockTransport(handle))
-    )
-    return seen
 
 
 def test_other_top_level_keys_are_preserved(monkeypatch, capsys):
@@ -407,14 +398,6 @@ def test_return_parcels_false_with_max_records_rejected(monkeypatch, capsys, com
     assert seen == [] and err.count("regrid: requests made:") == 1
     assert "--max-records conflicts with return_parcels=false" in err
     assert "requests made: 0" in err
-
-
-def test_return_parcels_true_with_max_records_allowed(monkeypatch, capsys):
-    seen = install(monkeypatch, [feats(1, 2)])
-    opts = '{"limit":2,"return_parcels":true}'
-    assert cli.main([*POINT, "--max-records", "4", "--options", opts]) == 0
-    capsys.readouterr()
-    assert len(seen) == 2 and seen[0].url.params["return_parcels"] == "true"
 
 
 def test_paging_option_with_max_records_rejected(monkeypatch, capsys):
@@ -627,20 +610,6 @@ def test_paging_validation_surfaces_non_paging_errors(monkeypatch, capsys):
     assert "--max-records is incompatible with these query filters" in capsys.readouterr().err
 
 
-def _paged(monkeypatch, first, second):
-    pages = [first, second]
-    seen = []
-
-    def handle(request):
-        seen.append(request)
-        return httpx.Response(200, json=pages[min(len(seen), 2) - 1])
-
-    monkeypatch.setenv("REGRID_TOKEN", "secret")
-    monkeypatch.setattr(
-        cli, "RegridClient", lambda **kw: RegridClient(**kw, transport=httpx.MockTransport(handle))
-    )
-
-
 def _page(ids, **extra):
     return {"parcels": {"type": "FeatureCollection", "features": feats(*ids)}, **extra}
 
@@ -658,7 +627,7 @@ def test_merge_adds_keys_first_seen_on_later_pages(monkeypatch, capsys):
         explicit_null=None,
         status="second",
     )
-    _paged(monkeypatch, first, second)
+    install_bodies(monkeypatch, [first, second])
     assert cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}']) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["extras"] == [1] and data["buildings"]["features"] == [{"id": 9}]
@@ -670,7 +639,7 @@ def test_merge_adds_keys_first_seen_on_later_pages(monkeypatch, capsys):
 def test_merge_shape_mismatch_keeps_first_and_notes_once(monkeypatch, capsys):
     first = _page([1, 2], extras=[1], buildings={"features": [{"id": 8}]})
     second = _page([2, 3], extras={"a": 1}, buildings=[5])
-    _paged(monkeypatch, first, second)
+    install_bodies(monkeypatch, [first, second])
     assert cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}']) == 0
     out, err = capsys.readouterr()
     data = json.loads(out)
@@ -779,36 +748,23 @@ def test_extend_new_skips_duplicates_within_incoming_page():
     assert current == [{"id": 1}, {"id": 2}, {"id": 3}]
 
 
-def test_return_count_false_is_allowed(monkeypatch, capsys):
-    seen = install(monkeypatch, [feats(1, 2)])
-    opts = '{"limit":2,"return_count":false}'
-    assert cli.main([*POINT, "--max-records", "2", "--options", opts]) == 0
-    assert len(seen) == 1 and seen[0].url.params["return_count"] == "false"
-
-
-def test_first_page_is_deduplicated_like_later_pages(monkeypatch, capsys):
-    def fcoll(*features):
-        return {"type": "FeatureCollection", "features": list(features)}
-
-    b1 = {"type": "Feature", "id": "b1", "properties": {}}
+def test_paging_deduplicates_objects_but_keeps_repeated_scalars(monkeypatch, capsys):
     bodies = [
-        {
-            "parcels": fcoll(*feats(1, 2)),
-            "buildings": fcoll(b1, dict(b1)),
-            "tags": ["a", "a", {"k": 1}, {"k": 1}],
-        }
+        _page([1, 2], buildings=fc(["b1", "b1"]), tags=["a", "a", {"k": 1}, {"k": 1}]),
+        _page([3], buildings=fc(["b1", "b2", "b2"]), tags=["a", {"k": 1}, {"k": 2}, {"k": 2}]),
     ]
-    install_bodies(monkeypatch, bodies)
-    assert cli.main([*POINT, "--max-records", "2", "--options", '{"limit":2}']) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert [f["id"] for f in data["buildings"]["features"]] == ["b1"]
-    assert data["tags"] == ["a", "a", {"k": 1}]
-
-
-def test_later_pages_keep_repeated_non_dict_items():
-    current = ["a"]
-    paging._extend_new(current, ["a", "b", {"id": 1}, {"id": 1}])
-    assert current == ["a", "a", "b", {"id": 1}]
+    seen = install_bodies(monkeypatch, bodies)
+    assert cli.main([*POINT, "--max-records", "4", "--options", '{"limit":2}']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == _page(
+        [1, 2, 3],
+        buildings=fc(["b1", "b2"]),
+        tags=["a", "a", {"k": 1}, "a", {"k": 2}],
+        pages=2,
+        complete=True,
+    )
+    assert len(seen) == 2
+    assert err.splitlines()[-1] == "regrid: requests made: 2"
 
 
 def _building(uuid_list):
@@ -830,16 +786,7 @@ def test_sibling_dropped_only_when_it_references_dropped_and_no_kept_uuid():
 
 
 def test_parcel_dedupe_handles_unhashable_ids(monkeypatch, capsys):
-    def with_ids(*ids):
-        return {
-            "parcels": {
-                "type": "FeatureCollection",
-                "features": [{"type": "Feature", "id": i, "properties": {}} for i in ids],
-            }
-        }
-
-    first, second = with_ids({"k": 1}, 5), with_ids(5, 6)
-    _paged(monkeypatch, first, second)
+    install_bodies(monkeypatch, [_page([{"k": 1}, 5]), _page([5, 6])])
     code = cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}'])
     assert code == 0
     data = json.loads(capsys.readouterr().out)
@@ -848,7 +795,7 @@ def test_parcel_dedupe_handles_unhashable_ids(monkeypatch, capsys):
 
 def test_existing_response_keys_are_never_overwritten(monkeypatch, capsys):
     page = _page([1, 2], pages="s", complete="c", response_pages="mine", response_complete="mine-c")
-    _paged(monkeypatch, page, page)
+    install_bodies(monkeypatch, [page])
     assert cli.main([*POINT, "--max-records", "2", "--options", '{"limit":2}']) == 0
     out, err = capsys.readouterr()
     data = json.loads(out)
@@ -868,7 +815,7 @@ def test_existing_response_keys_are_never_overwritten(monkeypatch, capsys):
 )
 def test_paging_note_names_only_the_key_not_kept(monkeypatch, capsys, existing, kept, dropped):
     page = _page([1, 2], pages="s", complete="c", **{existing: "mine"})
-    _paged(monkeypatch, page, page)
+    install_bodies(monkeypatch, [page])
     assert cli.main([*POINT, "--max-records", "2", "--options", '{"limit":2}']) == 0
     lines = capsys.readouterr().err.splitlines()
     assert (
@@ -931,7 +878,7 @@ def test_trimmed_siblings_never_collect_empty_uuids():
 def test_paging_note_reflects_response_pages_added_on_later_page(monkeypatch, capsys):
     first = _page([1, 2], pages="s")
     second = _page([2, 3], response_pages=[1])
-    _paged(monkeypatch, first, second)
+    install_bodies(monkeypatch, [first, second])
     assert cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}']) == 0
     out, err = capsys.readouterr()
     data = json.loads(out)
@@ -943,7 +890,7 @@ def test_paging_note_reflects_response_pages_added_on_later_page(monkeypatch, ca
 
 
 def test_paging_note_for_pages_first_seen_on_later_page(monkeypatch, capsys):
-    _paged(monkeypatch, _page([1, 2]), _page([3], pages=[7], complete=[8]))
+    install_bodies(monkeypatch, [_page([1, 2]), _page([3], pages=[7], complete=[8])])
     assert cli.main([*POINT, "--max-records", "3", "--options", '{"limit":2}']) == 0
     out, err = capsys.readouterr()
     data = json.loads(out)
@@ -1008,6 +955,7 @@ def test_drop_trimmed_siblings_skips_kept_scan_when_nothing_trimmed(monkeypatch)
     monkeypatch.setattr(paging, "_feature_uuid", lambda f: calls.append(f) or "u1")
     merged = {"buildings": {"type": "FeatureCollection", "features": [_building(["u1"])]}}
     paging._drop_trimmed_siblings(merged, [_uuid_feature(1, "u1")], [])
+    assert merged["buildings"]["features"] == [_building(["u1"])]
     assert calls == []
 
 
@@ -1029,11 +977,12 @@ def test_paged_search_dedupes_merged_collections_linearly(monkeypatch, capsys):
     install_bodies(monkeypatch, bodies)
     assert cli.main([*POINT, "--max-records", "20", "--options", '{"limit":5}']) == 0
     data = json.loads(capsys.readouterr().out)
-    assert len(data["buildings"]["features"]) == 17
+    assert [b["id"] for b in data["buildings"]["features"]] == [f"b{i}" for i in range(1, 18)]
     assert len(calls) == 20
 
 
-def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):
+@pytest.mark.parametrize("overrun", [False, True])
+def test_cli_trims_only_on_overrun_and_reports_incomplete(monkeypatch, capsys, overrun):
     trim_calls = []
     real_drop = paging._drop_trimmed_siblings
 
@@ -1042,53 +991,12 @@ def test_paged_search_skips_redundant_slicing_when_within_total(monkeypatch):
         return real_drop(merged, kept, trimmed)
 
     monkeypatch.setattr(paging, "_drop_trimmed_siblings", spy_drop)
-    install(monkeypatch, [feats(1, 2), feats(3, 4)])
-    progress = {}
-    with RegridClient(
-        token="secret",
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(
-                200,
-                json={
-                    "parcels": {
-                        "type": "FeatureCollection",
-                        "features": feats(1, 2)
-                        if r.url.params["offset_id"] == "0"
-                        else feats(3, 4),
-                    }
-                },
-            )
-        ),
-    ) as client:
-        result = cli._paged_search(
-            client, "point", {"lat": 30.0, "lon": -90.0}, {"limit": 2}, 4, progress
-        )
-    assert trim_calls == []
-    assert [f["id"] for f in result["parcels"]["features"]] == [1, 2, 3, 4]
-    assert progress["features"] == result["parcels"]["features"]
-    assert progress["features"] is not result["parcels"]["features"]
-
-    trim_calls.clear()
-    progress_over = {}
-    with RegridClient(
-        token="secret",
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(
-                200,
-                json={
-                    "parcels": {
-                        "type": "FeatureCollection",
-                        "features": feats(1, 2)
-                        if r.url.params["offset_id"] == "0"
-                        else feats(3, 4, 5),
-                    }
-                },
-            )
-        ),
-    ) as client:
-        trimmed_result = cli._paged_search(
-            client, "point", {"lat": 30.0, "lon": -90.0}, {"limit": 2}, 4, progress_over
-        )
-    assert trim_calls == [(4, 1)]
-    assert [f["id"] for f in trimmed_result["parcels"]["features"]] == [1, 2, 3, 4]
-    assert len(progress_over["features"]) == 4
+    last_page = feats(3, 4, 5) if overrun else feats(3, 4)
+    seen = install(monkeypatch, [feats(1, 2), last_page])
+    assert cli.main([*POINT, "--max-records", "4", "--options", '{"limit":2}']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == _page([1, 2, 3, 4], pages=2, complete=not overrun)
+    assert [request.url.params["offset_id"] for request in seen] == ["0", "2"]
+    assert err.splitlines()[-1] == "regrid: requests made: 2"
+    assert ("paging stopped: page exceeded requested limit" in err) is overrun
+    assert trim_calls == ([(4, 1)] if overrun else [])

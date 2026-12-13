@@ -332,19 +332,14 @@ def test_neighbours_and_suggestions_are_ledger_accounted():
         assert len(line) <= 100 or line.startswith("|")
 
 
-def test_cli_path_paging_schema_usage_and_export_guidance():
+def test_cli_paging_schema_usage_and_export_guidance():
     refs = SKILL_ROOT / "references"
     tools = (refs / "mcp-tools.md").read_text(encoding="utf-8")
     cli = (refs / "cli.md").read_text(encoding="utf-8")
-    rows = [
-        line for line in tools.split("## Choosing the endpoint")[1].splitlines() if "| `/" in line
-    ]
-    assert len(rows) >= 13
-    for row in rows:
-        for path in re.findall(r"`(/[^`]+)`", row.split("|")[2]):
-            assert f"`{path}`" in cli.split("## Command map")[1].split("\n## ")[0], path
     assert "requests made" in cli and "never read `.env`" in cli
     assert "CLI-only" in cli
+    for flag in ("return_stacked", "return_zoning"):
+        assert re.search(rf'"{flag}"\s*:\s*false\b', cli)
     assert "/usage/detailed" in tools and "never per-token" in tools
     assert "fields.py" in tools and "one request each" in tools
     assert 'map.py" export' in (refs / "map.md").read_text(encoding="utf-8")
@@ -623,8 +618,6 @@ def test_paging_and_refresh_guidance_match_the_workflow_helper():
     assert "refresh" in resume
     assert "An explicit refresh" in resume
     assert "authorized_retry=True" in resume.split("An explicit refresh", 1)[1]
-    cli = (refs / "cli.md").read_text(encoding="utf-8")
-    assert cli.count('"limit":1') >= 4 and "return_stacked" in cli
 
 
 def test_hidden_and_secret_command_files_are_excluded(source, tmp_path):

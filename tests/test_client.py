@@ -1,3 +1,5 @@
+import traceback
+
 import httpx
 import pytest
 
@@ -36,6 +38,9 @@ def test_public_schema_requires_no_token_and_never_sends_one():
         requests.append(request)
         assert request.url.path == "/api/v2/schemas/parcel"
         assert "token" not in request.url.params
+        assert "authorization" not in request.headers
+        assert all(TOKEN not in value for value in request.headers.values())
+        assert request.content == b""
         return httpx.Response(200, json={"fields": []})
 
     for token in (None, TOKEN):
@@ -49,8 +54,10 @@ def test_authenticated_endpoint_rejects_missing_token_before_network():
         pytest.fail("Unauthenticated request reached transport")
 
     with RegridClient(transport=httpx.MockTransport(handler)) as client:
-        with pytest.raises(AuthenticationError):
+        with pytest.raises(AuthenticationError) as caught:
             client.address("123 Main St")
+        assert caught.value.status_code == 401
+        assert client.request_count == 0
 
 
 @pytest.mark.parametrize("limit", [0, -1, 1001, True, 1.5, "5", [5]])
@@ -95,45 +102,61 @@ def test_custom_max_limit_is_enforced():
     assert seen[0].url.params["limit"] == "10"
 
 
-@pytest.mark.parametrize("status", [401, 403, 429, 500])
-def test_http_errors_are_redacted_and_not_retried(status):
+@pytest.mark.parametrize(
+    "status,error",
+    [
+        (401, AuthenticationError),
+        (403, AuthenticationError),
+        (429, RegridHTTPError),
+        (500, RegridHTTPError),
+    ],
+)
+def test_http_errors_are_classified_redacted_and_not_retried(status, error):
     calls = []
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(status, text=f"Failed token={TOKEN} URL={request.url}")
+        return httpx.Response(status, text=f"private-response {TOKEN}")
 
     with client_for(handler) as client:
         with pytest.raises(RegridHTTPError) as caught:
             client.address("123 Main St")
-    assert isinstance(caught.value, RegridError)
+    # AuthenticationError is itself a RegridHTTPError. Callers distinguish
+    # invalid credentials from throttling and server failures.
+    assert type(caught.value) is error
     assert caught.value.status_code == status
-    assert TOKEN not in str(caught.value)
-    assert TOKEN not in repr(caught.value)
-    assert len(calls) == 1
+    assert str(caught.value) == f"Regrid returned HTTP {status}"
+    assert "private-response" not in repr(caught.value) and TOKEN not in repr(caught.value)
+    assert client.request_count == len(calls) == 1
 
 
-def test_transport_failure_is_redacted_and_not_retried():
+@pytest.mark.parametrize(
+    "exception_type", [httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError]
+)
+def test_transport_failure_is_redacted_and_not_retried(exception_type):
     calls = []
 
     def handler(request):
         calls.append(request)
-        raise httpx.ConnectError(f"Failed URL {request.url}", request=request)
+        raise exception_type(f"Failed URL {request.url}", request=request)
 
     with client_for(handler) as client:
-        with pytest.raises(RegridError) as caught:
+        with pytest.raises(RegridError, match="^Regrid transport request failed$") as caught:
             client.address("123 Main St")
-    assert TOKEN not in str(caught.value)
+    assert TOKEN not in "".join(traceback.format_exception(caught.value))
     assert TOKEN not in repr(caught.value)
-    assert len(calls) == 1
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert client.request_count == len(calls) == 1
 
 
 def test_malformed_json_is_wrapped_without_exposing_response():
     with client_for(lambda request: httpx.Response(200, text=f"not json {TOKEN}")) as client:
-        with pytest.raises(RegridDecodeError) as caught:
+        with pytest.raises(RegridDecodeError, match="^Regrid returned invalid JSON$") as caught:
             client.address("123 Main St")
-    assert TOKEN not in str(caught.value)
+    assert TOKEN not in "".join(traceback.format_exception(caught.value))
     assert TOKEN not in repr(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert client.request_count == 1
 
 
 def test_point_preserves_coordinate_order():
@@ -172,45 +195,7 @@ def test_redirect_is_not_followed_or_forwarded():
     assert requests[0].url.host == "app.regrid.com"
 
 
-@pytest.mark.parametrize("exception_type", [httpx.ReadTimeout, httpx.RemoteProtocolError])
-def test_network_error_traceback_does_not_disclose_token(exception_type):
-    import traceback
-
-    def handler(request):
-        raise exception_type(f"Failed {request.url}", request=request)
-
-    with client_for(handler) as client:
-        with pytest.raises(RegridError) as caught:
-            client.address("123 Main St")
-    rendered = "".join(traceback.format_exception(caught.value))
-    assert TOKEN not in rendered
-
-
-def test_transport_error_does_not_retain_token_bearing_context():
-    def handler(request):
-        raise httpx.ConnectError("boom", request=request)
-
-    with client_for(handler) as client:
-        with pytest.raises(RegridError) as excinfo:
-            client.address("1 Main St")
-    assert excinfo.value.__context__ is None
-    assert excinfo.value.__cause__ is None
-
-
-def test_decode_error_does_not_retain_response_body_context():
-    def handler(request):
-        return httpx.Response(200, content=b"not json SECRET-BODY")
-
-    with client_for(handler) as client:
-        with pytest.raises(RegridDecodeError) as excinfo:
-            client.address("1 Main St")
-    assert excinfo.value.__context__ is None
-    assert excinfo.value.__cause__ is None
-
-
 def test_send_sanitizes_unicode_encode_error_from_transport():
-    import traceback
-
     def handler(request):
         raise UnicodeEncodeError("utf-8", "secret-token", 0, 1, "surrogates not allowed")
 
@@ -224,8 +209,6 @@ def test_send_sanitizes_unicode_encode_error_from_transport():
 
 
 def test_send_sanitizes_unicode_error_on_unvalidated_surrogate_param():
-    import traceback
-
     def handler(request):
         pytest.fail("Request with lone surrogate should fail during encoding before handler")
 
@@ -247,8 +230,6 @@ def test_send_sanitizes_unicode_error_on_unvalidated_surrogate_param():
 
 
 def test_send_sanitizes_invalid_url_without_leaking_token(monkeypatch):
-    import traceback
-
     with client_for(lambda request: httpx.Response(200, json={})) as client:
 
         def raise_invalid_url(*args, **kwargs):

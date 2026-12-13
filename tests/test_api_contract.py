@@ -472,6 +472,18 @@ OPERATIONS = [
 ]
 
 
+# Each US GET example here uses the full option set from the supplied contract.
+# Share the same inputs with the CLI docs and help tests.
+GET_OPTION_CASES = {
+    op.command[0]: op
+    for op in OPERATIONS
+    if op.verb == "GET"
+    and op.options
+    and "country" not in op.kwargs
+    and op.path != "/usage/detailed"
+}
+
+
 def assert_contract(request, operation):
     expected = operation.expected if operation.public else {**operation.expected, "token": TOKEN}
     assert request.method == operation.verb
@@ -563,11 +575,15 @@ def test_endpoint_specific_parameter_exclusions(method, country, verb, forbidden
         "apn": {"parcelnumb": "0001"},
         "owner": {"owner": "Smith"},
         "parcel": {"ll_uuid": UUID},
-        "parcel_path": {"path": US_PARCEL_PATH},
+        "parcel_path": {"path": CA_PARCEL_PATH if country == "ca" else US_PARCEL_PATH},
     }[method]
+    # Use a value accepted on endpoints that support this option. True is itself
+    # invalid for limit and offset_id, even if the endpoint allows the key.
+    value = {**US_INPUT, **SPATIAL_INPUT, **CURSOR_INPUT, "return_custom_id": True}[forbidden]
     with RegridClient(TOKEN, transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
-            getattr(client, method)(country=country, **arguments, **{forbidden: True})
+            getattr(client, method)(country=country, **arguments, **{forbidden: value})
+        assert calls == [] and client.request_count == 0
         # The same call without the undocumented option is valid, so it was the option
         # (not the base arguments) that was rejected.
         getattr(client, method)(country=country, **arguments)

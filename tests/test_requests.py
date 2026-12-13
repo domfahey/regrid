@@ -279,14 +279,18 @@ def test_sdk_endpoints_reject_lone_surrogates_before_transport(method, kwargs):
     assert caught.value.__cause__ is None
 
 
-def test_valid_non_ascii_utf8_strings_are_accepted(client):
+def test_utf8_and_query_delimiters_survive_request_serialization(client):
     sdk, calls = client
-    sdk.query({"owner": {"eq": "José García"}})
-    sdk.area(
-        geojson={"type": "Point", "coordinates": [0, 0], "note": "Montréal"},
-        method="POST",
-    )
-    assert len(calls) == 2
+    owner = "José García & Peña + Co. #1"
+    geometry = {"type": "Point", "coordinates": [-75, 40], "note": "Café — 東京"}
+    sdk.query({"owner": {"eq": owner, "in": [owner, "李"]}})
+    sdk.area(geojson=geometry, method="POST")
+
+    query, area = calls
+    assert query.url.params["fields[owner][eq]"] == owner
+    assert json.loads(query.url.params["fields[owner][in]"]) == [owner, "李"]
+    assert area.method == "POST" and "geojson" not in area.url.params
+    assert json.loads(area.content) == {"geojson": geometry}
 
 
 @pytest.mark.parametrize("field_name", ["begin_date", "end_date"])

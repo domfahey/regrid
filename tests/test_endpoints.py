@@ -189,7 +189,6 @@ def test_report_is_post_with_encoded_details(recording_client):
         ("address", ("Main",), {"return_count": True}),
         ("address", ("Main",), {"token": "override"}),
         ("address", ("Main",), {"country": "ca", "return_zoning": True}),
-        ("address", ("Main",), {"country": "uk"}),
         ("address", (" ",), {}),
         ("apn", (123,), {}),
         ("point", (40, -105), {"method": "POST"}),
@@ -442,32 +441,31 @@ def test_nested_mapping_proxy_geojson_accepted_by_query_point_and_area(recording
         assert json.loads(req.url.params["geojson"]) == expected
 
 
-def test_parcel_endpoints_validate_country_once_per_request(recording_client, monkeypatch):
-    import regrid.endpoints as endpoints_mod
+@pytest.mark.parametrize(
+    "method,args,route",
+    [
+        ("point", (40.5, -105.2), "point"),
+        ("area", (POINT,), "area"),
+        ("address", ("123 Main",), "address"),
+        ("apn", ("001-A",), "apn"),
+        ("owner", ("Smith",), "owner"),
+        ("query", ({"geoid": {"eq": "48113"}},), "query"),
+        ("parcel", (UUID,), UUID),
+        ("parcel_path", ("/us/co/boulder/1",), "path"),
+    ],
+)
+def test_country_rejected_before_transport_and_us_normalized(recording_client, method, args, route):
+    client, requests = recording_client
+    lookup = getattr(client, method)
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
+        lookup(*args, country="uk")
+    assert client.request_count == 0 and requests == []
 
-    client, _ = recording_client
-    calls: list[str] = []
-    real_country = endpoints_mod._country
-
-    def counting_country(country: str) -> str:
-        calls.append(country)
-        return real_country(country)
-
-    monkeypatch.setattr(endpoints_mod, "_country", counting_country)
-    operations = [
-        lambda: client.point(40.5, -105.2),
-        lambda: client.area(POINT),
-        lambda: client.address("123 Main"),
-        lambda: client.apn("001-A"),
-        lambda: client.owner("Smith"),
-        lambda: client.query({"geoid": {"eq": "48113"}}),
-        lambda: client.parcel(UUID),
-        lambda: client.parcel_path("/us/co/boulder/1"),
-    ]
-    for op in operations:
-        calls.clear()
-        op()
-        assert len(calls) == 1
+    lookup(*args, country="US")
+    (request,) = requests
+    assert request.url.path == f"/api/v2/parcels/{route}"
+    assert request.url.params["return_parcels"] == "true"
+    assert "country" not in request.url.params
 
 
 def test_order_filter_rejected_when_paging_without_validate_fields(recording_client):
