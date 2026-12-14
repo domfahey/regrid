@@ -292,6 +292,15 @@ def test_run_discovery_claude_imports_without_preseeded_discovery(tmp_path, monk
 
 def test_run_trial_includes_trace_sha256_and_is_directly_comparable(tmp_path, monkeypatch):
     trace = '{"type":"system","message":"café"}\n' + success_trace() + "\n"
+    trace_open_newlines: list[object] = []
+    real_open = Path.open
+
+    def spy_open(self, *args, **kwargs):
+        if self.name == "trace.jsonl":
+            trace_open_newlines.append(kwargs.get("newline"))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", spy_open)
     monkeypatch.setattr(
         runner.subprocess,
         "run",
@@ -303,6 +312,7 @@ def test_run_trial_includes_trace_sha256_and_is_directly_comparable(tmp_path, mo
     baseline_report = runner.run_trial(
         "claude", "haiku", "existing-evidence", "baseline", tmp_path, "2.test", 90, 0.5
     )
+    assert trace_open_newlines == ["\n", "\n"]
     for variant, report in (("skill", skill_report), ("baseline", baseline_report)):
         folder = tmp_path / f"haiku-existing-evidence-{variant}"
         assert json.loads((folder / "record.json").read_bytes()) == report

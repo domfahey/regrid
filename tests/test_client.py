@@ -140,11 +140,47 @@ def test_transport_failure_is_redacted_and_not_retried(exception_type):
 
     def handler(request):
         calls.append(request)
-        raise exception_type(f"Failed URL {request.url}", request=request)
+        header_token = request.headers["x-regrid-token"]
+        assert header_token == TOKEN
+        raise exception_type(f"Failed URL {request.url} token={header_token}", request=request)
 
     with client_for(handler) as client:
         with pytest.raises(RegridError, match="^Regrid transport request failed$") as caught:
             client.address("123 Main St")
+    assert TOKEN not in "".join(traceback.format_exception(caught.value))
+    assert TOKEN not in repr(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert client.request_count == len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "exception_type", [httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError]
+)
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda client: client.tilejson(),
+        lambda client: client.tile(15, 9568, 12361),
+        lambda client: client.grid(
+            15,
+            9568,
+            12361,
+            metadata={"grids": ["https://tiles.regrid.com/api/v1/parcels/{z}/{x}/{y}.grid.json"]},
+        ),
+    ],
+    ids=["tilejson", "tile", "grid"],
+)
+def test_tileserver_transport_failure_redacts_query_token_and_is_not_retried(exception_type, call):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert TOKEN in str(request.url)
+        raise exception_type(f"Failed URL {request.url}", request=request)
+
+    with client_for(handler) as client:
+        with pytest.raises(RegridError, match="^Regrid transport request failed$") as caught:
+            call(client)
     assert TOKEN not in "".join(traceback.format_exception(caught.value))
     assert TOKEN not in repr(caught.value)
     assert caught.value.__context__ is None and caught.value.__cause__ is None

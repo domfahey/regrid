@@ -137,7 +137,7 @@ def _merge_page(
                 _shape_note(key, noted, on_note)
         elif isinstance(current, list) or _is_collection(current):
             _shape_note(key, noted, on_note)
-        elif key not in merged:
+        elif current is None:
             merged[key] = value
 
 

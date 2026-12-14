@@ -211,7 +211,7 @@ Status for 0.9.10:
   (delta `1`); `make live-full` passed 22/24 active checks across schemas, parcel
   searches, POST point/area, paging, verse, detailed usage, tilejson, and HTTP 401
   bad-token check (delta `14`), while `tile` and `grid` failed with `HTTP 403` on
-  `tiles.regrid.com` (prior `2026-11-29` `0.6.0` run passed all 26 checks).
+  `tiles.regrid.com` (prior `2026-11-29` `0.6.0` run passed all 24 active checks across 26 requests).
 - Graded offline model evaluations (`2026-11-24`, authorized, `live_calls: 0`,
   Claude CLI `2.1.331`; see `evals/results/model-eval-0.9.7-report.json` — recorded
   with failures before any skill edits):

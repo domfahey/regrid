@@ -70,8 +70,8 @@ Get the user's agreed record budget first. Page only within one task.
 
 Export from a saved response, with no requests:
 `regrid export RESPONSE [--csv F] [--geojson F] [--all-fields] [--replace]`. CSV cells
-starting with `=`, `+`, `-`, `@`, tab or CR get a `'` prefix; plain numbers such as
-`-75.1` stay as they are.
+starting with `=`, `+`, `-`, `@`, tab, CR, or LF (or leading whitespace followed by one of
+those characters) get a `'` prefix; plain numbers such as `-75.1` stay as they are.
 
 ## Flags not in the map
 

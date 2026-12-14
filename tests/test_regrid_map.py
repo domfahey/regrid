@@ -275,6 +275,35 @@ def test_holes_together_can_exhaust_a_polygon(west, split, east, south, north, i
 
 
 @pytest.mark.parametrize(
+    "degenerate_member",
+    [
+        [[[-75.03, 39.9], [-75.03, 39.9], [-75.03, 39.9], [-75.03, 39.9]]],
+        [
+            square(lon=-75.03, lat=39.9, size=1e-7)["coordinates"][0],
+            square(lon=-75.03, lat=39.9, size=2e-7)["coordinates"][0],
+        ],
+    ],
+    ids=["zero-area-member", "tiny-outer-with-larger-hole"],
+)
+def test_area_check_matches_render_for_valid_multipolygon_with_degenerate_member(
+    tmp_path, degenerate_member
+):
+    geometry = {
+        "type": "MultiPolygon",
+        "coordinates": [square()["coordinates"], degenerate_member],
+    }
+    parcel_map.validate_geometry(geometry)
+    item = feature(geometry, ll_gissqft=expected_sqft())
+    direct = parcel_map.area_check(item)
+    assert direct["status"] == "ok"
+    assert direct["computed_sqft"] == pytest.approx(expected_sqft())
+    rendered = parcel_map.render(write_response(tmp_path / "r.json", item), tmp_path / "m.html")
+    assert rendered["area_checks"][0] == direct
+    assert parcel_map.area_check(item, computed_sqft=0.0)["status"] == "unavailable"
+    assert parcel_map.area_check(item, computed_sqft=math.nan)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize(
     "points",
     [
         [[-75, 40], [-74.875, 40.125], [-74.75, 40.25], [-75, 40.5]],

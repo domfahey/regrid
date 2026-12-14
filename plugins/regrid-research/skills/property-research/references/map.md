@@ -75,8 +75,8 @@ python3 "<skill>/scripts/map.py" export RESPONSE.json [--csv F] [--geojson F] [-
 
 CSV has the core columns (headline, path, ll_uuid, owner, parcelnumb, ll_last_refresh,
 ll_gisacre, ll_gissqft, lat, lon); `--all-fields` appends the rest, sorted. Cells that
-start with `=`, `+`, `-`, `@`, tab or CR get a `'` prefix, except plain numbers (`-75.1`
-stays as is). GeoJSON keeps geometry verbatim with the same properties as the CSV (core
+start with `=`, `+`, `-`, `@`, tab, CR, or LF (or leading whitespace followed by one of
+those characters) get a `'` prefix, except plain numbers (`-75.1` stays as is). GeoJSON keeps geometry verbatim with the same properties as the CSV (core
 columns; `--all-fields` adds the rest, sorted). Regrid IDs are exported as given. Never paste geometry into chat.
 Maps and both export formats use `properties.path`, falling back to
 `properties.fields.path` when the first lacks a nonempty string.
