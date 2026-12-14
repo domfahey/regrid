@@ -8,7 +8,7 @@ billable or credentialed call.
 Ranked highest to lowest priority across verification gaps (`P0`–`P1`) and optional
 features/polish (`P2`–`P3`).
 
-## Open (Regrid Research 0.9.10 / SDK 0.6.1)
+## Open (Regrid Research 0.9.11 / SDK 0.7.0)
 
 *No open P0 items.*
 
@@ -19,8 +19,9 @@ features/polish (`P2`–`P3`).
    Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
    (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
    record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` (`claude_code` is now
-   `verified` on `0.9.10`; `claude_apps` and `cowork` remain `not_run`).
+   `plugins/regrid-research/evals/results/map-hosts-0.9.11.json` (last verified `claude_code`
+   and plain-browser check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`, with
+   HTML `render()` unchanged in `0.9.11`; `claude_apps` and `cowork` remain `not_run`).
 2. [ ] **Confirm Tileserver entitlement / tile quota after `2026-12-13` `HTTP 403` on `tile` and `grid`** *(account check; **authorization** before re-running `make live-full`)*:
    during the `2026-12-13` `make live-full` run on SDK `0.6.1`, `tilejson` returned HTTP 200
    while `tile` (`.mvt`) and `grid` (UTFGrid) returned `HTTP 403` with unchanged client code
@@ -57,6 +58,14 @@ features/polish (`P2`–`P3`).
    to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
 
 ## Recently completed
+
+- [x] **Released SDK `0.7.0` (`sdk-v0.7.0`) and Regrid Research `0.9.11` (`regrid-research-v0.9.11`)** (2026-12-14, PR #44–#49):
+  published wheel + 29-file allowlisted sdist and 3 deterministic plugin/skill ZIPs with
+  authorized `make doctor` and `make live` passing end-to-end on `x-regrid-token` header
+  auth (`169` schema definitions, `0` type differences, geometry present, delta `1`),
+  `make check` (`2269 passed`, `99.36%` coverage, `>= 95.00%` across all 21 `src/regrid`
+  modules), `make e2e` (`62 passed`), `evals/run.py validate --suite all` (`27`
+  fixtures/rubrics), and `claude plugin validate --strict`.
 
 - [x] **Parcel API v2 `x-regrid-token` header authentication (Proposal 019, Option A)** (2026-12-13, authorized 0-parcel-charge live probe):
   confirmed `GET /api/v2/usage` (`200`) and `GET /api/v2/parcels/point?return_count=true` (`200`) accept `x-regrid-token` header auth while an unauthenticated control showed `GET /api/v1/parcels?format=mvt` TileJSON returns `200` without credentials. Switched Parcel API v2 requests in `RegridClient._send()` to `x-regrid-token` headers, preserved query-param `token=` for Tileserver v1 (`tilejson`, `tile`, `grid`), added printable-ASCII non-whitespace token validation in `ClientSettings`, and updated tests and docs.

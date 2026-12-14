@@ -14,9 +14,9 @@ its references. Setup is separate from research; choose only one connection.
 
 | Package in `dist/` | Use |
 | --- | --- |
-| `regrid-research-cowork-0.9.10.zip` | Cowork plugin with a remote HTTP connector declaration; credentials configured in Claude |
-| `regrid-research-claude-code-0.9.10.zip` | Claude Code plugin with a native HTTP MCP server and environment placeholder |
-| `regrid-property-research-skill-0.9.10.zip` | Standalone research skill for an already configured Regrid connector |
+| `regrid-research-cowork-0.9.11.zip` | Cowork plugin with a remote HTTP connector declaration; credentials configured in Claude |
+| `regrid-research-claude-code-0.9.11.zip` | Claude Code plugin with a native HTTP MCP server and environment placeholder |
+| `regrid-property-research-skill-0.9.11.zip` | Standalone research skill for an already configured Regrid connector |
 
 The two plugin packages also ship the `/regrid-research:address-map <US street
 address>` command: one address request (plus one optional neighbours request), the
@@ -28,7 +28,7 @@ per host rather than enabling both. Earlier archive versions are superseded.
 
 ## Connect in Cowork
 
-Upload `regrid-research-cowork-0.9.10.zip` under Customize > Plugins > Add > Upload
+Upload `regrid-research-cowork-0.9.11.zip` under Customize > Plugins > Add > Upload
 plugin. Its connector declaration contains only the remote URL, not a local
 process or credential. Add/connect Regrid from the plugin's Connectors tab, or
 configure the same URL through Customize > Connectors:
@@ -43,7 +43,7 @@ configure the same URL through Customize > Connectors:
    without retrieving parcels; public documentation access alone does not verify auth.
 6. Run `/regrid-research:setup`, then ask who owns a specific address once
    authenticated access is verified. If using the standalone skill instead of
-   the plugin, upload `regrid-property-research-skill-0.9.10.zip` through Claude's
+   the plugin, upload `regrid-property-research-skill-0.9.11.zip` through Claude's
    skill interface and ask for the same lookup with your connected Regrid tools.
 
 **Request-header authentication is a limited beta.** If the section is absent,
@@ -65,7 +65,7 @@ been verified in this account.
 
 ## Connect in Claude Code
 
-`regrid-research-claude-code-0.9.10.zip` contains the research and setup skills plus a native
+`regrid-research-claude-code-0.9.11.zip` contains the research and setup skills plus a native
 HTTP MCP server (`"type": "http"`) for the Regrid MCP URL with the
 `x-regrid-token: ${REGRID_TOKEN}` header, which Claude Code expands from the host
 environment. No Node/npx or helper process is needed, and the token never appears in
@@ -193,11 +193,19 @@ stay in the SDK but the skill does not use them).
 
 ## Validation and acceptance
 
-Status for 0.9.10:
+Status for 0.9.11:
 
 - Passed: structural validation (`claude plugin validate --strict`), packaging
   tests, eval fixture/rubric validation, and the offline `make check` suite.
-- Passed (`2026-12-13`, `0.9.10` browser & Claude Code host checks): synthetic US
+- Live SDK check (`2026-12-14`, authorized, SDK `0.7.0`): `make doctor` and
+  `make live` passed end-to-end using `x-regrid-token` header authentication
+  (`169` schema definitions, `0` type differences, geometry present, observed
+  record delta `1`). Prior `2026-12-13` `make live-full` on SDK `0.6.1` passed
+  22/24 active checks across schemas, parcel searches, POST point/area, paging,
+  verse, detailed usage, tilejson, and HTTP 401 bad-token check (delta `14`),
+  while `tile` and `grid` failed with `HTTP 403` on `tiles.regrid.com` (prior
+  `2026-11-29` `0.6.0` run passed all 24 active checks across 26 requests).
+- Earlier browser & Claude Code host checks (`2026-12-13`, `0.9.10`): synthetic US
   parcel (with interior hole) + 2 neighbours rendered via `regrid map --neighbours`
   and verified in headless Chrome/CDP (24 Esri tiles, 2 `unpkg.com` Leaflet assets,
   3 interactive outlines, area check ok, hostile XSS and newline-prefixed CSV
@@ -206,12 +214,8 @@ Status for 0.9.10:
   (`x-regrid-token: ${REGRID_TOKEN}`) `GET /usage` (1 request, 0 parcels) and
   `/regrid-research:address-map` end-to-end (1 lookup, 18 Esri tiles, 2 `unpkg.com`
   assets, 1 parcel outline, 7 info-panel fields, 0 console/page/network errors,
-  0 token leaks). See `evals/results/map-hosts-0.9.10.json`.
-- Live SDK check (`2026-12-13`, authorized, SDK `0.6.1`): `make live` passed
-  (delta `1`); `make live-full` passed 22/24 active checks across schemas, parcel
-  searches, POST point/area, paging, verse, detailed usage, tilejson, and HTTP 401
-  bad-token check (delta `14`), while `tile` and `grid` failed with `HTTP 403` on
-  `tiles.regrid.com` (prior `2026-11-29` `0.6.0` run passed all 24 active checks across 26 requests).
+  0 token leaks). HTML `render()` output is unchanged in `0.9.11`; see
+  `evals/results/map-hosts-0.9.10.json` and `evals/results/map-hosts-0.9.11.json`.
 - Graded offline model evaluations (`2026-11-24`, authorized, `live_calls: 0`,
   Claude CLI `2.1.331`; see `evals/results/model-eval-0.9.7-report.json` — recorded
   with failures before any skill edits):
@@ -233,9 +237,9 @@ Status for 0.9.10:
 - Earlier live checks (authorized, `2026-11-19` / `2026-11-20`): `make live-full`
   checked every read-only endpoint (26 requests) and one POST point request
   verified `return_parcels=true`.
-- Not run for `0.9.10`: fresh offline model evaluations against `0.9.10`, Claude
-  apps and Cowork host UI/map checks (and Cowork connector header import), and
-  Cowork acceptance.
+- Not run for `0.9.11`: fresh `0.9.11` plain-browser and Claude Code / Claude
+  apps / Cowork host UI/map checks (`evals/results/map-hosts-0.9.11.json`), fresh
+  offline model evaluations against `0.9.11`, and Cowork acceptance.
 
 Earlier verification logs (0.2.0 to 0.5.0) live in the repository's
 [evals README](https://github.com/domfahey/regrid/blob/main/plugins/regrid-research/evals/README.md#historical-verification).
