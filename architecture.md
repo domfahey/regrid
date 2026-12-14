@@ -39,12 +39,13 @@ flowchart TD
     HTTP --> API[Regrid Parcel or Tileserver API]
     API --> Decode[HTTP status and JSON validation]
     Decode --> Dict[Raw dictionary]
+    Dict --> App
     Dict --> Models[Optional typed response validation]
     Models --> App
     Dict --> CLI
 ```
 
-`RegridClient` inherits endpoint helpers from `EndpointsMixin` and exposes read-only `base_url`, `tiles_base_url`, and `timeout` properties alongside `request_count`. Helpers validate options against the selected endpoint and country, serialize GeoJSON and field filters, and call `_request`. The transport applies a default search limit, injects the token for authenticated requests, and decodes JSON. Binary tile responses bypass JSON decoding.
+`RegridClient` inherits endpoint helpers from `EndpointsMixin` and exposes read-only `base_url`, `tiles_base_url`, and `timeout` properties alongside `request_count`. Helpers validate options against the selected endpoint and country, serialize GeoJSON and field filters, and call `_request`. The transport applies a default search limit on parcel searches, injects the token for authenticated requests, and decodes JSON. Binary tile responses bypass JSON decoding. Offline CLI commands (`map`, `export`, `fields`) invoke `regrid.offline` directly without constructing a `RegridClient`.
 
 `TypedRegridClient` owns a `RegridClient` exposed as `.raw`; both share one transport and lifetime, and `TypedRegridClient` exposes read-only `base_url`, `tiles_base_url`, `timeout`, and `request_count` properties delegating to `.raw`. Its methods delegate to the raw client, then validate the response (`validate_query()` delegates offline query and paging validation without making a request). UTFGrid can first discover its URL through TileJSON. `.to_dict()` serializes an existing model without another API call. Closing the typed client also closes `.raw`.
 
@@ -58,11 +59,11 @@ Request models use strict types and reject extra parameters. Model schemas for e
 
 Response models validate known fields while allowing unknown fields. County attributes remain extensible dictionaries. Serialization uses aliases and excludes unset defaults, preserving omitted versus explicitly null fields. Count-only responses are selected explicitly rather than being interpreted as empty parcel responses.
 
-Address, ownership, building, zoning, typeahead, and county properties are typed while retaining unknown fields. Direct schema maps expose validated `.field_definitions` without changing their serialized shape. Enveloped schema fields remain accessible through `.schema_`. The API models check GeoJSON structure and leave polygon topology and area checks to the server.
+Address, ownership, building, zoning, typeahead, and county properties are typed while retaining unknown fields. `SchemaResponse.field_definitions` exposes validated definitions for both enveloped schemas (also accessible via `.schema_`) and direct schema maps without changing their serialized shape. The API models check GeoJSON structure and leave polygon topology and area checks to the server.
 
-The offline map helper checks both parcel path locations for US scope and validates boundaries before rendering. Each retained polygon must have positive net area. For measurement only, the helper removes redundant vertices on straight edges, including edges crossing the antimeridian. When several holes share a polygon, an exact planar check catches holes that consume the entire shell despite spherical rounding. Reported areas still use the spherical calculation. HTML receives only checked geometry types and coordinates. GeoJSON export keeps the source geometry.
+The offline map helper checks both parcel path locations for US scope and validates boundaries across `render()`, `export()`, and direct `area_check()`. Each retained polygon must have positive net area. For measurement only, the helper removes redundant vertices on straight edges, including edges crossing the antimeridian. When several holes share a polygon, an exact planar check catches holes that consume the entire shell despite spherical rounding. Reported areas still use the spherical calculation. HTML receives only checked geometry types and coordinates. GeoJSON export keeps the source geometry, and CSV export neutralizes cells starting with `=`, `+`, `-`, `@`, tab, CR, LF, or leading whitespace before those prefixes (plain numbers stay unprefixed).
 
-The freshness CLI caches only responses containing usable US county data. Validation and county lookup unwrap the same collection. For an explicit cache, the CLI checks the destination before dispatch and again after staging. It verifies the open file's identity and rechecks the path's identity, size and timestamps after decoding. A detected change prevents replacement. The final check and atomic rename are separate filesystem operations, so callers should avoid concurrent edits to that path. The managed default can recover from corrupt files.
+The freshness CLI caches only responses containing usable US county data. Validation and county lookup unwrap the same collection. For an explicit cache, the CLI checks the destination before dispatch and again after staging. It opens regular files with `O_NOFOLLOW | O_NONBLOCK`, verifies the open file's identity, and rechecks the path's identity, mode, size, and timestamps after decoding. A detected change prevents replacement. The final check and atomic rename are separate filesystem operations, so callers should avoid concurrent edits to that path. The managed default can recover from corrupt files.
 
 New explicit caches use an exclusive hard link to the staged file. If hard links are unavailable, Windows uses a rename that refuses existing destinations. POSIX uses exclusive creation with mode `0600`. A concurrent reader may see incomplete JSON during that fallback and treat it as a miss.
 
@@ -70,7 +71,7 @@ New explicit caches use an exclusive hard link to the staged file. If hard links
 
 Authentication sends the client token in the `x-regrid-token` HTTP header for Parcel API v2 requests and keeps the `token` query parameter for Tileserver v1 requests (`tilejson`, `tile`, `grid`). The client validates tokens as printable ASCII without whitespace, stores them as `SecretStr`, and unwraps them only when constructing authenticated requests. Public schema requests omit authentication. Base URLs must use HTTPS and contain no credentials, query, or fragment; overrides must point to trusted destinations.
 
-HTTP errors expose status codes without upstream bodies or request URLs. Request and typed-response validation failures discard the input-bearing Pydantic exception. Invalid JSON and non-finite upstream numbers are rejected. Temporary-token models mask credentials in normal representations; explicit `.to_dict()` exports reveal their temporary token.
+HTTP errors expose status codes without upstream bodies or request URLs; missing credentials and HTTP 401/403 raise `AuthenticationError`. Transport, JSON-decode, invalid-UUID, request-validation, and typed-response validation failures discard their underlying `__context__` so raw credentials, URLs, bodies, or rejected inputs cannot leak. Invalid JSON and non-finite upstream numbers are rejected. Temporary-token models (`ClientTokenResponse.token`) and `TokenUsage.token_fragment` mask credentials in normal representations; explicit `ClientTokenResponse.to_dict()` exports reveal the temporary token.
 
 HTTPX request/debug logging can still include Tileserver query URLs or headers, so applications must redact logs. The SDK client implements no automatic retries, redirects, pagination, result caching, or task-level budgets; explicit opt-in bounded pagination lives in `regrid.paging` (used directly or via CLI `--max-records`), and `/verse` caching lives in `freshness`. Applications must manage broader usage limits and licensing obligations.
 
@@ -78,8 +79,16 @@ HTTPX request/debug logging can still include Tileserver query URLs or headers, 
 
 The [contract inventory](docs/api-coverage.md) maps all 33 supplied operations to exact SDK and CLI wire assertions. Mocked tests exercise endpoint serialization, country differences, model validation, CLI output, and errors. `make check` enforces lint, formatting, typing, and 95% combined line/branch coverage overall and per module. Separate `make e2e` tests use a local HTTPS server, temporary trusted certificates, and subprocess CLI calls; they require socket access and never contact Regrid.
 
-For a new endpoint, add its route and exact options, extend request validation, provide an appropriate typed response and facade method, then expose the CLI command. Add mocked request/response tests and update the README and changelog. Preserve raw access for upstream responses that are not yet modeled.
+For a new endpoint, add its route and exact options, extend request validation, provide an appropriate typed response and facade method, then expose the CLI command. Add mocked request/response tests (`tests/test_api_contract.py`), an E2E test (`tests/test_e2e*.py`, enforced by `tests/test_e2e_inventory.py`), CLI and method docs (`README.md` `## Methods` and `plugins/regrid-research/skills/property-research/references/cli.md`, enforced by `tests/test_cli_docs.py`), [docs/api-coverage.md](docs/api-coverage.md), and `changelog.md`. Preserve raw access for upstream responses that are not yet modeled.
 
 ## Field Catalog Maintenance
 
-The catalog is bundled package data. `scripts/generate_parcel_fields.py` produces static attributes for IDE/type-checker discovery; tests reject stale generated code. `ParcelProperties.typed_fields` validates on each explicit access, so raw mutable dictionaries remain authoritative. Query catalog checks are opt-in and US-only; the normal structural checks always apply. Unknown metadata remains unknown, and live coverage retrieval is separate.
+The catalog is bundled package data (`src/regrid/data/parcel_fields.json`). `make generate` runs `scripts/generate_parcel_fields.py` (producing static attributes in `src/regrid/parcel_fields.py` for IDE/type-checker discovery) and `scripts/generate_skill_fields.py` (producing the compact skill reference `plugins/regrid-research/skills/property-research/references/fields.json`); tests reject drift in either generated file. `ParcelProperties.typed_fields` validates on each explicit access, so raw mutable dictionaries remain authoritative. Query catalog checks are opt-in and US-only; the normal structural checks always apply. Unknown metadata remains unknown, and live coverage retrieval is separate.
+
+## Plugin and Offline Helper Boundary
+
+Canonical Claude skills, slash commands (`commands/`), contracts, and evaluation fixtures live in `plugins/regrid-research/`. Standard-library offline helpers in `src/regrid/offline/` (`map.py`, `fields.py`, `freshness.py`) are synced byte-identically into `plugins/regrid-research/skills/property-research/scripts/` via `make sync` (`scripts/sync_skill_helpers.py`, enforced by `tests/test_skill_helper_sync.py`), while `workflow.py` is skill-only for checkpoint/handoff ledgers. `make plugin-build` (`scripts/build_claude_plugins.py`) builds deterministic Cowork, Claude Code, and standalone skill ZIPs in `dist/` from this single source tree (shipping `commands/` only in the two plugin archives).
+
+## Architecture Decision Records
+
+Settled architectural decisions and their trade-offs are recorded in [docs/adr/](docs/adr/README.md). Open design spikes and unapproved proposals live in `docs/proposals/`.
