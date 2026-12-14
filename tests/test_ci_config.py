@@ -1,7 +1,6 @@
 """CI workflow guards for the Ubuntu check matrix and Windows non-e2e job."""
 
 import re
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,17 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 ROOT = Path(__file__).resolve().parents[1]
-Command = tuple[str, str | bool | None]
+
+
+class _EmptyGuard:
+    """Distinguish an explicit empty or null `if:` from an omitted step guard."""
+
+    def __repr__(self) -> str:
+        return "<empty if>"
+
+
+EMPTY_GUARD = _EmptyGuard()
+Command = tuple[str, str | bool | _EmptyGuard | None]
 
 
 def ci_text() -> str:
@@ -33,7 +42,12 @@ def job_section(workflow: str, name: str) -> CommentedMap:
 def action_step(job: CommentedMap, action: str) -> CommentedMap:
     matches = [step for step in job["steps"] if step.get("uses", "").startswith(f"{action}@")]
     assert len(matches) == 1, f"Expected one {action} step, got {matches}"
-    return matches[0]
+    step = matches[0]
+    assert "if" not in step, f"{action} step must not be conditional: {step}"
+    assert step.get("continue-on-error", False) is False, (
+        f"{action} step must not ignore errors: {step}"
+    )
+    return step
 
 
 @pytest.mark.parametrize("job_name", ["check", "windows"])
@@ -58,10 +72,18 @@ def test_check_job_matrix_python_versions():
     assert versions == ["3.11", "3.12", "3.13", "3.14"]
 
 
+def step_guard(step: CommentedMap) -> str | bool | _EmptyGuard | None:
+    """Return a step's `if` value, distinguishing explicit empty/null `if:` from absent."""
+    if "if" not in step:
+        return None
+    guard = step["if"]
+    return EMPTY_GUARD if guard is None else guard
+
+
 def run_commands(job: CommentedMap) -> list[Command]:
     """Pair each executable line with the guard on its own step."""
     return [
-        (line.strip(), step.get("if"))
+        (line.strip(), step_guard(step))
         for step in job["steps"]
         for line in step.get("run", "").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
@@ -69,9 +91,16 @@ def run_commands(job: CommentedMap) -> list[Command]:
 
 
 def assert_run_commands(job: CommentedMap, expected: list[Command]) -> None:
-    # Include every executable line. Filtering by prefix would hide shell guards
-    # around required steps and extra builds after assignments or other commands.
-    assert Counter(run_commands(job)) == Counter(expected)
+    """Require an unguarded, fail-fast job whose executable commands match in order."""
+    assert "if" not in job, f"Job must not be conditional: {job.get('if')!r}"
+    assert job.get("continue-on-error", False) is False, (
+        f"Job must not ignore errors: {job.get('continue-on-error')!r}"
+    )
+    for step in job["steps"]:
+        assert step.get("continue-on-error", False) is False, f"Step must not ignore errors: {step}"
+    # Include every executable line in order. Filtering by prefix would hide shell
+    # guards around required steps and extra builds after assignments or other commands.
+    assert run_commands(job) == expected
 
 
 @pytest.mark.parametrize(
@@ -180,3 +209,96 @@ def test_job_section_keeps_windows_step_guard_after_unindented_comment():
         if: false
 """
     assert run_commands(job_section(workflow, "windows")) == [('uv run pytest -m "not e2e"', False)]
+
+
+@pytest.mark.parametrize("guard", ["if: # temporarily removed", "if: null"])
+def test_empty_step_guard_cannot_satisfy_unconditional_step(guard):
+    body = f'steps:\n  - run: uv run pytest -m "not e2e"\n    {guard}\n'
+    job = load_yaml(body)
+    assert run_commands(job) == [('uv run pytest -m "not e2e"', EMPTY_GUARD)]
+    with pytest.raises(AssertionError):
+        assert_run_commands(job, [('uv run pytest -m "not e2e"', None)])
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        pytest.param(
+            """jobs:
+  windows:
+    if: false
+    steps:
+      - run: uv sync --group dev
+      - run: uv run pytest -m "not e2e"
+""",
+            id="job-if-false",
+        ),
+        pytest.param(
+            """jobs:
+  windows:
+    if:
+    steps:
+      - run: uv sync --group dev
+      - run: uv run pytest -m "not e2e"
+""",
+            id="job-empty-if",
+        ),
+        pytest.param(
+            """jobs:
+  windows:
+    continue-on-error: true
+    steps:
+      - run: uv sync --group dev
+      - run: uv run pytest -m "not e2e"
+""",
+            id="job-continue-on-error",
+        ),
+        pytest.param(
+            """jobs:
+  windows:
+    steps:
+      - run: uv sync --group dev
+      - run: uv run pytest -m "not e2e"
+        continue-on-error: true
+""",
+            id="step-continue-on-error-bool",
+        ),
+        pytest.param(
+            """jobs:
+  windows:
+    steps:
+      - run: uv sync --group dev
+      - run: uv run pytest -m "not e2e"
+        continue-on-error: ${{ true }}
+""",
+            id="step-continue-on-error-expr",
+        ),
+        pytest.param(
+            """jobs:
+  windows:
+    steps:
+      - run: uv run pytest -m "not e2e"
+      - run: uv sync --group dev
+""",
+            id="reordered-steps",
+        ),
+    ],
+)
+def test_assert_run_commands_rejects_disabled_soft_failing_or_reordered_jobs(workflow):
+    with pytest.raises(AssertionError):
+        assert_run_commands(
+            job_section(workflow, "windows"),
+            [("uv sync --group dev", None), ('uv run pytest -m "not e2e"', None)],
+        )
+
+
+@pytest.mark.parametrize("option", ["if: false", "if:", "continue-on-error: true"])
+def test_action_step_rejects_conditional_or_soft_failing_setup_action(option):
+    body = f"""steps:
+  - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+    {option}
+    with:
+      python-version: '3.12'
+"""
+    with pytest.raises(AssertionError):
+        action_step(load_yaml(body), "actions/setup-python")
