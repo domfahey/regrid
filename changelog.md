@@ -2,18 +2,35 @@
 
 User-visible changes are grouped by release using the categories from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbering follows [Semantic Versioning](https://semver.org/); the current `0.x` API remains under development.
 
-The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.6.1` (`sdk-v0.6.1`) and Regrid Research `0.9.10` (`regrid-research-v0.9.10`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
+The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.7.0` (`sdk-v0.7.0`) and Regrid Research `0.9.11` (`regrid-research-v0.9.11`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
 
 ## Unreleased
 
+## [SDK 0.7.0][sdk-v0.7.0] and [Regrid Research 0.9.11][regrid-research-v0.9.11] - 2026-12-14
+
+Minor SDK/CLI release switching Parcel API v2 authentication to the `x-regrid-token` HTTP header (Proposal 019 Option A, PR #45) with strict printable-ASCII token validation, bundled with audit bug fixes across bounded pagination and `map.area_check()` (PR #46), changelog history reconciliation (PR #47), and Architecture Decision Records + `architecture.md` audit (PR #48). Verified at release:
+- authorized `make doctor` and `make live` on `2026-12-14` against SDK `0.7.0` using `x-regrid-token` header auth (`169` schema definitions, `0` type differences, geometry present, observed record delta `1`)
+- `make check` (`2,269` mocked tests, `99.36%` combined coverage, all 21 module gates `>= 95.00%`), `make e2e` (`62` passed), `make eval-validate` (`27` fixtures/rubrics), and `claude plugin validate --strict`
+
+Unverified at release:
+- fresh `make live-full` against `0.7.0` (prior `2026-12-13` `0.6.1` run passed 22/24 active checks across 26 requests while `tile`/`grid` returned `HTTP 403` on `tiles.regrid.com`; prior `2026-11-29` `0.6.0` run passed all 24 active checks)
+- fresh plain-browser map render and Claude Code, Claude apps, and Cowork host UI/map checks against `0.9.11` (HTML `render()` output is unchanged since `0.9.10`; last verified plain-browser and Claude Code host check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`; `claude_apps` and `cowork` remain `not_run`)
+- Enterprise typeahead (`/parcels/typeahead`) and fresh offline model evaluations against `0.9.11` (last real Claude CLI model evals were recorded for `0.9.7`/`0.9.8` on `2026-11-24`)
+
+### Added
+
+- Documentation (`docs/adr/`, `architecture.md`): added 8 Architecture Decision Records (`0001`–`0008`) and index (`docs/adr/README.md`) capturing settled SDK, CLI, offline helper, map/export, freshness cache, transport auth, and plugin design choices, and updated `architecture.md` with the raw-dict return edge, plugin/helper boundary, and enforced CI extension gates.
+
 ### Changed
 
-- SDK & CLI (`regrid.client`, `regrid.config`, `regrid.grids`): Parcel API v2 requests now authenticate with the `x-regrid-token` HTTP header instead of a `token` query parameter, removing credentials from Parcel API v2 URLs; Tileserver v1 requests (`tilejson`, `tile`, `grid`) continue using the `token` query parameter, and public `/schemas/*` requests remain unauthenticated. `ClientSettings` now requires tokens to contain only printable ASCII characters without whitespace so malformed or control characters cannot reach HTTP headers.
+- **SDK & CLI (`regrid.client`, `regrid.config`, `regrid.grids`)**: Parcel API v2 requests now authenticate with the `x-regrid-token` HTTP header instead of a `token` query parameter, removing credentials from Parcel API v2 URLs; Tileserver v1 requests (`tilejson`, `tile`, `grid`) continue using the `token` query parameter, and public `/schemas/*` requests remain unauthenticated. `ClientSettings` now requires tokens to contain only printable ASCII characters without whitespace so malformed or control characters cannot reach HTTP headers (direct SDK callers passing surrounding whitespace now raise `ValueError`; CLI and live runners continue stripping `REGRID_TOKEN`).
+- Plugin & docs (`plugins/regrid-research/`, `README.md`, `changelog.md`): updated `cli.md` and `map.md` CSV formula neutralization notes to include LF (`\n`) and leading-whitespace prefixes, recorded `0.6.1`/`0.9.10` verification results (`map-hosts-0.9.10.json` -> `claude_code: verified`), added `map-hosts-0.9.11.json` while pruning superseded `map-hosts-0.9.9.json`, and reconciled historical changelog entries and release-maintenance guidance with git history.
 
 ### Fixed
 
 - Bounded pagination (`regrid.paging`): `_merge_page()` now retains non-null scalar or non-collection dict metadata appearing on later pages even when an earlier page contained an explicit `null` for that key (matching list and `FeatureCollection` merging and preserving subsequent shape-change detection).
 - Offline parcel map (`regrid.offline.map`, synced to `plugins/regrid-research/skills/property-research/scripts/map.py`): `area_check()` now prunes degenerate rings consistently with `validate_geometry()` and `render()`, so a valid `MultiPolygon` containing a degenerate zero-area member no longer degrades to `"unavailable"` when `area_check()` is called directly.
+- Tests (`tests/test_client.py`, `tests/test_cli_docs.py`, `tests/test_regrid_discovery_claude.py`): strengthened transport-failure token redaction coverage across both Parcel API v2 headers and Tileserver v1 query URLs, stripped `omits` parentheticals in CLI option doc drift checks, and restored cross-platform `newline="\n"` verification on `trace.jsonl`.
 
 ## [SDK 0.6.1][sdk-v0.6.1] and [Regrid Research 0.9.10][regrid-research-v0.9.10] - 2026-12-13
 
@@ -465,3 +482,5 @@ Describe user-facing changes rather than copying commit logs. Add repository com
 [regrid-research-v0.9.9]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.9
 [sdk-v0.6.1]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.6.1
 [regrid-research-v0.9.10]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.10
+[sdk-v0.7.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.7.0
+[regrid-research-v0.9.11]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.11
