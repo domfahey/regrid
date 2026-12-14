@@ -14,6 +14,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 - Maps and exports use the cataloged parcel path when needed and check both path locations for US scope before rendering, exporting or requesting neighbours. HTML uses only validated geometry types and coordinates. A polygon whose holes consume its entire area now fails boundary validation, even within a MultiPolygon or when a hole has extra vertices along a straight edge.
 - Regrid Research stops new reservations after a provider exceeds an attempt's record limit, even when a later receipt establishes the overrun. Historical consumption and checkpoints remain intact.
 - The full live-check runner rejects invalid request caps before dispatch and reports an unknown match when either UUID is missing. Manual discovery comparisons require successful completion in any supplied trace.
+- `make live` and `make live-full` no longer report a record delta when both usage summaries omit billing-cycle dates or supply incomplete dates.
 - The per-module coverage checker closes its SQLite connection even when loading a corrupt coverage file fails.
 
 ## [SDK 0.6.0][sdk-v0.6.0] and [Regrid Research 0.9.9][regrid-research-v0.9.9] - 2026-11-29

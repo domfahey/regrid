@@ -12,6 +12,29 @@ from .models import ParcelResponse, SchemaResponse, UsageResponse
 DEFAULT_ADDRESS = "24 pennbrook dr haddonfield nj 08033"
 
 
+def report_final_usage(baseline: UsageResponse | None, final: UsageResponse) -> None:
+    """Only compare counters from the same fully identified billing cycle."""
+    before = baseline.usage if baseline is not None else None
+    after = final.usage
+    dates = after.cycle_dates
+    if (
+        before is not None
+        and dates is not None
+        and dates.begin is not None
+        and dates.end is not None
+        and dates == before.cycle_dates
+        and before.cycle_usage is not None
+        and after.cycle_usage is not None
+        and before.cycle_usage.results is not None
+        and after.cycle_usage.results is not None
+    ):
+        delta = after.cycle_usage.results - before.cycle_usage.results
+        print(f"PASS final usage: observed record delta {delta}")
+    else:
+        print("PASS final usage: comparable record counters unavailable")
+    print("NOTE usage may lag or include other clients; delta is not a billing guarantee")
+
+
 def run(client: RegridClient, address: str) -> int:
     """Run at most four requests; print status and aggregate counts only."""
     stage = "public schema"
@@ -75,18 +98,7 @@ def run(client: RegridClient, address: str) -> int:
     # Always attempt final usage after a potentially billable request, even on failure.
     try:
         final = UsageResponse.model_validate(client.usage())
-        before, after = baseline.usage.cycle_usage, final.usage.cycle_usage
-        if (
-            before is not None
-            and after is not None
-            and before.results is not None
-            and after.results is not None
-            and baseline.usage.cycle_dates == final.usage.cycle_dates
-        ):
-            print(f"PASS final usage: observed record delta {after.results - before.results}")
-        else:
-            print("PASS final usage: comparable record counters unavailable")
-        print("NOTE usage may lag or include other clients; delta is not a billing guarantee")
+        report_final_usage(baseline, final)
     except Exception:
         print("FAIL final usage: consumption could not be checked")
         status = 1
