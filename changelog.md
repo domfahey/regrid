@@ -2,9 +2,16 @@
 
 User-visible changes are grouped by release using the categories from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbering follows [Semantic Versioning](https://semver.org/); the current `0.x` API remains under development.
 
-The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.6.0` (`sdk-v0.6.0`) and Regrid Research `0.9.9` (`regrid-research-v0.9.9`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
+The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.6.1` (`sdk-v0.6.1`) and Regrid Research `0.9.10` (`regrid-research-v0.9.10`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
 
 ## Unreleased
+
+## [SDK 0.6.1][sdk-v0.6.1] and [Regrid Research 0.9.10][regrid-research-v0.9.10] - 2026-12-13
+
+Patch release bundling audit bug fixes across bounded pagination, GeoJSON/UUID validation, county freshness cache safety, map/export US-scope and polygon-hole validation, Regrid Research record-overrun enforcement, live runner billing-cycle comparisons, and expanded regression test coverage (`2,231` mocked tests; PR #39–#42). Unverified at release:
+- live Regrid API checks against `0.6.1` (last authorized live checks were `make live`, `make live-full`, and `paged_search_typed` on `2026-11-29` against SDK `0.6.0`, and direct `/mcp` on `2026-11-24`)
+- fresh plain-browser map render and Claude Code, Claude apps, and Cowork host UI/map checks against `0.9.10` (last verified plain-browser and Claude Code host check was `2026-11-29` on `0.9.9`; `claude_apps` and `cowork` remain `not_run`)
+- Enterprise typeahead (`/parcels/typeahead`) and fresh offline model evaluations against `0.9.10` (last real Claude CLI model evals were recorded for `0.9.7`/`0.9.8` on `2026-11-24`)
 
 ### Fixed
 
@@ -443,3 +450,5 @@ Describe user-facing changes rather than copying commit logs. Add repository com
 [regrid-research-v0.9.8]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.8
 [sdk-v0.6.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.6.0
 [regrid-research-v0.9.9]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.9
+[sdk-v0.6.1]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.6.1
+[regrid-research-v0.9.10]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.10

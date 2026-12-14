@@ -8,19 +8,21 @@ billable or credentialed call.
 Ranked highest to lowest priority across verification gaps (`P0`–`P1`) and optional
 features/polish (`P2`–`P3`).
 
-## Open (Regrid Research 0.9.9 / SDK 0.6.0)
+## Open (Regrid Research 0.9.10 / SDK 0.6.1)
 
 *No open P0 items.*
 
-### P1 — Remaining manual host verification (`claude_apps` and `cowork`)
+### P1 — Remaining manual host verification (`claude_apps`, `cowork`, and fresh `0.9.10` check)
 
-1. [ ] **Manual GUI host checks (`claude_apps` and `cowork`)** *(manual host apps; **authorization** for live lookup)*:
+1. [ ] **Manual GUI host checks (`claude_apps` and `cowork`) and fresh `0.9.10` map render** *(manual host apps; **authorization** for live lookup)*:
    verify plugin/skill upload, MCP host connector auth (`x-regrid-token` Request headers in
    Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
-   (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
+   (plus a fresh browser/`claude_code` check after `0.9.10` map/freshness/workflow fixes,
+   confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
    record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.9.json` (`claude_code` is now
-   `verified`; `claude_apps` and `cowork` remain `not_run`).
+   `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` (`claude_code` was
+   `verified` on `0.9.9` in `map-hosts-0.9.9.json`; all three hosts are `not_run` for
+   `0.9.10`).
 
 ### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
 
