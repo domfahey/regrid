@@ -12,8 +12,10 @@ def _usage_summary(results: int | None, **fields: object) -> dict:
     return {"usage": {"cycle_usage": {"results": results}, **fields}}
 
 
-def usage(results: int | None, *, begin: int = 1) -> dict:
-    return _usage_summary(results, cycle_dates={"begin": begin, "end": begin + 1})
+def usage(results: int | None, *, begin: int = 1, end: int | None = None) -> dict:
+    return _usage_summary(
+        results, cycle_dates={"begin": begin, "end": begin + 1 if end is None else end}
+    )
 
 
 # Keep the dates equal when testing missing counters. A cycle change alone
@@ -44,6 +46,8 @@ INCOMPARABLE_USAGE = [
     pytest.param(usage(23), usage(1, begin=3), id="new-cycle"),
     # A new cycle can already have more results than the old one.
     pytest.param(usage(23), usage(26, begin=3), id="new-cycle-increasing"),
+    pytest.param(usage(23, begin=1, end=3), usage(26, begin=2, end=3), id="only-begin-changed"),
+    pytest.param(usage(23, begin=1, end=3), usage(26, begin=1, end=4), id="only-end-changed"),
 ]
 
 

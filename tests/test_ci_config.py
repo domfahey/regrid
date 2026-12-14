@@ -1,6 +1,7 @@
 """CI workflow guards for the Ubuntu check matrix and Windows non-e2e job."""
 
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -84,8 +85,14 @@ def run_commands(job_body: str) -> list[tuple[str, str | None]]:
         (line.strip(), step.get("if"))
         for step in YAML(typ="safe").load(job_body)["steps"]
         for line in step.get("run", "").splitlines()
-        if line.strip()
+        if line.strip() and not line.lstrip().startswith("#")
     ]
+
+
+def assert_run_commands(body: str, expected: list[tuple[str, str | None]]) -> None:
+    # Include every executable line. Filtering by prefix would hide shell guards
+    # around required steps and extra builds after assignments or other commands.
+    assert Counter(run_commands(body)) == Counter(expected)
 
 
 @pytest.mark.parametrize(
@@ -107,34 +114,59 @@ def test_extra_build_remains_unguarded_across_yaml_styles(extra):
 
 
 def test_multiline_run_keeps_each_command_with_its_guard():
-    body = "steps:\n  - run: |\n      make test\n      uv build --wheel\n    if: always()\n"
+    body = """steps:
+  - run: |
+      make test
+
+      # uv build --sdist
+      uv build --wheel
+    if: always()
+"""
     assert run_commands(body) == [("make test", "always()"), ("uv build --wheel", "always()")]
+
+
+@pytest.mark.parametrize(
+    "extra", ["uv --version && uv build --wheel", "UV_NO_PROGRESS=1 uv build --wheel"]
+)
+def test_unguarded_build_with_shell_prefix_is_rejected(extra):
+    body = f"steps:\n  - if: matrix.python == '3.12'\n    run: uv build\n  - run: {extra}\n"
+    with pytest.raises(AssertionError):
+        assert_run_commands(body, [("uv build", "matrix.python == '3.12'")])
+
+
+@pytest.mark.parametrize(
+    ("command", "condition", "end"),
+    [
+        ("make e2e", "if [[ \"${{ matrix.python }}\" == '3.12' ]]; then", "fi"),
+        ('uv run pytest -m "not e2e"', "if ($env:RUN_FULL_SUITE -eq 'true') {", "}"),
+    ],
+    ids=["bash", "powershell"],
+)
+def test_shell_condition_cannot_satisfy_unconditional_step(command, condition, end):
+    body = f"steps:\n  - run: |\n      {condition}\n        {command}\n      {end}\n"
+    with pytest.raises(AssertionError):
+        assert_run_commands(body, [(command, None)])
 
 
 def test_check_job_runs_full_matrix_and_limits_builds_to_python_312():
     body = job_section("check")
     assert re.search(r"^ +runs-on: ubuntu-latest$", body, re.M)
     assert re.search(r"^ +python-version: \$\{\{ matrix\.python \}\}$", body, re.M)
-    commands = run_commands(body)
-    for command, guard in [
-        ("make install", None),
-        ("make check", "matrix.python == '3.12'"),
-        ("make test", "matrix.python != '3.12'"),
-        ("make e2e", None),
-        (".venv/bin/python scripts/build_claude_plugins.py", "matrix.python == '3.12'"),
-        ("uv build", "matrix.python == '3.12'"),
-    ]:
-        # Count variants such as "uv build --wheel" before checking the exact command.
-        words = command.split()
-        matches = [
-            (run, condition) for run, condition in commands if run.split()[: len(words)] == words
-        ]
-        assert matches == [(command, guard)], command
+    assert_run_commands(
+        body,
+        [
+            ("make install", None),
+            ("make check", "matrix.python == '3.12'"),
+            ("make test", "matrix.python != '3.12'"),
+            ("make e2e", None),
+            (".venv/bin/python scripts/build_claude_plugins.py", "matrix.python == '3.12'"),
+            ("uv build", "matrix.python == '3.12'"),
+        ],
+    )
 
 
 def test_windows_job_runs_full_non_e2e_suite_on_python_312():
     body = job_section("windows")
     assert re.search(r"^ +runs-on: windows-latest$", body, re.M)
     assert re.search(r"""^ +python-version: ['"]3\.12['"]$""", body, re.M)
-    pytest_steps = [(run, guard) for run, guard in run_commands(body) if "pytest" in run]
-    assert pytest_steps == [('uv run pytest -m "not e2e"', None)]
+    assert_run_commands(body, [("uv sync --group dev", None), ('uv run pytest -m "not e2e"', None)])
