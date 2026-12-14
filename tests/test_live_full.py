@@ -96,7 +96,7 @@ class Server:
             if path.endswith(".mvt"):
                 return httpx.Response(200, content=b"tile-bytes")
             return httpx.Response(200, json={"grid": [" "], "keys": [""], "data": {}})
-        if params.get("token") == live_full.BAD_TOKEN:
+        if request.headers.get("x-regrid-token") == live_full.BAD_TOKEN:
             return httpx.Response(401, text="bad")
         if path.startswith("/schemas/"):
             if path.endswith("/parcel"):
@@ -203,8 +203,11 @@ def test_default_plan_routes_authentication_and_usage(monkeypatch, capsys):
         "SKIP typeahead: needs an Enterprise token"
     ]
     assert routes(server) == EXPECTED_ROUTES
+    assert [r.headers.get("x-regrid-token") for r in server.requests] == (
+        [None] * 5 + [TOKEN] * 15 + [None] * 4 + [live_full.BAD_TOKEN, TOKEN]
+    )
     assert [r.url.params.get("token") for r in server.requests] == (
-        [None] * 5 + [TOKEN] * 19 + [live_full.BAD_TOKEN, TOKEN]
+        [None] * 20 + [TOKEN] * 4 + [None, None]
     )
     for request in server.requests:
         tiles = request.url.path.startswith("/api/v1/")
@@ -357,7 +360,8 @@ def test_request_cap_reserves_final_usage_and_never_starts_partial_steps(
     assert run_full(server, max_requests=cap) == 0
     output = lines(capsys)
     assert routes(server) == EXPECTED_ROUTES[:completed] + [("GET", "/api/v2/usage")]
-    assert server.requests[-1].url.params["token"] == TOKEN
+    assert server.requests[-1].headers["x-regrid-token"] == TOKEN
+    assert "token" not in server.requests[-1].url.params
     skipped = [line for line in output if "request cap reached" in line]
     assert skipped[0] == f"SKIP {first_skipped}: request cap reached"
     assert output[-1] == f"NOTE requests made: {completed + 1}"
@@ -468,7 +472,7 @@ def test_bad_token_accepted_fails(capsys):
     original = server.respond
 
     def respond(request, route):
-        if request.url.params.get("token") == live_full.BAD_TOKEN:
+        if request.headers.get("x-regrid-token") == live_full.BAD_TOKEN:
             return accept(request)
         return original(request, route)
 
@@ -482,7 +486,7 @@ def test_bad_token_unexpected_status_fails(capsys):
     original = server.respond
 
     def respond(request, route):
-        if request.url.params.get("token") == live_full.BAD_TOKEN:
+        if request.headers.get("x-regrid-token") == live_full.BAD_TOKEN:
             return httpx.Response(500, text="x")
         return original(request, route)
 
@@ -704,7 +708,7 @@ def test_run_closes_its_own_bad_client_and_uses_public_settings(monkeypatch, cap
     assert closed == [bad]
     assert bad._http.is_closed
     assert {r.url.host for r in server.requests} == {"staging.example", "tiles.staging.example"}
-    probes = [r for r in server.requests if r.url.params.get("token") == live_full.BAD_TOKEN]
+    probes = [r for r in server.requests if r.headers.get("x-regrid-token") == live_full.BAD_TOKEN]
     assert [(r.url.host, r.url.path) for r in probes] == [("staging.example", "/api/v2/usage")]
     assert "PASS bad token: rejected with HTTP 401" in lines(capsys)
 

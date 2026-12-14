@@ -21,7 +21,8 @@ def client_for(handler, **kwargs):
 def test_address_sends_auth_scope_and_bounded_default():
     def handler(request):
         assert request.url.path == "/api/v2/parcels/address"
-        assert request.url.params["token"] == TOKEN
+        assert request.headers["x-regrid-token"] == TOKEN
+        assert "token" not in request.url.params
         assert request.url.params["query"] == "123 Main St"
         assert request.url.params["path"] == "/us/tx/dallas"
         assert request.url.params["limit"] == "1"
@@ -38,6 +39,7 @@ def test_public_schema_requires_no_token_and_never_sends_one():
         requests.append(request)
         assert request.url.path == "/api/v2/schemas/parcel"
         assert "token" not in request.url.params
+        assert "x-regrid-token" not in request.headers
         assert "authorization" not in request.headers
         assert all(TOKEN not in value for value in request.headers.values())
         assert request.content == b""
@@ -176,8 +178,8 @@ def test_point_preserves_coordinate_order():
         "lon": "-105.2",
         "limit": "1",
         "return_parcels": "true",
-        "token": TOKEN,
     }
+    assert request.headers["x-regrid-token"] == TOKEN
 
 
 def test_redirect_is_not_followed_or_forwarded():
@@ -236,6 +238,22 @@ def test_send_sanitizes_invalid_url_without_leaking_token(monkeypatch):
             raise httpx.InvalidURL(f"Bad URL https://app.regrid.com/?token={TOKEN}")
 
         monkeypatch.setattr(client._http, "request", raise_invalid_url)
+        with pytest.raises(RegridError, match="^Regrid transport request failed$") as excinfo:
+            client.address("1 Main St")
+    rendered = "".join(traceback.format_exception(excinfo.value))
+    assert TOKEN not in str(excinfo.value)
+    assert TOKEN not in rendered
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+
+
+def test_send_sanitizes_local_protocol_error_without_leaking_token(monkeypatch):
+    with client_for(lambda request: httpx.Response(200, json={})) as client:
+
+        def raise_protocol_error(*args, **kwargs):
+            raise httpx.LocalProtocolError(f"Illegal header value {TOKEN}")
+
+        monkeypatch.setattr(client._http, "request", raise_protocol_error)
         with pytest.raises(RegridError, match="^Regrid transport request failed$") as excinfo:
             client.address("1 Main St")
     rendered = "".join(traceback.format_exception(excinfo.value))

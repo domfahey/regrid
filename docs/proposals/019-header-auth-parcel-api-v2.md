@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | **Proposal ID** | 019 |
-| **Status** | Draft (Phase A Spike Design) |
-| **Maintainer Decision Required** | Live Probe Authorization (Yes/No) + Migration Option (A vs B) |
+| **Status** | Implemented (Option A, 2026-12-13) |
+| **Maintainer Decision Required** | Completed — Authorized live probe + selected Option A |
 | **Scope** | Parcel API v2 header authentication (`x-regrid-token`), endpoint split analysis, bounded live probe protocol, and migration roadmap |
 
 ---
@@ -13,8 +13,8 @@
 
 | Decision Gate | Options / Recommendation | Maintainer Choice |
 |---|---|---|
-| **1. Bounded Live Probes** | Authorize 2–3 zero-charge live probes (`GET /api/v2/usage` and `GET /api/v1/parcels?format=mvt` TileJSON with `x-regrid-token`)? | **[ ] Authorize / [ ] Deny** |
-| **2. Migration Strategy** | **Option A**: Direct default-on for Parcel API v2 in next minor release with Tileserver query fallback.<br>**Option B**: Opt-in `auth_mode="header"` first, default flip in `0.6.0`. | **[ ] Option A / [ ] Option B** |
+| **1. Bounded Live Probes** | Authorize 2–3 zero-charge live probes (`GET /api/v2/usage` and `GET /api/v1/parcels?format=mvt` TileJSON with `x-regrid-token`)? | **[x] Authorize** (2026-12-13) |
+| **2. Migration Strategy** | **Option A**: Direct default-on for Parcel API v2 with Tileserver query fallback.<br>**Option B**: Opt-in `auth_mode="header"` first, default flip later. | **[x] Option A** (2026-12-13) |
 
 ---
 
@@ -61,10 +61,10 @@ with httpx.Client(follow_redirects=False, timeout=30) as client:
 '
 ```
 
-*Expected Results*:
-- `app_v2_usage == 200`: Confirms Parcel API v2 fully supports `x-regrid-token` header auth.
-- `tileserver_tilejson == 200`: Confirms Tileserver v1 supports header auth (otherwise fallback to query param for `tiles.regrid.com`).
-- `parcels_point_count == 200`: Confirms authenticated parameterized queries accept header auth.
+*Observed Results (2026-12-13, authorized, 0 parcel charges)*:
+- `app_v2_usage == 200` (`has_usage: true`): Confirmed Parcel API v2 accepts `x-regrid-token` header auth with no query token.
+- `parcels_point_count == 200` (`{"count": 0}`): Confirmed parameterized Parcel API v2 queries accept `x-regrid-token` header auth.
+- `tileserver_tilejson == 200` (templates omitted `?token=`): **Inconclusive** — an unauthenticated control (`GET /api/v1/parcels?format=mvt` with no credentials) also returned HTTP 200 with the identical body, and actual `.mvt`/UTFGrid requests on this token currently return `403 Forbidden`. Tileserver v1 therefore retains query-param `token=` authentication.
 
 ---
 
@@ -86,9 +86,9 @@ with httpx.Client(follow_redirects=False, timeout=30) as client:
 2. **Mock Transports (`tests/test_client.py`, `tests/test_grids.py`)**: Test doubles asserting request parameters must inspect `request.headers.get("x-regrid-token")`.
 3. **Documentation (`README.md`, `architecture.md`, `SECURITY.md`)**: Update warnings regarding query-string token logging for Parcel API v2 requests.
 
-### Phase B Checklist (Post-Authorization)
-- [ ] Implement header injection (`x-regrid-token`) in `RegridClient._send()` for non-public requests to `app.regrid.com`.
-- [ ] Retain query-param fallback for `tiles.regrid.com` if Probe 2 requires it (or migrate both if supported).
-- [ ] Add strict header-safety validation in `src/regrid/config.py` for tokens.
-- [ ] Update `tests/test_api_contract.py`, `tests/test_client.py`, and `tests/test_grids.py`.
-- [ ] Verify test suite passes with `make check`.
+### Phase B Checklist (Completed 2026-12-13)
+- [x] Implement header injection (`x-regrid-token`) in `RegridClient._send()` for non-public Parcel API v2 requests (`_request()`).
+- [x] Retain query-param `token=` fallback (`auth_in="query"`) for Tileserver v1 (`tilejson`, `tile`, `grids.fetch_grid`).
+- [x] Add strict printable-ASCII non-whitespace header-safety validation in `src/regrid/config.py` for tokens.
+- [x] Update unit, contract, and E2E tests (`tests/test_api_contract.py`, `tests/test_client.py`, `tests/test_config.py`, `tests/test_grids.py`, `tests/test_tiles.py`, `tests/test_e2e*.py`, etc.).
+- [x] Verify test suite passes with `make check`.

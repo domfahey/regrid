@@ -70,7 +70,8 @@ def test_address_map_one_request(server, tmp_path):
     (req,) = server.requests
     assert (req.method, req.path) == ("GET", ADDRESS)
     assert req.params["query"] == ["12 Example Ave"]
-    assert req.params["limit"] == ["1"] and req.params["token"] == [TOKEN]
+    assert req.params["limit"] == ["1"] and "token" not in req.params
+    assert req.headers["x-regrid-token"] == TOKEN
     assert "path" not in req.params
     assert not (tmp_path / "map.neighbours.json").exists()
 
@@ -107,7 +108,7 @@ def test_address_map_neighbours(server, tmp_path):
     near = server.requests[1]
     assert near.params["radius"] == ["100"] and near.params["limit"] == ["25"]
     assert near.params["lat"] == ["39.9005"] and near.params["lon"] == ["-75.0295"]
-    assert near.params["token"] == [TOKEN]
+    assert "token" not in near.params and near.headers["x-regrid-token"] == TOKEN
     neighbours = tmp_path / "n.neighbours.json"
     assert neighbours.exists()
     assert json.loads(result.stdout)["neighbours_response"].endswith("n.neighbours.json")
@@ -191,7 +192,7 @@ def test_freshness_cache_lifecycle(regrid_server, tmp_path, response):
     assert data["cache"] == "miss" and data["last_refresh"] == "2026-09-01"
     req = regrid_server.requests[0]
     assert (req.method, req.path) == ("GET", "/api/v2/verse")
-    assert req.params["return_geometry"] == ["false"] and req.params["token"] == [TOKEN]
+    assert req.params == {"return_geometry": ["false"]} and req.headers["x-regrid-token"] == TOKEN
     second = run_cli(regrid_server, "freshness", *args)
     assert requests_made(second) == 0 and json.loads(second.stdout)["cache"] == "hit"
     assert len(regrid_server.requests) == 1
@@ -267,7 +268,11 @@ def test_schema_every_name_is_public(regrid_server, name):
     assert requests_made(result) == 1
     (req,) = regrid_server.requests
     assert (req.method, req.path) == ("GET", f"/api/v2/schemas/{name}")
-    assert "token" not in req.params and "authorization" not in req.headers
+    assert (
+        "token" not in req.params
+        and "x-regrid-token" not in req.headers
+        and "authorization" not in req.headers
+    )
     with_token = run_cli(regrid_server, "schema", name)
     assert with_token.returncode == 0
     for sent in regrid_server.requests:
@@ -291,7 +296,7 @@ def test_usage_and_detailed(regrid_server):
     assert json.loads(result.stdout) == {"usage": {"requests": 1, "quota": 1000}}
     req = regrid_server.requests[0]
     assert (req.method, req.path) == ("GET", "/api/v2/usage")
-    assert req.params == {"token": [TOKEN]}
+    assert req.params == {} and req.headers["x-regrid-token"] == TOKEN
     regrid_server.route("/api/v2/usage/detailed", json={"detail": [1]})
     detailed = run_cli(
         regrid_server,
@@ -308,8 +313,8 @@ def test_usage_and_detailed(regrid_server):
     assert req.params == {
         "begin_date": ["2026-01-01"],
         "end_date": ["2026-01-31"],
-        "token": [TOKEN],
     }
+    assert req.headers["x-regrid-token"] == TOKEN
 
 
 def test_verse_raw(regrid_server):
@@ -321,7 +326,7 @@ def test_verse_raw(regrid_server):
     assert json.loads(result.stdout) == VERSE
     req = regrid_server.requests[0]
     assert (req.method, req.path) == ("GET", "/api/v2/verse")
-    assert req.params == {"return_geometry": ["false"], "token": [TOKEN]}
+    assert req.params == {"return_geometry": ["false"]} and req.headers["x-regrid-token"] == TOKEN
 
 
 def _multi_response(tmp_path):

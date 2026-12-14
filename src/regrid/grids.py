@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
@@ -25,6 +25,7 @@ class _GridClient(Protocol):
         params: dict[str, Any],
         json: Any = None,
         public: bool = False,
+        auth_in: Literal["header", "query"] = "header",
     ) -> httpx.Response: ...
 
     def _decode(self, response: httpx.Response) -> dict[str, Any]: ...
@@ -112,4 +113,4 @@ def fetch_grid(
     if not isinstance(metadata, Mapping):
         raise ValueError("UTFGrid metadata must be a TileJSON object")
     url, params = _grid_request(_template(metadata), client._tiles_base_url, z, x, y)
-    return client._decode(client._send("GET", url, params=params))
+    return client._decode(client._send("GET", url, params=params, auth_in="query"))

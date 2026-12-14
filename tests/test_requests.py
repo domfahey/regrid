@@ -53,8 +53,8 @@ def test_explicit_false_and_zero_options_survive_request_serialization(client):
         "return_count": "false",
         "return_geometry": "false",
         "return_parcels": "false",
-        "token": "placeholder",
     }
+    assert calls[0].headers["x-regrid-token"] == "placeholder"
 
 
 @pytest.mark.parametrize(

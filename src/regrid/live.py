@@ -112,7 +112,7 @@ def main() -> int:
     if not token or token == "replace_with_your_regrid_api_token":
         print("NOT RUN: set REGRID_TOKEN in your environment")
         return 2
-    # HTTPX logging can reveal query-string credentials. Suppress it for this process.
+    # HTTPX debug logging can reveal request details or credentials. Suppress it for this process.
     previous_level = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:

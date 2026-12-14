@@ -34,8 +34,10 @@ def test_sdk_counts_each_https_request_and_remains_usable_after_denial(server, m
         "query": ["123 Main"],
         "limit": ["2"],
         "return_parcels": ["true"],
-        "token": ["secret-token"],
     }
+    assert first.headers["x-regrid-token"] == "secret-token"
     assert (denied.method, denied.path) == ("GET", "/api/v2/usage")
+    assert denied.params == {} and denied.headers["x-regrid-token"] == "secret-token"
     assert (tile.method, tile.path) == ("GET", "/api/v1/parcels/10/0/0.mvt")
-    assert denied.params == tile.params == {"token": ["secret-token"]}
+    assert tile.params == {"token": ["secret-token"]}
+    assert "x-regrid-token" not in tile.headers

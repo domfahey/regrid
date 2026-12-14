@@ -86,7 +86,9 @@ def test_bounded_lookup_reports_outcome_and_always_checks_final_usage(
         ("GET", "/api/v2/usage"),
     ]
     assert "token" not in seen[0].url.params
-    assert dict(seen[1].url.params) == dict(seen[3].url.params) == {"token": TOKEN}
+    assert "x-regrid-token" not in seen[0].headers
+    assert dict(seen[1].url.params) == dict(seen[3].url.params) == {}
+    assert seen[1].headers["x-regrid-token"] == seen[3].headers["x-regrid-token"] == TOKEN
     assert dict(seen[2].url.params) == {
         "query": ADDRESS,
         "limit": "1",
@@ -96,8 +98,8 @@ def test_bounded_lookup_reports_outcome_and_always_checks_final_usage(
         "return_matched_buildings": "false",
         "return_matched_addresses": "false",
         "return_enhanced_ownership": "false",
-        "token": TOKEN,
     }
+    assert seen[2].headers["x-regrid-token"] == TOKEN
     output = lines(capsys)
     assert [line for line in output if line.startswith("FAIL")] == failures
     assert [line for line in output if line.startswith("PASS final usage")] == (
@@ -128,6 +130,7 @@ def test_preflight_failure_stops_before_billable_lookup(responses, failure, caps
         : len(responses)
     ]
     assert "token" not in seen[0].url.params
+    assert "x-regrid-token" not in seen[0].headers
     assert lines(capsys)[-1] == failure
 
 
@@ -206,7 +209,8 @@ def test_main_uses_environment_and_suppresses_logging_during_requests(
     assert logging.root.manager.disable == prior_log_level
     assert len(levels) == 4 and all(level >= logging.CRITICAL for level in levels)
     assert seen[2].url.params["query"] == expected
-    assert seen[2].url.params["token"] == TOKEN
+    assert seen[2].headers["x-regrid-token"] == TOKEN
+    assert "token" not in seen[2].url.params
     assert DELTA in lines(capsys)
 
 

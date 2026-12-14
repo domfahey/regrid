@@ -32,6 +32,7 @@ def test_tilejson_mvt(regrid_server):
     assert (req.method, req.path) == ("GET", "/api/v1/parcels")
     assert req.params["format"] == ["mvt"]
     assert req.params["token"] == [TOKEN]
+    assert "x-regrid-token" not in req.headers
     assert_clean(proc)
 
 
@@ -42,6 +43,7 @@ def test_tilejson_png(regrid_server):
     (req,) = regrid_server.requests
     assert "format" not in req.params
     assert req.params["token"] == [TOKEN]
+    assert "x-regrid-token" not in req.headers
     assert requests_made(proc) == 1
     assert_clean(proc)
 
@@ -64,6 +66,7 @@ def test_tile_writes_bytes(regrid_server, tmp_path, args, path):
     (req,) = regrid_server.requests
     assert (req.method, req.path) == ("GET", path)
     assert req.params["token"] == [TOKEN]
+    assert "x-regrid-token" not in req.headers
     assert_clean(proc)
 
 
@@ -87,6 +90,7 @@ def test_grid_discovers_tilejson(regrid_server):
     assert grid_req.path == "/grid/12/6/7.json"
     # The client's own token replaces the advertised placeholder.
     assert grid_req.params["token"] == [TOKEN]
+    assert "x-regrid-token" not in grid_req.headers
     assert_clean(proc)
 
 
@@ -100,6 +104,7 @@ def test_grid_with_metadata_file(regrid_server, tmp_path):
     (req,) = regrid_server.requests
     assert req.path == "/grid/12/6/7.json"
     assert req.params["token"] == [TOKEN]
+    assert "x-regrid-token" not in req.headers
     assert_clean(proc)
 
 
@@ -131,7 +136,7 @@ def test_report_posts_to_local_server_only(regrid_server):
     assert req.params["comment"] == ["wrong owner"]
     assert req.params["path"] == ["/us/nj/camden/haddonfield/123"]
     assert json.loads(req.params["details"][0]) == {"field": "owner"}
-    assert req.params["token"] == [TOKEN]
+    assert "token" not in req.params and req.headers["x-regrid-token"] == TOKEN
     assert_clean(proc)
 
 
@@ -156,7 +161,7 @@ def test_client_token_typeahead(regrid_server):
     (req,) = regrid_server.requests
     assert req.path == "/api/v2/client_token/typeahead"
     assert float(req.params["exp"][0]) == 600
-    assert req.params["token"] == [TOKEN]
+    assert "token" not in req.params and req.headers["x-regrid-token"] == TOKEN
     assert_clean(proc)
 
 

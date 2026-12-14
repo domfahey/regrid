@@ -184,8 +184,13 @@ def test_typed_methods_return_models(method, args, kwargs, payload, model, path)
         "report": {"comment": "Please check", "path": "/us/tx/dallas/example"},
         "tilejson": {},
     }[method]
-    if method != "schema":
+    if method == "schema":
+        assert "x-regrid-token" not in request.headers
+    elif method == "tilejson":
         expected = {**expected, "token": "test-auth-token"}
+        assert "x-regrid-token" not in request.headers
+    else:
+        assert request.headers["x-regrid-token"] == "test-auth-token"
     assert dict(request.url.params) == expected
     assert len(request.url.params.multi_items()) == len(expected)
     if method == "area":
@@ -337,6 +342,7 @@ def test_tile_bytes_and_close_lifecycle():
         seen.append(request)
         assert request.url.path == "/api/v1/parcels/10/2/3@2x.png"
         assert dict(request.url.params) == {"token": "test-auth-token"}
+        assert "x-regrid-token" not in request.headers
         return httpx.Response(200, content=data)
 
     transport = ClosingTransport(handler)
@@ -364,9 +370,11 @@ def test_typed_tilejson_model_can_be_reused_as_grid_metadata():
         seen.append(request)
         if request.url.path == "/api/v1/parcels":
             assert dict(request.url.params) == {"token": "test-auth-token"}
+            assert "x-regrid-token" not in request.headers
             return httpx.Response(200, json=tilejson_payload)
         assert request.url.path == "/utf/15/8828/12121.json"
         assert dict(request.url.params) == {"token": "test-auth-token"}
+        assert "x-regrid-token" not in request.headers
         return httpx.Response(200, json=grid_payload)
 
     with TypedRegridClient("test-auth-token", transport=httpx.MockTransport(handler)) as client:

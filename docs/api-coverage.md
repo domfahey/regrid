@@ -48,7 +48,7 @@ All paths below are relative to `/api/v2`. `--options` carries the SDK keyword o
 
 ## Complete Parameter Profiles
 
-Every operation except the six `/schemas/*` operations authenticates with the client's `token` query parameter. Caller-supplied endpoint token overrides are rejected.
+Every operation except the six `/schemas/*` operations authenticates with the client's `x-regrid-token` HTTP header (never in the query string). Caller-supplied endpoint token overrides are rejected.
 
 - **C:** `return_custom`, `return_field_labels`, `return_stacked`.
 - **P:** `return_zoning`, `return_matched_buildings`, `return_matched_addresses`, `return_enhanced_ownership`, `return_parcels`.
