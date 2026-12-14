@@ -12,39 +12,42 @@ features/polish (`P2`–`P3`).
 
 *No open P0 items.*
 
-### P1 — Remaining manual host verification (`claude_apps`, `cowork`, and fresh `0.9.10` check)
+### P1 — Remaining manual host verification (`claude_apps` and `cowork`) & Tileserver 403 check
 
-1. [ ] **Manual GUI host checks (`claude_apps` and `cowork`) and fresh `0.9.10` map render** *(manual host apps; **authorization** for live lookup)*:
+1. [ ] **Manual GUI host checks (`claude_apps` and `cowork`)** *(manual host apps; **authorization** for live lookup)*:
    verify plugin/skill upload, MCP host connector auth (`x-regrid-token` Request headers in
    Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
-   (plus a fresh browser/`claude_code` check after `0.9.10` map/freshness/workflow fixes,
-   confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
+   (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
    record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` (`claude_code` was
-   `verified` on `0.9.9` in `map-hosts-0.9.9.json`; all three hosts are `not_run` for
-   `0.9.10`).
+   `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` (`claude_code` is now
+   `verified` on `0.9.10`; `claude_apps` and `cowork` remain `not_run`).
+2. [ ] **Confirm Tileserver entitlement / tile quota after `2026-12-13` `HTTP 403` on `tile` and `grid`** *(account check; **authorization** before re-running `make live-full`)*:
+   during the `2026-12-13` `make live-full` run on SDK `0.6.1`, `tilejson` returned HTTP 200
+   while `tile` (`.mvt`) and `grid` (UTFGrid) returned `HTTP 403` with unchanged client code
+   (both passed on `2026-11-29`). Confirm whether the account's tile allowance or entitlement
+   changed before re-running.
 
 ### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
 
-2. [ ] **Evaluate `x-regrid-token` header auth for Parcel API v2** (**authorization** + **decision** — see `docs/proposals/019-header-auth-parcel-api-v2.md`):
+3. [ ] **Evaluate `x-regrid-token` header auth for Parcel API v2** (**authorization** + **decision** — see `docs/proposals/019-header-auth-parcel-api-v2.md`):
    run the bounded 3-request zero-charge live probe (`GET /api/v2/usage`, `GET /api/v1/parcels?format=mvt`,
    and `GET /api/v2/parcels/point?return_count=true`) with `x-regrid-token` header auth to
    confirm Parcel API v2 and Tileserver v1 support, and pick Option A (default-on with
    Tileserver fallback) vs Option B (opt-in `auth_mode="header"`).
-3. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
+4. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
    fill verified metadata gaps across the 169 US parcel fields and snapshot `/schemas/zoning`
-   (26 fields), `/schemas/building` (19 fields), `/schemas/address` (36 fields observed live
-   2026-11-25/26), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
+   (26 fields), `/schemas/building` (19 fields), `/schemas/address` (37 fields observed live
+   2026-12-13, up from 36 on 2026-11-25/26), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
    so `fields.py` / `regrid fields --schema ...` can answer addon field questions without
    spending a `/schemas/*` request (4 public schema fetches at snapshot time; no parcel charges).
-4. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
+5. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
    count matching parcels first, then page results to CSV within an agreed budget.
    *Constraint:* `/parcels/owner` supports neither `return_count` nor `offset_id` paging, so
    this command must use `/parcels/query` with `fields[owner][ilike]` (queryable in
    `parcel_fields.json`) plus a geographic scope (`path` or `geojson`). Confirm whether
    substring matching via `/parcels/query` (`owner` is partially standardized) matches the
    intended workflow before building.
-5. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
+6. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
    wrap county freshness lookup as a plugin command.
    *Constraint:* `/verse` is CLI-only (`regrid freshness`) and forbidden over MCP, while
    `plugins/regrid-research/commands/` ships in both Claude Code and Cowork archives. Decide
@@ -54,11 +57,23 @@ features/polish (`P2`–`P3`).
 
 ### P3 — Optional directory polish
 
-6. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
+7. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
    add a square PNG (512–2048 px, <2 MB) at `plugins/regrid-research/.claude-plugin/icon.png`
    to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
 
 ## Recently completed
+
+- [x] **P1 verification for SDK `0.6.1` and Regrid Research `0.9.10`** (2026-12-13, authorized):
+  - Plain-browser synthetic `0.9.10` map & export check (`regrid map --neighbours`, `regrid export`): verified in headless Chrome/CDP with 24 Esri tiles (HTTP 200), 2 `unpkg.com` Leaflet assets (HTTP 200), 3 interactive outlines (subject with interior hole + 2 neighbours, area check ok), hostile XSS & newline-prefixed CSV formula neutralized (`xssExecuted=false`), Esri attribution visible, and 0 console/page/network errors.
+  - Authorized SDK `0.6.1` live checks: `make doctor` PASS, `make live` PASS (`169` schema definitions, `0` type differences, geometry present, delta `1`); `make live-full` ran `26` requests (delta `14`) with 22/24 active checks PASS (all 5 schemas — `/schemas/address` now `37` definitions — address/parcel/path/apn/owner/point/area/query/paging/verse/detailed usage/tilejson/HTTP 401 bad-token/final usage) and `tile`/`grid` FAIL (`HTTP 403` on `tiles.regrid.com`; Enterprise typeahead skipped).
+  - Real `claude_code` host check (`claude` `2.1.346`, `--plugin-dir ./plugins/regrid-research`): loaded plugin `0.9.10`, skills, commands, and all 7 native HTTP MCP tools (`x-regrid-token: ${REGRID_TOKEN}`), verified authenticated `GET /usage` (1 request, 0 parcel records), ran `/regrid-research:address-map` (1 live lookup + `scripts/map.py render`, `0` token leaks), and verified rendered HTML in headless Chrome/CDP (18 Esri tiles, 2 `unpkg.com` assets, 1 outline, 7 info-panel fields, Esri attribution, 0 console/page/network errors). Recorded `"claude_code": "verified"` in `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` (`claude_apps` and `cowork` remain `not_run`).
+
+- [x] **Released SDK `0.6.1` (`sdk-v0.6.1`) and Regrid Research `0.9.10` (`regrid-research-v0.9.10`)** (2026-12-13, PR #39–#43, `21a24d7`):
+  published wheel + 29-file allowlisted sdist and 3 deterministic plugin/skill ZIPs with
+  10/10 GitHub Actions CI green across Python `3.11`–`3.14` (Ubuntu) and Windows, `make check`
+  (`2231 passed`, `99.31%` coverage, `>= 95.00%` across all 21 `src/regrid` modules),
+  `make e2e` (`62 passed` in CI), `evals/run.py validate --suite all` (`27` fixtures/rubrics),
+  and `claude plugin validate --strict`.
 
 - [x] **P1 verification for SDK `0.6.0` and Regrid Research `0.9.9`** (2026-11-29, authorized):
   - Plain-browser synthetic `0.9.9` map & export check (`regrid map --neighbours`, `regrid export`): verified in Chrome (Playwright) with 24 Esri tiles (HTTP 200), Leaflet CSS/JS 200 from `unpkg.com`, 3 interactive outlines (subject + 2 neighbours, area check ok), hostile XSS & newline-prefixed CSV formula safely neutralized, Esri attribution visible, and 0 console/page/network errors.
