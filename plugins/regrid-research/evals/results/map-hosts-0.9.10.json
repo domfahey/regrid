@@ -1,0 +1,9 @@
+{
+  "plugin_version": "0.9.10",
+  "hosts": {
+    "claude_code": "not_run",
+    "claude_apps": "not_run",
+    "cowork": "not_run"
+  },
+  "notes": "Not re-rendered in a browser or Claude host for 0.9.10: `scripts/map.py` and `src/regrid/offline/map.py` updated cataloged parcel path US-scope checks and zero-area polygon hole validation, `scripts/freshness.py` hardened cache conflict handling, and `scripts/workflow.py` enforced record-limit overrun lockouts. The last verified plain-browser and Claude Code host check was on 0.9.9 (map-hosts-0.9.9.json). claude_code, claude_apps and cowork hosts: not run for 0.9.10."
+}

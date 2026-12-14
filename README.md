@@ -40,7 +40,7 @@ The editable installation provides `.venv/bin/regrid`. Activate `.venv` to use
 a token. Development dependencies resolve locally; `uv.lock` is not tracked.
 The SDK is not published to PyPI; prebuilt wheels are attached to
 [GitHub Releases](https://github.com/domfahey/regrid/releases) (for example,
-`pip install regrid_sdk-0.6.0-py3-none-any.whl`).
+`pip install regrid_sdk-0.6.1-py3-none-any.whl`).
 
 ### Optional authenticated setup
 
@@ -327,14 +327,14 @@ Invalid local arguments raise `ValueError` or `TypeError`. The client checks lim
 
 ## Verification status
 
-For Regrid Research 0.9.9 and SDK 0.6.0:
-- **Tests:** `make check` passed **1938 tests** (2 skipped) with **99.32%** combined SDK/CLI line/branch coverage (`>= 95.00%` per module across all 21 `src/regrid` modules), `make e2e` passed **56**, `claude plugin validate --strict` passed, and the 27 eval fixtures/rubrics validated.
+For Regrid Research 0.9.10 and SDK 0.6.1:
+- **Tests:** `make check` passed **2231 tests** with **99.31%** combined SDK/CLI line/branch coverage (`>= 95.00%` per module across all 21 `src/regrid` modules), `make e2e` passed **62** in CI across Python 3.11–3.14, `claude plugin validate --strict` passed, and the 27 eval fixtures/rubrics validated.
 - **CI:** passed on Python 3.11, 3.12, 3.13, and 3.14 (Ubuntu) and on Windows (full mocked non-e2e suite).
 - **Packaging:** `uv build` verified a 29-file allowlisted sdist (`[tool.hatch.build.targets.sdist]` `only-include`) and wheel with 0 leaked local files; all 3 plugin archives rebuilt deterministically.
-- **Live (authorized, `2026-11-29`, SDK `0.6.0`):** `make live` passed (`169` schema definitions, `0` type differences, geometry present, observed delta `1`), `make live-full` passed (`26` requests covering all read-only endpoints, POST search, paging, verse, tiles, UTFGrid, and HTTP 401 bad-token rejection; observed delta `14`; Enterprise typeahead skipped), and live `paged_search_typed` passed (`2` features across `2` pages in `2` requests). Earlier direct Streamable HTTP `/mcp` check (`2026-11-24`) verified `tools/list`, `list-specs`, `GET /usage`, and `POST /parcels/area` with `return_parcels=true`.
+- **Prior live checks (authorized, `2026-11-29`, SDK `0.6.0`):** `make live` passed (`169` schema definitions, `0` type differences, geometry present, observed delta `1`), `make live-full` passed (`26` requests covering all read-only endpoints, POST search, paging, verse, tiles, UTFGrid, and HTTP 401 bad-token rejection; observed delta `14`; Enterprise typeahead skipped), and live `paged_search_typed` passed (`2` features across `2` pages in `2` requests). Earlier direct Streamable HTTP `/mcp` check (`2026-11-24`) verified `tools/list`, `list-specs`, `GET /usage`, and `POST /parcels/area` with `return_parcels=true`.
 - **Prior offline model evaluations (authorized, 2026-11-24, `live_calls: 0`, on `0.9.7`/`0.9.8`):** real Claude CLI (`2.1.331`) evaluations and targeted post-fix retests across Haiku, Sonnet, and Opus are recorded with unedited transcripts and independent rubric grades in [model-eval-0.9.7-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-report.json) and [model-eval-0.9.7-retest-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-retest-report.json). Post-fix retests passed `17/17` triggers (Haiku & Sonnet), `8/8` feature cases (`36/36` criteria, Sonnet), Opus `structured-handoff` discovery (`PASS`, `$0.2726`), and Sonnet/Opus `checkpoint-correction` discovery (`PASS`; Haiku still skips `SKILL.md` when `support/workflow.py` is staged).
-- **Map render & Claude Code host check (`2026-11-29`, `0.9.9`):** synthetic US parcel + 2 neighbours (`regrid map --neighbours` + `regrid export`) verified in Chrome/Playwright (24 Esri tiles, 2 `unpkg.com` Leaflet assets, 3 interactive outlines, area check ok, hostile XSS and CSV formula neutralized, Esri attribution, 0 console/page/network errors); Claude Code (`2.1.332`, `--plugin-dir ./plugins/regrid-research`) verified native HTTP MCP `GET /usage` and `/regrid-research:address-map` end-to-end (30 Esri tiles, 1 parcel outline, 0 console errors, 0 token leaks). See `plugins/regrid-research/evals/results/map-hosts-0.9.9.json`.
-- **Not run for `0.6.0` / `0.9.9`:** fresh offline model evaluations against `0.9.9`, Claude apps and Cowork host UI/map checks, typeahead (needs an Enterprise token), and Cowork acceptance.
+- **Prior map render & Claude Code host check (`2026-11-29`, `0.9.9`):** synthetic US parcel + 2 neighbours (`regrid map --neighbours` + `regrid export`) verified in Chrome/Playwright (24 Esri tiles, 2 `unpkg.com` Leaflet assets, 3 interactive outlines, area check ok, hostile XSS and CSV formula neutralized, Esri attribution, 0 console/page/network errors); Claude Code (`2.1.332`, `--plugin-dir ./plugins/regrid-research`) verified native HTTP MCP `GET /usage` and `/regrid-research:address-map` end-to-end (30 Esri tiles, 1 parcel outline, 0 console errors, 0 token leaks). See `plugins/regrid-research/evals/results/map-hosts-0.9.9.json` and `plugins/regrid-research/evals/results/map-hosts-0.9.10.json`.
+- **Not run for `0.6.1` / `0.9.10`:** live Regrid API checks against `0.6.1`, fresh plain-browser map render or Claude Code/Claude apps/Cowork host checks against `0.9.10`, fresh offline model evaluations against `0.9.10`, typeahead (needs an Enterprise token), and Cowork acceptance.
 
 For earlier release verification history and retained reports (`composability-0.5.0-report.json`, `authoring-0.4.0-report.json`, `final-report.json`, `forward-report.json`), see [changelog.md](changelog.md) and [plugins/regrid-research/evals/README.md](plugins/regrid-research/evals/README.md#historical-verification).
 
@@ -362,9 +362,9 @@ Output contains only status and aggregate counts, not credentials, addresses, ow
 The [Regrid Research guide](plugins/regrid-research/README.md) covers separate
 Cowork and Claude Code packages built from one canonical research skill:
 
-- `dist/regrid-research-cowork-0.9.9.zip`: remote connector declaration and skills.
-- `dist/regrid-research-claude-code-0.9.9.zip`: native HTTP MCP connection and skills.
-- `dist/regrid-property-research-skill-0.9.9.zip`: standalone skill with references.
+- `dist/regrid-research-cowork-0.9.10.zip`: remote connector declaration and skills.
+- `dist/regrid-research-claude-code-0.9.10.zip`: native HTTP MCP connection and skills.
+- `dist/regrid-property-research-skill-0.9.10.zip`: standalone skill with references.
 
 Build with `.venv/bin/python scripts/build_claude_plugins.py`. For Cowork,
 configure `x-regrid-token` privately in the custom web connector's Request headers
@@ -379,7 +379,7 @@ records observed MCP schemas and a successful authenticated usage-only call.
 using synthetic saved responses. Neither proves Cowork import or account-specific
 header availability; those remain unverified. No credentials enter the packages.
 
-Regrid Research 0.6.0 to 0.9.9 add:
+Regrid Research 0.6.0 to 0.9.10 add:
 - **Maps:** an interactive satellite parcel map (`scripts/map.py`, also `regrid map`) and the `/regrid-research:address-map` command for the address → data → map flow. Neighbouring outlines are opt-in.
 - **Export:** CSV and GeoJSON (`map.py export`, also `regrid export`).
 - **Field catalog:** `scripts/fields.py`, with `references/fields.json`.
