@@ -152,11 +152,11 @@ def test_premium_datasets_are_typed_without_losing_nested_fields():
     expected = {
         "query": "Main St",
         "limit": "1",
-        "token": "test-token",
         "return_parcels": "true",
         "return_enhanced_ownership": "true",
     }
     assert sorted(request.url.params.multi_items()) == sorted(expected.items())
+    assert request.headers["x-regrid-token"] == "test-token"
     properties = result.parcels.features[0].properties
     assert isinstance(properties.addresses[0], MatchedAddress)
     assert properties.addresses[0].a_szip5 == "0001"

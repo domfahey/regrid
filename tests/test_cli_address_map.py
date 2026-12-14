@@ -47,8 +47,8 @@ def test_address_map_one_request_exact_params(tmp_path, seen, capsys):
     out = tmp_path / "m.html"
     assert cli.main(["address-map", "12 Example Ave", str(out), "--path", "/us/nj/camden"]) == 0
     assert len(seen) == 1 and seen[0].url.path == "/api/v2/parcels/address"
+    assert seen[0].headers["x-regrid-token"] == "secret"
     params = dict(seen[0].url.params)
-    params.pop("token")
     assert params == {
         "query": "12 Example Ave",
         "limit": "1",
@@ -230,8 +230,8 @@ def test_neighbours_preserves_both_responses_and_draws_only_other_parcels(
     out = tmp_path / "m.html"
     assert cli.main(["address-map", "x", str(out), "--neighbours"]) == 0
     assert [r.url.path for r in seen] == ["/api/v2/parcels/address", "/api/v2/parcels/point"]
+    assert all(r.headers["x-regrid-token"] == "secret" for r in seen)
     params = dict(seen[1].url.params)
-    params.pop("token")
     assert params == {
         "lat": "39.9",
         "lon": "-75.03",

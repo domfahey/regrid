@@ -46,7 +46,8 @@ def server(regrid_server):
 
 def last(server):
     request = server.requests[-1]
-    assert request.params["token"] == [TOKEN]
+    assert request.headers["x-regrid-token"] == TOKEN
+    assert "token" not in request.params
     assert TOKEN not in request.headers.get("authorization", "")
     return request
 

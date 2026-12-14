@@ -98,9 +98,9 @@ def test_endpoint_routes(recording_client, method, args, options, path, params):
     assert request.method == "GET"
     assert request.url.host == "app.regrid.com"
     assert request.url.path == "/api/v2" + path
-    expected = {**params, "token": "test-token"}
-    assert dict(request.url.params) == expected
-    assert len(request.url.params.multi_items()) == len(expected)
+    assert dict(request.url.params) == params
+    assert len(request.url.params.multi_items()) == len(params)
+    assert request.headers["x-regrid-token"] == "test-token"
     assert request.content == b""
 
 
@@ -146,6 +146,7 @@ def test_schema_variants_are_public(recording_client, name):
     client.schema(name)
     assert requests[0].url.path == "/api/v2/schemas/" + name
     assert "token" not in requests[0].url.params
+    assert "x-regrid-token" not in requests[0].headers
 
 
 def test_parcel_schema_premium_filter(recording_client):
@@ -506,7 +507,8 @@ def test_report_all_parameters_optional():
     assert request.method == "POST"
     assert request.url.path == "/api/v2/report"
     # Omitted optionals are not sent as empty values, in the query or in a body.
-    assert sorted(request.url.params.multi_items()) == [("token", "test-token")]
+    assert request.url.params.multi_items() == []
+    assert request.headers["x-regrid-token"] == "test-token"
     assert request.content == b""
 
 

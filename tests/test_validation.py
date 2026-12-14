@@ -111,7 +111,6 @@ def test_string_geometry_roundtrips_and_null_options_are_omitted(method):
     assert request.url.path == "/api/v2/parcels/area"
     expected = {
         "limit": "5",
-        "token": "test-placeholder",
         "return_parcels": "true",
         "return_count": "true",
         "offset_id": "0",
@@ -122,3 +121,4 @@ def test_string_geometry_roundtrips_and_null_options_are_omitted(method):
     else:
         assert json.loads(request.content) == {"geojson": {"type": "Point", "coordinates": [0, 0]}}
     assert sorted(request.url.params.multi_items()) == sorted(expected.items())
+    assert request.headers["x-regrid-token"] == "test-placeholder"

@@ -25,6 +25,7 @@ def test_tile_paths_and_binary_response(format, retina, suffix):
     assert request.url.host == "tiles.regrid.com"
     assert request.url.path == f"/api/v1/parcels/10/123/456{suffix}"
     assert request.url.params.multi_items() == [("token", "tile-token")]
+    assert "x-regrid-token" not in request.headers
 
 
 @pytest.mark.parametrize(("z", "edge"), [(10, 1023), (21, 2**21 - 1)])
@@ -56,6 +57,7 @@ def test_tilejson_preserves_metadata_and_only_sends_format_for_vectors(format, e
     assert request.url.host == "tiles.regrid.com"
     assert request.url.path == "/api/v1/parcels"
     assert sorted(request.url.params.multi_items()) == sorted(expected.items())
+    assert "x-regrid-token" not in request.headers
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,10 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Changed
+
+- SDK & CLI (`regrid.client`, `regrid.config`, `regrid.grids`): Parcel API v2 requests now authenticate with the `x-regrid-token` HTTP header instead of a `token` query parameter, removing credentials from Parcel API v2 URLs; Tileserver v1 requests (`tilejson`, `tile`, `grid`) continue using the `token` query parameter, and public `/schemas/*` requests remain unauthenticated. `ClientSettings` now requires tokens to contain only printable ASCII characters without whitespace so malformed or control characters cannot reach HTTP headers.
+
 ## [SDK 0.6.1][sdk-v0.6.1] and [Regrid Research 0.9.10][regrid-research-v0.9.10] - 2026-12-13
 
 Patch release bundling audit bug fixes across bounded pagination, GeoJSON/UUID validation, county freshness cache safety, map/export US-scope and polygon-hole validation, Regrid Research record-overrun enforcement, live runner billing-cycle comparisons, and expanded regression test coverage (`2,231` mocked tests; PR #39–#42). Unverified at release:

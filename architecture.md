@@ -68,11 +68,11 @@ New explicit caches use an exclusive hard link to the staged file. If hard links
 
 ## Credentials and Errors
 
-Authentication uses the API's `token` query parameter. The client stores credentials as `SecretStr` and unwraps them only when constructing authenticated requests. Public schema requests omit authentication. Base URLs must use HTTPS and contain no credentials, query, or fragment; overrides must point to trusted destinations.
+Authentication sends the client token in the `x-regrid-token` HTTP header for Parcel API v2 requests and keeps the `token` query parameter for Tileserver v1 requests (`tilejson`, `tile`, `grid`). The client validates tokens as printable ASCII without whitespace, stores them as `SecretStr`, and unwraps them only when constructing authenticated requests. Public schema requests omit authentication. Base URLs must use HTTPS and contain no credentials, query, or fragment; overrides must point to trusted destinations.
 
 HTTP errors expose status codes without upstream bodies or request URLs. Request and typed-response validation failures discard the input-bearing Pydantic exception. Invalid JSON and non-finite upstream numbers are rejected. Temporary-token models mask credentials in normal representations; explicit `.to_dict()` exports reveal their temporary token.
 
-HTTPX request logging can include tokens in URLs, so applications must redact logs. The SDK client implements no automatic retries, redirects, pagination, result caching, or task-level budgets; explicit opt-in bounded pagination lives in `regrid.paging` (used directly or via CLI `--max-records`), and `/verse` caching lives in `freshness`. Applications must manage broader usage limits and licensing obligations.
+HTTPX request/debug logging can still include Tileserver query URLs or headers, so applications must redact logs. The SDK client implements no automatic retries, redirects, pagination, result caching, or task-level budgets; explicit opt-in bounded pagination lives in `regrid.paging` (used directly or via CLI `--max-records`), and `/verse` caching lives in `freshness`. Applications must manage broader usage limits and licensing obligations.
 
 ## Testing and Extension
 

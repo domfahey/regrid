@@ -21,6 +21,7 @@ def test_grid_discovery_and_token_replacement():
             assert request.method == "GET"
             assert request.url.path == "/api/v1/parcels"
             assert dict(request.url.params) == {"token": TOKEN}
+            assert "x-regrid-token" not in request.headers
             return httpx.Response(
                 200,
                 json={
@@ -30,6 +31,7 @@ def test_grid_discovery_and_token_replacement():
         assert request.method == "GET"
         assert request.url.path == "/utf/10/12/34.json"
         assert request.url.params.multi_items() == [("resolution", "4"), ("token", TOKEN)]
+        assert "x-regrid-token" not in request.headers
         assert request.content == b""
         return httpx.Response(200, json=GRID)
 

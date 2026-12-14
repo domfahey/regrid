@@ -311,7 +311,7 @@ The SDK client's single-request methods perform no automatic retries or paginati
 
 Premium dataset defaults depend on API behavior and account access. Set supported flags such as `return_zoning`, `return_matched_buildings`, `return_matched_addresses`, and `return_enhanced_ownership` explicitly when controlling returned datasets. The SDK sends `return_parcels=True` by default on endpoints supporting that option because the supplied specification has conflicting defaults; pass `return_parcels=False` explicitly when needed. These controls do not guarantee billing outcomes. Count-request billing and retrieval behavior require verification before relying on them as cost controls.
 
-Tokens are sent as query parameters. Keep them server-side and redact request URLs from logs. HTTPX info/debug logging can include URLs containing tokens; do not enable unredacted HTTP request logging. Regrid recommends separate Parcel API and Tileserver tokens; use a separate client instance with the appropriate token. Typeahead client tokens are intended for temporary, restricted browser access.
+Parcel API v2 requests send credentials in the `x-regrid-token` HTTP header rather than query parameters; Tileserver v1 requests (`tilejson`, `tile`, `grid`) continue using the `token` query parameter. Keep tokens server-side and do not enable unredacted HTTPX info/debug logging (which can still expose Tileserver query URLs or request headers). Regrid recommends separate Parcel API and Tileserver tokens; use a separate client instance with the appropriate token. Typeahead client tokens are intended for temporary, restricted browser access.
 
 ## Reference status
 

@@ -28,10 +28,10 @@ class ClientSettings(_StrictModel):
             secret = value.get_secret_value()
             if not secret.strip():
                 raise ValueError("token must not be empty")
-            try:
-                secret.encode("utf-8")
-            except UnicodeEncodeError:
-                raise ValueError("token must be valid UTF-8") from None
+            if any(ord(character) < 33 or ord(character) > 126 for character in secret):
+                raise ValueError(
+                    "token must contain only printable ASCII characters without whitespace"
+                )
         return value
 
     @field_validator("base_url", "tiles_base_url")

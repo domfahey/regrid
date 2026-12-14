@@ -500,12 +500,16 @@ def test_sdk_and_cli_matrix_covers_each_documented_operation_once():
 
 
 def assert_contract(request, operation):
-    expected = operation.expected if operation.public else {**operation.expected, "token": TOKEN}
     assert request.method == operation.verb
     assert request.url.scheme == "https"
     assert request.url.host == "app.regrid.com"
     assert request.url.path == "/api/v2" + operation.path
-    assert sorted(request.url.params.multi_items()) == sorted(expected.items())
+    assert sorted(request.url.params.multi_items()) == sorted(operation.expected.items())
+    if operation.public:
+        assert "x-regrid-token" not in request.headers
+    else:
+        assert request.headers["x-regrid-token"] == TOKEN
+    assert "token" not in request.url.params
     if operation.body is None:
         assert request.content == b""
     else:

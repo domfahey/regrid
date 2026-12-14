@@ -29,25 +29,20 @@ features/polish (`P2`–`P3`).
 
 ### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
 
-3. [ ] **Evaluate `x-regrid-token` header auth for Parcel API v2** (**authorization** + **decision** — see `docs/proposals/019-header-auth-parcel-api-v2.md`):
-   run the bounded 3-request zero-charge live probe (`GET /api/v2/usage`, `GET /api/v1/parcels?format=mvt`,
-   and `GET /api/v2/parcels/point?return_count=true`) with `x-regrid-token` header auth to
-   confirm Parcel API v2 and Tileserver v1 support, and pick Option A (default-on with
-   Tileserver fallback) vs Option B (opt-in `auth_mode="header"`).
-4. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
+3. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
    fill verified metadata gaps across the 169 US parcel fields and snapshot `/schemas/zoning`
    (26 fields), `/schemas/building` (19 fields), `/schemas/address` (37 fields observed live
    2026-12-13, up from 36 on 2026-11-25/26), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
    so `fields.py` / `regrid fields --schema ...` can answer addon field questions without
    spending a `/schemas/*` request (4 public schema fetches at snapshot time; no parcel charges).
-5. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
+4. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
    count matching parcels first, then page results to CSV within an agreed budget.
    *Constraint:* `/parcels/owner` supports neither `return_count` nor `offset_id` paging, so
    this command must use `/parcels/query` with `fields[owner][ilike]` (queryable in
    `parcel_fields.json`) plus a geographic scope (`path` or `geojson`). Confirm whether
    substring matching via `/parcels/query` (`owner` is partially standardized) matches the
    intended workflow before building.
-6. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
+5. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
    wrap county freshness lookup as a plugin command.
    *Constraint:* `/verse` is CLI-only (`regrid freshness`) and forbidden over MCP, while
    `plugins/regrid-research/commands/` ships in both Claude Code and Cowork archives. Decide
@@ -57,11 +52,14 @@ features/polish (`P2`–`P3`).
 
 ### P3 — Optional directory polish
 
-7. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
+6. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
    add a square PNG (512–2048 px, <2 MB) at `plugins/regrid-research/.claude-plugin/icon.png`
    to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
 
 ## Recently completed
+
+- [x] **Parcel API v2 `x-regrid-token` header authentication (Proposal 019, Option A)** (2026-12-13, authorized 0-parcel-charge live probe):
+  confirmed `GET /api/v2/usage` (`200`) and `GET /api/v2/parcels/point?return_count=true` (`200`) accept `x-regrid-token` header auth while an unauthenticated control showed `GET /api/v1/parcels?format=mvt` TileJSON returns `200` without credentials. Switched Parcel API v2 requests in `RegridClient._send()` to `x-regrid-token` headers, preserved query-param `token=` for Tileserver v1 (`tilejson`, `tile`, `grid`), added printable-ASCII non-whitespace token validation in `ClientSettings`, and updated tests and docs.
 
 - [x] **P1 verification for SDK `0.6.1` and Regrid Research `0.9.10`** (2026-12-13, authorized):
   - Plain-browser synthetic `0.9.10` map & export check (`regrid map --neighbours`, `regrid export`): verified in headless Chrome/CDP with 24 Esri tiles (HTTP 200), 2 `unpkg.com` Leaflet assets (HTTP 200), 3 interactive outlines (subject with interior hole + 2 neighbours, area check ok), hostile XSS & newline-prefixed CSV formula neutralized (`xssExecuted=false`), Esri attribution visible, and 0 console/page/network errors.

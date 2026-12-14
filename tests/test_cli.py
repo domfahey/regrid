@@ -151,7 +151,15 @@ def test_commands(argv, host, path, method, params, body, requests, capsys):
     assert request.url.host == host
     assert request.url.path == path
     assert request.method == method
-    expected = params if argv[0] == "schema" else {**params, "token": "secret"}
+    if argv[0] == "schema":
+        expected = params
+        assert "x-regrid-token" not in request.headers
+    elif host == "tiles.regrid.com":
+        expected = {**params, "token": "secret"}
+        assert "x-regrid-token" not in request.headers
+    else:
+        expected = params
+        assert request.headers["x-regrid-token"] == "secret"
     assert dict(request.url.params) == expected
     assert len(request.url.params.multi_items()) == len(expected)
     if body is None:
@@ -189,8 +197,8 @@ def test_file_inputs_options_timeout(requests, tmp_path, capsys):
         "fields[owner][eq]": "Café — Straße",
         "limit": "2",
         "return_parcels": "true",
-        "token": "secret",
     }
+    assert requests[0].headers["x-regrid-token"] == "secret"
     assert requests[0].extensions["timeout"] == {
         "connect": 2.0,
         "read": 2.0,
@@ -248,6 +256,7 @@ def test_tile(requests, tmp_path, capsys):
     assert requests[0].url.host == "tiles.regrid.com"
     assert requests[0].url.path == "/api/v1/parcels/10/0/0@2x.png"
     assert dict(requests[0].url.params) == {"token": "secret"}
+    assert "x-regrid-token" not in requests[0].headers
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == "regrid: requests made: 1\n"
@@ -463,7 +472,8 @@ def test_surrounding_whitespace_is_trimmed_from_token(requests, monkeypatch, cap
     monkeypatch.setenv("REGRID_TOKEN", "  padded-token\n")
     assert cli.main(["address", "123 Main"]) == 0
     (sent,) = requests
-    assert sent.url.params.get_list("token") == ["padded-token"]
+    assert sent.headers["x-regrid-token"] == "padded-token"
+    assert "token" not in sent.url.params
     captured = capsys.readouterr()
     assert json.loads(captured.out) == RESPONSE
     assert captured.err == "regrid: requests made: 1\n"

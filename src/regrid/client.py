@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -118,20 +118,26 @@ class RegridClient(EndpointsMixin):
         params: dict[str, Any],
         json: Any = None,
         public: bool = False,
+        auth_in: Literal["header", "query"] = "header",
     ) -> httpx.Response:
         params = {key: value for key, value in params.items() if value is not None}
         if "token" in params:
             raise ValueError("Pass credentials to RegridClient, not endpoint options")
+        headers: dict[str, str] | None = None
         if not public:
             if self._token is None:
                 raise AuthenticationError(401)
-            params["token"] = self._token.get_secret_value()
+            secret = self._token.get_secret_value()
+            if auth_in == "header":
+                headers = {"x-regrid-token": secret}
+            else:
+                params["token"] = secret
         response = None
         try:
-            response = self._http.request(method, url, params=params, json=json)
+            response = self._http.request(method, url, params=params, json=json, headers=headers)
         except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
             pass
-        # Raise outside the except block: __context__ would retain the token-bearing URL or input.
+        # Raise outside the except block: __context__ would retain the token-bearing request or input.
         if response is None:
             raise RegridError("Regrid transport request failed")
         if not 200 <= response.status_code < 300:
@@ -184,7 +190,9 @@ class RegridClient(EndpointsMixin):
             raise ValueError("format must be mvt or png")
         params = {"format": "mvt"} if format == "mvt" else {}
         return self._decode(
-            self._send("GET", self._tiles_base_url + "/api/v1/parcels", params=params)
+            self._send(
+                "GET", self._tiles_base_url + "/api/v1/parcels", params=params, auth_in="query"
+            )
         )
 
     def tile(self, z: int, x: int, y: int, *, format: str = "mvt", retina: bool = False) -> bytes:
@@ -192,7 +200,7 @@ class RegridClient(EndpointsMixin):
         safe_validate(TileRequest, {"z": z, "x": x, "y": y, "format": format, "retina": retina})
         suffix = "@2x" if retina else ""
         url = f"{self._tiles_base_url}/api/v1/parcels/{z}/{x}/{y}{suffix}.{format}"
-        return self._send("GET", url, params={}).content
+        return self._send("GET", url, params={}, auth_in="query").content
 
     def grid(
         self, z: int, x: int, y: int, *, metadata: Mapping[str, Any] | None = None

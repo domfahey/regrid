@@ -14,8 +14,9 @@ BAD_VALUE = "Invalid value or pagination combination for catalog operator"
 def _assert_query(request: httpx.Request, filters: dict[str, str], *, token: str = "test") -> None:
     assert request.method == "GET"
     assert request.url.path == "/api/v2/parcels/query"
-    expected = {"token": token, "limit": "5", "return_parcels": "true", **filters}
+    expected = {"limit": "5", "return_parcels": "true", **filters}
     assert sorted(request.url.params.multi_items()) == sorted(expected.items())
+    assert request.headers["x-regrid-token"] == token
 
 
 @pytest.mark.parametrize(

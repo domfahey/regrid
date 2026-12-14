@@ -29,7 +29,8 @@ def test_configuration_validation_does_not_retain_sensitive_errors(client_class,
 
 def test_token_stays_masked_until_transport():
     def handler(request):
-        assert request.url.params["token"] == "private-test-placeholder"
+        assert request.headers["x-regrid-token"] == "private-test-placeholder"
+        assert "token" not in request.url.params
         return httpx.Response(200, json={"usage": {}})
 
     with RegridClient("private-test-placeholder", transport=httpx.MockTransport(handler)) as client:
@@ -100,11 +101,30 @@ def test_service_url_accepts_plain_https_origins(field, good_url):
 
 
 @pytest.mark.parametrize("client_class", [RegridClient, TypedRegridClient])
-def test_token_with_lone_surrogate_is_rejected_without_leaking_token(client_class):
-    bad_token = "secret-\ud800-token"
+@pytest.mark.parametrize(
+    "bad_token",
+    [
+        "secret-\ud800-token",
+        "secret-\r\nX-Injected: 1",
+        "secret-\ntoken",
+        "secret-\rtoken",
+        "secret-\x00token",
+        "secret-\x1ftoken",
+        "secret-\x7ftoken",
+        " secret-token",
+        "secret-token ",
+        "secret token",
+        "secret\ttoken",
+        "secret\u00a0token",
+        "secret-café",
+    ],
+)
+def test_token_with_unsafe_header_characters_is_rejected_without_leaking_token(
+    client_class, bad_token
+):
     with pytest.raises(ValueError) as caught:
         client_class(token=bad_token)
-    assert "secret-" not in str(caught.value)
-    assert "secret-" not in "".join(traceback.format_exception(caught.value))
+    assert "secret" not in str(caught.value)
+    assert "secret" not in "".join(traceback.format_exception(caught.value))
     assert caught.value.__context__ is None
     assert caught.value.__cause__ is None

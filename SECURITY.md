@@ -22,5 +22,8 @@ removing it from a file or commit alone does not invalidate it.
 
 Store credentials in an ignored local `.env`, environment, or secret manager.
 The SDK/CLI do not automatically load `.env`; Makefile live/doctor commands load
-it explicitly. Ordinary tests and CI require no Regrid token. Never use production
-credentials in test fixtures, reports, plugin bundles, or Git history.
+it explicitly. Parcel API v2 requests authenticate via the `x-regrid-token` HTTP
+header, while Tileserver v1 requests continue using the `token` query parameter;
+avoid unredacted HTTP logging. Ordinary tests and CI require no Regrid token.
+Never use production credentials in test fixtures, reports, plugin bundles, or
+Git history.
