@@ -223,19 +223,34 @@ def test_cli_md_mentions_every_subcommand_and_flag() -> None:
     assert not missing, f"cli.md does not show on one line: {missing}"
 
 
-def _options_bullets() -> list[tuple[list[str], list[str], str]]:
+def _options_bullets(text: str | None = None) -> list[tuple[list[str], list[str], str]]:
     """Return (commands, backticked keys, text) for each `--options` bullet in cli.md."""
-    text = CLI_MD.read_text(encoding="utf-8")
-    bullets = re.findall(r"^- (`--options` on .+?)(?=\n- |\n\n)", text, re.M | re.S)
+    source = CLI_MD.read_text(encoding="utf-8") if text is None else text
+    bullets = re.findall(r"^- (`--options` on .+?)(?=\n- |\n\n|\Z)", source, re.M | re.S)
     out = []
     for raw in bullets:
         head, _, body = " ".join(raw.split()).partition(": ")
         commands = re.findall(r"`([a-z-]+)`", head.replace("`--options`", ""))
         # Only the first sentence names keys; later ones (e.g. "`typeahead` takes no ...") do not.
         sentence = re.split(r"(?<=[.)])\.? (?=[A-Z`])", body)[0]
-        accepted = re.sub(r"\([^)]*rejected\)", "", sentence)  # "(`limit` is rejected)"
+        accepted = re.sub(
+            r"\([^)]*(?:rejected|omits)[^)]*\)", "", sentence
+        )  # e.g. "(`limit` is rejected)" or "(`point --method POST` omits `offset_id`...)"
         out.append((commands, re.findall(r"`([a-z_]+)`", accepted), body))
     return out
+
+
+def test_options_bullets_ignores_omitted_and_rejected_parentheticals() -> None:
+    sample = (
+        "- `--options` on `point` and `area`: `limit`, `radius`, plus return flags "
+        "(`point --method POST` omits `offset_id` and `return_geometry`).\n"
+        "- `--options` on `parcel`: return flags only (`limit` is rejected).\n\n"
+    )
+    parsed = _options_bullets(sample)
+    assert parsed[0][0] == ["point", "area"]
+    assert parsed[0][1] == ["limit", "radius"]
+    assert parsed[1][0] == ["parcel"]
+    assert parsed[1][1] == []
 
 
 def test_documented_get_options_match_contract_and_sdk(monkeypatch: pytest.MonkeyPatch) -> None:

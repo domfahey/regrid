@@ -345,8 +345,12 @@ def area_check(
     elif computed_sqft is not None:
         computed = computed_sqft
     else:
-        areas = [_polygon_area_m2(polygon) for polygon in _polygons(geometry)]
-        computed = sum(areas) * SQFT_PER_SQM if all(area > 0 for area in areas) else None
+        try:
+            _, _, area_m2 = _prune_geometry_with_area(geometry)
+        except MapError:
+            computed = None
+        else:
+            computed = area_m2 * SQFT_PER_SQM
     if computed is not None and (not math.isfinite(computed) or computed <= 0):
         computed = None
     if computed is None or recorded is None:

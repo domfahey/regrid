@@ -468,6 +468,51 @@ def test_paged_search_merge_variants_and_cap_exhaustion() -> None:
     assert sum("extras shape changed" in n for n in notes) == 1
 
 
+def test_paged_search_populates_later_metadata_after_null_and_tracks_shape_changes() -> None:
+    bodies = [
+        {"parcels": _fc([1]), "area": None, "flag": False, "explicit_null": None},
+        {"parcels": _fc([2]), "area": {"acres": 1.5}, "flag": True},
+    ]
+    with _client_for_bodies(bodies) as client:
+        out = paged_search(
+            client, "point", max_records=2, limit=1, args={"lat": 30.0, "lon": -90.0}
+        )
+    assert out["area"] == {"acres": 1.5}
+    assert out["flag"] is False
+    assert "explicit_null" in out and out["explicit_null"] is None
+
+    # A null key first seen on page 2 must not block a non-null dict on page 3.
+    later_null_bodies = [
+        {"parcels": _fc([1])},
+        {"parcels": _fc([2]), "area": None},
+        {"parcels": _fc([3]), "area": {"acres": 2.0}},
+    ]
+    with _client_for_bodies(later_null_bodies) as client:
+        out_later = paged_search(
+            client, "point", max_records=3, limit=1, args={"lat": 30.0, "lon": -90.0}
+        )
+    assert out_later["area"] == {"acres": 2.0}
+
+    # Once a null key becomes a non-collection dict on page 2, a list on page 3 is a shape change.
+    notes: list[str] = []
+    shape_bodies = [
+        {"parcels": _fc([1]), "meta": None},
+        {"parcels": _fc([2]), "meta": {"a": 1}},
+        {"parcels": _fc([3]), "meta": [1, 2]},
+    ]
+    with _client_for_bodies(shape_bodies) as client:
+        out_shape = paged_search(
+            client,
+            "point",
+            max_records=3,
+            limit=1,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out_shape["meta"] == {"a": 1}
+    assert "paging note: meta shape changed; later pages ignored for it" in notes
+
+
 def test_paged_search_empty_page_is_complete() -> None:
     with _client_for_bodies([{}]) as client:
         out = paged_search(
