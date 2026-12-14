@@ -99,7 +99,14 @@ def test_check_job_runs_full_matrix_and_limits_builds_to_python_312():
         (".venv/bin/python scripts/build_claude_plugins.py", "matrix.python == '3.12'"),
         ("uv build", "matrix.python == '3.12'"),
     ]:
-        assert [condition for run, condition in commands if run == command] == [guard], command
+        # Count variants such as "uv build --wheel" before checking the exact command.
+        words = command.split()
+        matches = [
+            (run, condition)
+            for run, condition in commands
+            if run and run.split()[: len(words)] == words
+        ]
+        assert matches == [(command, guard)], command
 
 
 def test_windows_job_runs_full_non_e2e_suite_on_python_312():

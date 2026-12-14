@@ -21,11 +21,16 @@ def usage(results: int | None, *, begin: int = 1) -> dict:
 # would make the results incomparable even if both counters were present.
 NO_COUNTERS = {"usage": {"cycle_dates": {"begin": 1, "end": 2}}}
 INCOMPARABLE_USAGE = [
+    pytest.param({"usage": {}}, {"usage": {}}, id="empty-summaries"),
+    pytest.param({"usage": {"cycle_usage": {"results": 23}}}, usage(26), id="undated-baseline"),
+    pytest.param(usage(23), {"usage": {"cycle_usage": {"results": 26}}}, id="undated-final"),
     pytest.param(NO_COUNTERS, usage(26), id="missing-baseline"),
     pytest.param(usage(23), NO_COUNTERS, id="missing-final"),
     pytest.param(usage(None), usage(26), id="null-baseline-results"),
     pytest.param(usage(23), usage(None), id="null-final-results"),
     pytest.param(usage(23), usage(1, begin=3), id="new-cycle"),
+    # A new cycle can already have more results than the old one.
+    pytest.param(usage(23), usage(26, begin=3), id="new-cycle-increasing"),
 ]
 
 

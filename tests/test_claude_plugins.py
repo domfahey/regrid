@@ -151,8 +151,11 @@ def test_workflow_helper_is_shared_but_scratch_scripts_are_excluded(source, tmp_
         assert all(b"DO_NOT_PACKAGE" not in value for value in archive.values())
 
 
-def test_archives_preserve_canonical_helpers_and_linked_references(packaged_archives):
+def test_archives_preserve_canonical_plugin_and_skill_files(packaged_archives):
     cowork, code, standalone = packaged_archives
+    for path in (".claude-plugin/plugin.json", "README.md", "skills/setup/SKILL.md"):
+        assert code[path] == cowork[path] == (PLUGIN / path).read_bytes()
+
     skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
     references = set(re.findall(r"\]\((references/[\w.-]+\.(?:md|json))\)", skill))
     assert "references/fields.json" in references
@@ -184,7 +187,8 @@ def test_query_endpoint_notes_required_filter():
 
 def test_command_ships_in_plugin_archives_only(packaged_archives):
     cowork, code, standalone = packaged_archives
-    assert "commands/address-map.md" in code and "commands/address-map.md" in cowork
+    command = "commands/address-map.md"
+    assert code[command] == cowork[command] == (PLUGIN / command).read_bytes()
     assert not any(name.startswith("commands/") for name in standalone)
 
 

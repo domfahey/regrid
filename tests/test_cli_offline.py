@@ -44,8 +44,10 @@ def test_map_os_error_is_one_line(tmp_path, capsys):
     assert cli.main(["map", str(missing), str(tmp_path / "m.html")]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    (message,) = captured.err.splitlines()
-    assert message.startswith("regrid: ") and repr(str(missing)) in message
+    with pytest.raises(FileNotFoundError) as caught:
+        missing.read_text(encoding="utf-8")
+    expected = " ".join(str(caught.value).split())
+    assert captured.err == f"regrid: {expected}\n"
     assert not (tmp_path / "m.html").exists()
 
 
