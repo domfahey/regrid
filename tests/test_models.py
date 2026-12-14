@@ -5,6 +5,8 @@ from regrid.models import (
     ClientTokenResponse,
     CountResponse,
     DetailedUsageResponse,
+    Feature,
+    FeatureCollection,
     ParcelResponse,
     ReportResponse,
     SchemaResponse,
@@ -317,22 +319,44 @@ def test_response_envelopes_validate_known_fields(model, payload):
         model.model_validate(payload)
 
 
-def test_verse_wrapper_with_feature_type_still_requires_properties():
-    import pytest
-
-    with pytest.raises(ValueError):
-        VerseResponse.model_validate(
-            {"verse": {"type": "FeatureCollection", "features": []}, "type": "Feature"}
-        )
+@pytest.mark.parametrize(
+    ("kind", "required"), [("Feature", "properties"), ("FeatureCollection", "features")]
+)
+def test_verse_wrapper_still_validates_explicit_top_level_type(kind, required):
     wrapped = {"verse": {"type": "FeatureCollection", "features": []}}
-    assert VerseResponse.model_validate(wrapped).verse is not None
+    assert VerseResponse.model_validate(wrapped).to_dict() == wrapped
+    with pytest.raises(ValidationError, match=f"requires {required}"):
+        VerseResponse.model_validate({**wrapped, "type": kind})
 
 
-def test_generic_feature_models_remain_importable():
-    from regrid.models import Feature, FeatureCollection
+def test_generic_feature_collection_preserves_ids_geometry_and_custom_properties():
+    payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "id": "0001",
+                "geometry": {"type": "Point", "coordinates": [-96.5, 32, 10]},
+                "properties": {"county": {"code": "001", "value": None}},
+            },
+            {"id": 2, "geometry": None},
+        ],
+    }
+    result = FeatureCollection.model_validate(payload)
+    first, second = result.features
+    assert isinstance(first, Feature)
+    assert first.id == "0001"
+    assert first.geometry.coordinates == [-96.5, 32, 10]
+    assert first.properties["county"]["code"] == "001"
+    assert second.id == 2
+    assert result.to_dict() == payload
 
-    collection = FeatureCollection.model_validate(
-        {"type": "FeatureCollection", "features": [{"type": "Feature", "id": 1, "properties": {}}]}
-    )
-    assert len(collection.features) == 1
-    assert isinstance(collection.features[0], Feature)
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("id", True), ("properties", []), ("geometry", {"type": "Point", "coordinates": ["1", 2]})],
+)
+def test_generic_feature_collection_rejects_invalid_known_fields(field, value):
+    with pytest.raises(ValidationError) as caught:
+        FeatureCollection.model_validate({"features": [{"id": "001"}, {field: value}]})
+    assert caught.value.errors()[0]["loc"][:3] == ("features", 1, field)

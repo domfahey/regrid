@@ -436,10 +436,12 @@ def test_typed_and_raw_share_read_only_settings_and_apply_them_to_requests():
             ("base_url", "https://other.test/api/v2"),
             ("tiles_base_url", "https://other-tiles.test"),
             ("timeout", 99.0),
-            ("request_count", 1),
         ):
-            with pytest.raises(AttributeError):
-                setattr(client, attr, value)
+            for target in (client, client.raw):
+                with pytest.raises(AttributeError):
+                    setattr(target, attr, value)
+        with pytest.raises(AttributeError):
+            setattr(client, "request_count", 1)
 
         assert client.point(40.5, -105.2).to_dict() == PARCELS
         assert client.request_count == client.raw.request_count == 1

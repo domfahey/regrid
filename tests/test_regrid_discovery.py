@@ -25,12 +25,26 @@ def test_stage_blinded_metadata_and_allowlist(tmp_path, case):
     destination = tmp_path / "trial"
     manifest = discovery.stage(case, "skill", destination)
     packet = json.loads((destination / "prompt.json").read_text(encoding="utf-8"))
+    cases = json.loads(MODULE.with_name("discovery-cases.json").read_bytes())
+    assert packet["task"] == next(item["query"] for item in cases if item["id"] == case)
     assert "execution_limit" not in packet
-    assert len(packet["available_skills"]) == 3
-    assert all(
-        set(skill) == {"name", "description", "path"} for skill in packet["available_skills"]
-    )
+    catalog = packet["available_skills"]
+    assert sorted(entry["name"] for entry in catalog) == [
+        "editing-spreadsheets",
+        "planning-meetings",
+        "property-research",
+    ]
+    for entry in catalog:
+        assert set(entry) == {"name", "description", "path"}
+        assert entry["path"] == f"skills/{entry['name']}/SKILL.md"
+        body = (destination / entry["path"]).read_text(encoding="utf-8")
+        assert entry["description"] and entry["description"] in body.split("---", 2)[1]
     assert "# Regrid property research" not in json.dumps(packet)
+    assert manifest["files"] == {
+        path.relative_to(destination).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in destination.rglob("*")
+        if path.is_file()
+    }
     assert not any(
         "rubric" in name or ".env" in name or name.endswith(".mcp.json")
         for name in manifest["files"]
@@ -42,14 +56,30 @@ def test_stage_blinded_metadata_and_allowlist(tmp_path, case):
     ) == set(discovery.ALLOWLIST)
 
 
-def test_baseline_keeps_task_dependencies_but_no_target_skill(tmp_path):
+@pytest.mark.parametrize("case", ["structured-handoff", "checkpoint-correction"])
+def test_baseline_keeps_task_dependencies_but_no_target_skill(tmp_path, case):
+    prompts = {}
     for variant in ("skill", "baseline"):
-        discovery.stage("structured-handoff", variant, tmp_path / variant)
+        staged = tmp_path / variant
+        discovery.stage(case, variant, staged)
+        prompts[variant] = json.loads((staged / "prompt.json").read_bytes())
+        assert prompts[variant]["task_dependencies"] == [
+            "support/result.schema.json",
+            "support/workflow.py",
+        ]
+        for source in ("references/result.schema.json", "scripts/workflow.py"):
+            assert (staged / "support" / Path(source).name).read_bytes() == (
+                discovery.SKILL / source
+            ).read_bytes()
     assert not (tmp_path / "baseline/skills/property-research").exists()
-    for filename in ("result.schema.json", "workflow.py"):
-        assert (tmp_path / "skill/support" / filename).read_bytes() == (
-            tmp_path / "baseline/support" / filename
-        ).read_bytes()
+    assert prompts["baseline"] == {
+        **prompts["skill"],
+        "available_skills": [
+            item
+            for item in prompts["skill"]["available_skills"]
+            if item["name"] != "property-research"
+        ],
+    }
     assert (tmp_path / "skill/data/evidence.json").read_bytes() == (
         tmp_path / "baseline/data/evidence.json"
     ).read_bytes()
@@ -103,12 +133,6 @@ def test_trace_recording_and_comparison(tmp_path):
         "claude-sonnet-test-1",
         "2.test",
     )
-    baseline = discovery.record(
-        {"case_id": "existing-evidence", "variant": "baseline"},
-        trace,
-        "claude-sonnet-test-1",
-        "2.test",
-    )
     assert skill["observed_models"] == ["claude-sonnet-test-1"]
     assert skill["read_paths"] == ["skills/property-research/SKILL.md"]
     assert skill["trace"] == [json.loads(trace.read_text(encoding="utf-8"))]
@@ -116,7 +140,26 @@ def test_trace_recording_and_comparison(tmp_path):
     assert skill["tool_calls"] == [
         {"name": "Read", "input": {"file_path": "skills/property-research/SKILL.md"}}
     ]
-    assert discovery.compare(skill, baseline)["verdict"] == "not_graded"
+    baseline_trace = tmp_path / "baseline.jsonl"
+    baseline_trace.write_text(
+        json.dumps(
+            {"type": "assistant", "message": {"model": "claude-sonnet-test-1", "content": []}}
+        ),
+        encoding="utf-8",
+    )
+    baseline = discovery.record(
+        {"case_id": "existing-evidence", "variant": "baseline"},
+        baseline_trace,
+        "claude-sonnet-test-1",
+        "2.test",
+    )
+    comparison = discovery.compare(skill, baseline)
+    assert comparison["verdict"] == "not_graded"
+    assert comparison["comparison_status"] == "incomplete"
+    assert comparison["skill_reads"] == ["skills/property-research/SKILL.md"]
+    assert comparison["baseline_reads"] == []
+    assert comparison["skill_tool_calls"] == 1
+    assert comparison["baseline_tool_calls"] == 0
     baseline["requested_model"] = "other-model"
     with pytest.raises(ValueError, match="requested_model"):
         discovery.compare(skill, baseline)
@@ -130,7 +173,7 @@ def test_comparison_requires_observed_models_and_identical_shared_inputs():
         "requested_model": "claude-test",
         "cli_version": "2",
         "observed_models": ["claude-test-resolved"],
-        "files": {"data/evidence.json": "abc"},
+        "files": {"data/evidence.json": "abc", "support/workflow.py": "def"},
         "read_paths": [],
         "tool_calls": [],
     }
@@ -154,14 +197,23 @@ def test_comparison_requires_observed_models_and_identical_shared_inputs():
         ]
         == "incomplete"
     )
+    with pytest.raises(ValueError, match="cli_version"):
+        discovery.compare(skill, {**baseline, "cli_version": "3"})
+    for path in base["files"]:
+        changed = {**base["files"], path: "different"}
+        with pytest.raises(ValueError, match="input hashes"):
+            discovery.compare(skill, {**baseline, "files": changed})
+    assert (
+        discovery.compare({**skill, "files": {}}, {**baseline, "files": {}})["comparison_status"]
+        == "incomplete"
+    )
     baseline["observed_models"] = ["claude-other"]
     with pytest.raises(ValueError, match="observed_models"):
         discovery.compare(skill, baseline)
     baseline["observed_models"] = []
     assert discovery.compare(skill, baseline)["comparison_status"] == "incomplete"
-    baseline["files"] = {"data/evidence.json": "different"}
     with pytest.raises(ValueError, match="input hashes"):
-        discovery.compare(skill, baseline)
+        discovery.compare(skill, {**baseline, "files": {"data/evidence.json": "abc"}})
 
 
 @pytest.mark.parametrize(

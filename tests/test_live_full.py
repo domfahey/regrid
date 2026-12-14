@@ -1,11 +1,14 @@
+import datetime
 import json
 import logging
+import math
 import runpy
 import sys
-from urllib.parse import urlparse
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from http_fixtures import INCOMPARABLE_USAGE, response_transport, usage
 
 from regrid import RegridClient, live_full
 
@@ -67,10 +70,6 @@ def collection(*ids, geometry=True):
     return {"parcels": {"type": "FeatureCollection", "features": features}}
 
 
-def usage(results):
-    return {"usage": {"cycle_usage": {"results": results}, "cycle_dates": {"begin": 1, "end": 2}}}
-
-
 class Server:
     def __init__(self, overrides=None):
         self.requests = []
@@ -88,11 +87,11 @@ class Server:
     def respond(self, request, route):
         params = request.url.params
         method, path = route
-        if request.url.host == "tiles.regrid.com":
+        if request.url.host in ("tiles.regrid.com", "tiles.staging.example"):
             if path == "/api/v1/parcels":
                 if params.get("format") == "mvt":
                     return httpx.Response(200, json={"tiles": ["https://tiles.regrid.com/{z}.mvt"]})
-                template = "https://tiles.regrid.com/api/v1/parcels/{z}/{x}/{y}.json"
+                template = "https://" + request.url.host + "/api/v1/parcels/{z}/{x}/{y}.json"
                 return httpx.Response(200, json={"tiles": ["x"], "grid": template})
             if path.endswith(".mvt"):
                 return httpx.Response(200, content=b"tile-bytes")
@@ -148,10 +147,39 @@ def lines(capsys):
     return output.out.splitlines()
 
 
-def statuses(output):
-    return {
-        line.split(":")[0]: line.split(" ")[0] for line in output if not line.startswith("NOTE")
-    }
+# The default plan ends with an invalid-token probe and a real usage check.
+EXPECTED_ROUTES = [
+    ("GET", "/api/v2/schemas/parcel"),
+    ("GET", "/api/v2/schemas/building"),
+    ("GET", "/api/v2/schemas/address"),
+    ("GET", "/api/v2/schemas/enhanced_ownership"),
+    ("GET", "/api/v2/schemas/zoning"),
+    ("GET", "/api/v2/usage"),
+    ("GET", "/api/v2/parcels/address"),
+    ("GET", f"/api/v2/parcels/{UUID}"),
+    ("GET", "/api/v2/parcels/path"),
+    ("GET", "/api/v2/parcels/apn"),
+    ("GET", "/api/v2/parcels/owner"),
+    ("GET", "/api/v2/parcels/point"),
+    ("POST", "/api/v2/parcels/point"),
+    ("GET", "/api/v2/parcels/area"),
+    ("POST", "/api/v2/parcels/area"),
+    ("GET", "/api/v2/parcels/query"),
+    ("GET", "/api/v2/parcels/point"),
+    ("GET", "/api/v2/parcels/point"),
+    ("GET", "/api/v2/verse"),
+    ("GET", "/api/v2/usage/detailed"),
+    ("GET", "/api/v1/parcels"),
+    ("GET", "/api/v1/parcels/16/18995/25017.mvt"),
+    ("GET", "/api/v1/parcels"),
+    ("GET", "/api/v1/parcels/16/18995/25017.json"),
+    ("GET", "/api/v2/usage"),
+    ("GET", "/api/v2/usage"),
+]
+
+
+def routes(server):
+    return [(r.method, r.url.path) for r in server.requests]
 
 
 def test_missing_configuration_makes_no_requests(monkeypatch, capsys):
@@ -161,16 +189,40 @@ def test_missing_configuration_makes_no_requests(monkeypatch, capsys):
     assert "NOT RUN" in capsys.readouterr().out
 
 
-def test_happy_path(capsys):
+def test_default_plan_routes_authentication_and_usage(monkeypatch, capsys):
+    class LeapDay(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls(2024, 2, 29)
+
+    monkeypatch.setattr(live_full, "datetime", SimpleNamespace(date=LeapDay))
     server = Server()
     assert run_full(server) == 0
     output = lines(capsys)
     assert [line for line in output if line.startswith(("FAIL", "SKIP"))] == [
         "SKIP typeahead: needs an Enterprise token"
     ]
-    calls = {(r.method, r.url.path.removeprefix("/api/v2")): r for r in server.requests}
-    assert len(server.requests) == 26
-    assert "NOTE requests made: 26" in output
+    assert routes(server) == EXPECTED_ROUTES
+    assert [r.url.params.get("token") for r in server.requests] == (
+        [None] * 5 + [TOKEN] * 19 + [live_full.BAD_TOKEN, TOKEN]
+    )
+    for request in server.requests:
+        tiles = request.url.path.startswith("/api/v1/")
+        assert request.url.host == ("tiles.regrid.com" if tiles else "app.regrid.com")
+    detailed = next(r.url.params for r in server.requests if r.url.path.endswith("/usage/detailed"))
+    assert (detailed["begin_date"], detailed["end_date"]) == ("2024-02-01", "2024-02-29")
+    assert "PASS verse: 2 entries" in output
+    assert "NOTE verse: subject county present: true" in output
+    assert "PASS bad token: rejected with HTTP 401" in output
+    assert "PASS final usage: observed record delta 10" in output
+    assert output[-1] == "NOTE requests made: 26"
+
+
+def test_parcel_searches_use_subject_fields_and_bounded_pages(capsys):
+    server = Server()
+    assert run_full(server) == 0
+    output = lines(capsys)
+    searches = [r for r in server.requests if r.url.path.startswith("/api/v2/parcels/")]
     flags = {
         "return_stacked": "false",
         "return_zoning": "false",
@@ -178,95 +230,73 @@ def test_happy_path(capsys):
         "return_matched_addresses": "false",
         "return_enhanced_ownership": "false",
     }
-    searches = [
-        r for r in server.requests if "/parcels/" in r.url.path and r.url.host != "tiles.regrid.com"
-    ]
-    assert len(searches) == 12
     for request in searches:
         params = request.url.params
-        if request.url.path.endswith(f"/{UUID}") or request.url.path.endswith("/path"):
+        assert {key: params[key] for key in flags} == flags
+        if request.method == "GET" and request.url.path.endswith("/parcels/point"):
+            continue  # Check the lookup and both paging requests together below.
+        assert "offset_id" not in params
+        if request.url.path.endswith((f"/{UUID}", "/path")):
             assert "limit" not in params
         else:
-            assert params["limit"] in ("1", "2")
-        assert {key: params[key] for key in flags} == flags
-    for request in server.requests:
-        if request.method == "POST":
-            assert request.url.path.removeprefix("/api/v2") in ("/parcels/point", "/parcels/area")
-        assert "/report" not in request.url.path
-        assert "/client_token" not in request.url.path
-    assert calls[("GET", "/parcels/apn")].url.params["path"] == COUNTY
-    assert calls[("GET", "/parcels/owner")].url.params["path"] == COUNTY
-    assert calls[("GET", "/parcels/query")].url.params["path"] == COUNTY
-    assert calls[("GET", "/parcels/query")].url.params["fields[geoid][eq]"] == "34007"
-    assert calls[("GET", "/parcels/area")].url.params["return_geometry"] == "true"
-    body = json.loads(calls[("POST", "/parcels/area")].content)
-    assert body["geojson"]["type"] == "Polygon"
-    assert json.loads(calls[("POST", "/parcels/point")].content)["geojson"]["type"] == "Point"
-    assert calls[("POST", "/parcels/point")].url.params["limit"] == "1"
-    point_gets = [
-        r for r in server.requests if r.method == "GET" and r.url.path.endswith("/parcels/point")
+            assert params["limit"] == "1"
+
+    calls = {r.url.path.rsplit("/", 1)[1]: r.url.params for r in searches if r.method == "GET"}
+    assert calls["address"]["query"] == "private-address"
+    assert calls["path"]["path"] == PATH
+    assert calls["apn"]["path"] == calls["owner"]["path"] == calls["query"]["path"] == COUNTY
+    assert calls["apn"]["parcelnumb"] == "private-apn"
+    assert calls["owner"]["owner"] == "private-owner"
+    assert calls["query"]["fields[geoid][eq]"] == "34007"
+    points = [r.url.params for r in searches if r.method == "GET" and r.url.path.endswith("/point")]
+    assert [(p["radius"], p["limit"], p.get("offset_id")) for p in points] == [
+        ("1", "1", None),
+        ("50", "2", "0"),
+        ("50", "2", "7"),
     ]
-    assert point_gets[0].url.params["radius"] == "1"
-    assert point_gets[0].url.params["return_geometry"] == "false"
-    assert point_gets[1].url.params["limit"] == "2" and point_gets[1].url.params["offset_id"] == "0"
-    assert point_gets[2].url.params["offset_id"] == "7"
-    detailed = calls[("GET", "/usage/detailed")].url.params
-    assert detailed["begin_date"].endswith("-01")
-    assert {
-        r.url.params.get("token") for r in server.requests if r.url.host != "tiles.regrid.com"
-    } == {TOKEN, live_full.BAD_TOKEN, None}
+    for point in points:
+        assert (point["lat"], point["lon"], point["return_geometry"]) == (LAT, LON, "false")
     assert "NOTE paging: ordered: true" in output
     assert "NOTE apn: match: true" in output
-    assert "PASS verse: 2 entries" in output
-    assert "NOTE verse: subject county present: true" in output
-    assert "PASS bad token: rejected with HTTP 401" in output
-    assert "SKIP typeahead: needs an Enterprise token" in output
-    assert "PASS final usage: observed record delta 10" in output
 
 
-def test_expected_order_is_exact():
-    # The happy path makes exactly this ordered sequence (tile and grid hosts included).
+def test_geojson_requests_use_subject_location_and_twenty_metre_square(capsys):
     server = Server()
-    run_full(server)
-    sequence = [
-        (r.method, urlparse(str(r.url)).path.removeprefix("/api/v2")) for r in server.requests
-    ]
-    assert sequence[:7] == [
-        ("GET", "/schemas/parcel"),
-        ("GET", "/schemas/building"),
-        ("GET", "/schemas/address"),
-        ("GET", "/schemas/enhanced_ownership"),
-        ("GET", "/schemas/zoning"),
-        ("GET", "/usage"),
-        ("GET", "/parcels/address"),
-    ]
-    assert sequence[7:19] == [
-        ("GET", f"/parcels/{UUID}"),
-        ("GET", "/parcels/path"),
-        ("GET", "/parcels/apn"),
-        ("GET", "/parcels/owner"),
-        ("GET", "/parcels/point"),
-        ("POST", "/parcels/point"),
-        ("GET", "/parcels/area"),
-        ("POST", "/parcels/area"),
-        ("GET", "/parcels/query"),
-        ("GET", "/parcels/point"),
-        ("GET", "/parcels/point"),
-        ("GET", "/verse"),
-    ]
-    assert sequence[19:21] == [("GET", "/usage/detailed"), ("GET", "/api/v1/parcels")]
-    assert sequence[21].__getitem__(1).endswith(".mvt")
-    assert sequence[22] == ("GET", "/api/v1/parcels")
-    assert sequence[23][1].endswith(".json")
-    assert sequence[24:] == [("GET", "/usage"), ("GET", "/usage")]
+    assert run_full(server) == 0
+    output = lines(capsys)
+    posts = {r.url.path: r for r in server.requests if r.method == "POST"}
+    point = posts["/api/v2/parcels/point"]
+    assert json.loads(point.content) == {
+        "geojson": {"type": "Point", "coordinates": [float(LON), float(LAT)]}
+    }
+    assert point.url.params["radius"] == "1"
+    assert "geojson" not in point.url.params
+    get, post = [r for r in server.requests if r.url.path.endswith("/parcels/area")]
+    assert get.url.params["return_geometry"] == post.url.params["return_geometry"] == "true"
+    polygon = json.loads(get.url.params["geojson"])
+    assert json.loads(post.content) == {"geojson": polygon}
+    assert "geojson" not in post.url.params
+    assert polygon["type"] == "Polygon"
+    (ring,) = polygon["coordinates"]
+    assert len(ring) == 5 and ring[0] == ring[-1]
+    west, east = sorted({lon for lon, _ in ring})
+    south, north = sorted({lat for _, lat in ring})
+    assert (west + east) / 2 == pytest.approx(float(LON), abs=1e-7)
+    assert (south + north) / 2 == pytest.approx(float(LAT), abs=1e-7)
+    assert len({tuple(point) for point in ring}) == 4
+    for (x, y), (next_x, next_y) in zip(ring, ring[1:]):
+        dx = (next_x - x) * math.cos(math.radians(float(LAT)))
+        assert math.hypot(dx, next_y - y) * 111_320 == pytest.approx(20, abs=0.05)
+    assert "NOTE point POST: same first id as GET: true" in output
+    assert "NOTE area POST: same first id as GET: true" in output
 
 
 def test_empty_address_skips_dependent_steps(capsys):
     server = Server({("GET", "/parcels/address"): httpx.Response(200, json=collection())})
     assert run_full(server) == 1
     output = lines(capsys)
-    results = statuses(output)
-    assert results["FAIL address"] == "FAIL"
+    results = {line.partition(":")[0] for line in output}
+    assert "FAIL address: expected exactly one result" in output
     for name in (
         "parcel",
         "parcel-path",
@@ -281,7 +311,7 @@ def test_empty_address_skips_dependent_steps(capsys):
         "tile",
         "grid",
     ):
-        assert results[f"SKIP {name}"] == "SKIP"
+        assert f"SKIP {name}" in results
     for name in (
         "PASS schema parcel",
         "PASS verse",
@@ -292,7 +322,8 @@ def test_empty_address_skips_dependent_steps(capsys):
     ):
         assert name in results
     assert all("subject county present" not in line for line in output)
-    assert not [r for r in server.requests if r.url.path.endswith("/parcels/point")]
+    # Even if a dependent step printed SKIP, it must not have made a billable call.
+    assert routes(server) == EXPECTED_ROUTES[:7] + EXPECTED_ROUTES[18:21] + EXPECTED_ROUTES[-2:]
 
 
 def test_middle_failure_is_isolated(capsys):
@@ -305,16 +336,35 @@ def test_middle_failure_is_isolated(capsys):
     assert any(line.startswith("PASS bad token") for line in output)
 
 
-@pytest.mark.parametrize("cap", [1, 3, 8, 12])
-def test_request_cap(cap, capsys):
+@pytest.mark.parametrize(
+    ("cap", "completed", "first_skipped"),
+    [
+        (1, 0, "schema parcel"),
+        (3, 2, "schema address"),
+        (8, 7, "parcel"),
+        (12, 11, "point GET"),
+        # Paging and grid each require two slots in addition to the final usage request.
+        (18, 16, "paging"),
+        (19, 18, "verse"),
+        (24, 22, "grid"),
+        (25, 24, "bad token"),
+    ],
+)
+def test_request_cap_reserves_final_usage_and_never_starts_partial_steps(
+    cap, completed, first_skipped, capsys
+):
     server = Server()
     assert run_full(server, max_requests=cap) == 0
     output = lines(capsys)
-    assert len(server.requests) <= cap
-    assert any(line.startswith("SKIP") and "request cap" in line for line in output)
-    assert output[-1] == f"NOTE requests made: {len(server.requests)}"
-    if cap >= 8:
-        assert any(line.startswith(("PASS final usage")) for line in output)
+    assert routes(server) == EXPECTED_ROUTES[:completed] + [("GET", "/api/v2/usage")]
+    assert server.requests[-1].url.params["token"] == TOKEN
+    skipped = [line for line in output if "request cap reached" in line]
+    assert skipped[0] == f"SKIP {first_skipped}: request cap reached"
+    assert output[-1] == f"NOTE requests made: {completed + 1}"
+    if completed >= 6:
+        assert "PASS final usage: observed record delta 10" in output
+    else:
+        assert "PASS final usage: comparable record counters unavailable" in output
 
 
 @pytest.mark.parametrize("cap", [0, -1, True, 1.5])
@@ -404,17 +454,6 @@ def test_single_record_page_and_empty_second_page(capsys):
     assert "PASS paging: page 1: 1, page 2: 0" in lines(capsys)
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_typeahead_opt_in(enabled, capsys):
-    server = Server()
-    assert run_full(server, enterprise=enabled) == 0
-    output = lines(capsys)
-    asked = any(r.url.path.endswith("/typeahead") for r in server.requests)
-    assert asked is enabled
-    assert ("PASS typeahead: 2 suggestions" in output) is enabled
-    assert ("SKIP typeahead: needs an Enterprise token" in output) is not enabled
-
-
 def test_typeahead_forbidden_is_a_failure(capsys):
     server = Server({("GET", "/parcels/typeahead"): httpx.Response(403, text="no")})
     assert run_full(server, enterprise=True) == 1
@@ -502,93 +541,100 @@ def test_short_owner_and_mismatches_are_reported(capsys):
 
 
 @pytest.mark.parametrize(
-    ("route", "fragment"),
+    ("path", "response", "failure"),
     [
-        (("GET", "/schemas/parcel"), "FAIL schema parcel"),
-        (("GET", "/schemas/zoning"), "FAIL schema zoning"),
-        (("GET", "/usage/detailed"), "FAIL usage detailed"),
-        (("GET", "/parcels/query"), "FAIL query"),
-        (("GET", "/verse"), "FAIL verse"),
-        (("GET", "/api/v1/parcels/16/18995/25017.mvt"), "FAIL tile"),
+        (
+            "/schemas/parcel",
+            httpx.Response(200, json={"schema": {}}),
+            "FAIL schema parcel: no field definitions",
+        ),
+        ("/schemas/zoning", httpx.Response(200, json={}), "FAIL schema zoning: empty schema"),
+        (
+            "/usage/detailed",
+            httpx.Response(200, json={"nothing": 1}),
+            "FAIL usage detailed: response did not validate as DetailedUsageResponse",
+        ),
+        ("/parcels/query", httpx.Response(200, json=collection()), "FAIL query: no features"),
+        (
+            "/verse",
+            httpx.Response(200, json={"type": "Feature"}),
+            "FAIL verse: request or response validation failed",
+        ),
+        (
+            "/api/v1/parcels/16/18995/25017.mvt",
+            httpx.Response(500, text=TOKEN),
+            "FAIL tile: HTTP 500",
+        ),
     ],
 )
-def test_malformed_responses_fail_step(route, fragment, capsys):
-    bad = httpx.Response(200, json={"parcels": {"features": []}, "schema": {}, "x": 1})
-    if route[1] == "/usage/detailed":
-        bad = httpx.Response(200, json={"nothing": 1})
-    if route[1] == "/verse":
-        bad = httpx.Response(200, json={"type": "Feature"})
-    if route[1].endswith(".mvt"):
-        route = ("GET", "/api/v1/parcels/16/18995/25017.mvt")
-        bad = httpx.Response(500)
-    if route[1] == "/schemas/zoning":
-        bad = httpx.Response(200, json={})
-    if route[1] == "/schemas/parcel":
-        bad = httpx.Response(200, json={"schema": {}})
-    server = Server({route: bad})
+def test_invalid_response_fails_only_its_step_and_preserves_usage_check(
+    path, response, failure, capsys
+):
+    server = Server({("GET", path): response})
     assert run_full(server) == 1
-    assert any(line.startswith(fragment) for line in lines(capsys))
+    output = lines(capsys)
+    assert [line for line in output if line.startswith("FAIL")] == [failure]
+    assert "PASS final usage: observed record delta 10" in output
 
 
-def test_final_usage_failure_and_unavailable_counters(capsys):
-    server = Server()
-    calls = {"n": 0}
-    original = server.respond
+def usage_server(baseline, final):
+    # The invalid-token probe also calls /usage between these two requests.
+    responses = response_transport([baseline, httpx.Response(401), final])
+    return Server({("GET", "/usage"): responses.handle_request})
 
-    def respond(request, route):
-        if route[1] == "/usage" and request.url.params.get("token") == TOKEN:
-            calls["n"] += 1
-            if calls["n"] == 2:
-                return httpx.Response(500, text=TOKEN)
-        return original(request, route)
 
-    server.respond = respond
+def test_failed_final_usage_marks_the_run_failed(capsys):
+    server = usage_server(usage(10), httpx.Response(500, text=TOKEN))
     assert run_full(server) == 1
-    assert "FAIL final usage: consumption could not be checked" in lines(capsys)
-
-    def only_good(request):
-        if request.url.params.get("token") == live_full.BAD_TOKEN:
-            return httpx.Response(401)
-        return httpx.Response(200, json={"usage": {}})
-
-    server = Server({("GET", "/usage"): only_good})
-    assert run_full(server) == 0
-    assert "PASS final usage: comparable record counters unavailable" in lines(capsys)
+    assert [line for line in lines(capsys) if "final usage:" in line] == [
+        "FAIL final usage: consumption could not be checked"
+    ]
 
 
-@pytest.fixture(autouse=True)
-def restore_logging():
-    yield
-    logging.disable(logging.NOTSET)
+@pytest.mark.parametrize(("baseline", "final"), INCOMPARABLE_USAGE)
+def test_final_usage_never_reports_an_unreliable_delta(baseline, final, capsys):
+    assert run_full(usage_server(baseline, final)) == 0
+    assert [line for line in lines(capsys) if "final usage:" in line] == [
+        "PASS final usage: comparable record counters unavailable"
+    ]
 
 
-def test_main_runs_with_environment(monkeypatch, capsys):
+@pytest.mark.parametrize(("flag", "enabled"), [(" 1 ", True), ("0", False)])
+def test_main_suppresses_logging_and_only_opts_in_to_typeahead_for_one(
+    monkeypatch, capsys, prior_log_level, flag, enabled
+):
     server = Server()
-    seen = []
-    inner = server.respond
+    levels = []
 
-    def respond(request, route):
-        seen.append(logging.root.manager.disable)
-        return inner(request, route)
+    def handle(request):
+        levels.append(logging.root.manager.disable)
+        return server(request)
 
-    server.respond = respond
-    transport = httpx.MockTransport(server)
-    real = live_full.RegridClient
+    transport = httpx.MockTransport(handle)
     monkeypatch.setenv("REGRID_TOKEN", TOKEN)
-    monkeypatch.setenv("REGRID_LIVE_ADDRESS", "private-address")
-    monkeypatch.setenv("REGRID_LIVE_ENTERPRISE", "1")
+    monkeypatch.setenv("REGRID_LIVE_ADDRESS", " private-address ")
+    monkeypatch.setenv("REGRID_LIVE_ENTERPRISE", flag)
     monkeypatch.setattr(
-        live_full, "RegridClient", lambda *a, **kw: real(*a, transport=transport, **kw)
+        live_full, "RegridClient", lambda *a, **kw: RegridClient(*a, transport=transport, **kw)
     )
     assert live_full.main() == 0
-    assert seen and all(level >= logging.CRITICAL for level in seen)
+    assert logging.root.manager.disable == prior_log_level
+    assert levels and all(level >= logging.CRITICAL for level in levels)
     output = lines(capsys)
-    assert "PASS typeahead: 2 suggestions" in output
     assert server.requests[0].url.path.endswith("/schemas/parcel")
-    assert any(r.url.params.get("query") == "private-address" for r in server.requests)
+    assert [
+        r.url.params["query"] for r in server.requests if r.url.path.endswith("/parcels/address")
+    ] == ["private-address"]
+    typeahead = [
+        r.url.params["query"] for r in server.requests if r.url.path.endswith("/typeahead")
+    ]
+    assert typeahead == (["private-address"] if enabled else [])
+    assert ("PASS typeahead: 2 suggestions" in output) is enabled
+    assert ("SKIP typeahead: needs an Enterprise token" in output) is not enabled
+    assert output[-1] == f"NOTE requests made: {27 if enabled else 26}"
 
 
-def test_main_initialization_failure_is_generic(monkeypatch, capsys):
+def test_main_initialization_failure_is_generic(monkeypatch, capsys, prior_log_level):
     monkeypatch.setenv("REGRID_TOKEN", TOKEN)
 
     def boom(*args, **kwargs):
@@ -596,72 +642,40 @@ def test_main_initialization_failure_is_generic(monkeypatch, capsys):
 
     monkeypatch.setattr(live_full, "RegridClient", boom)
     assert live_full.main() == 1
-    assert capsys.readouterr().out.strip() == "FAIL live full check initialization"
+    assert logging.root.manager.disable == prior_log_level
+    assert lines(capsys) == ["FAIL live full check initialization"]
 
 
-def test_run_builds_and_closes_its_own_bad_client(monkeypatch, capsys):
+def test_run_leaves_caller_supplied_clients_usable(capsys):
+    transport = httpx.MockTransport(Server())
+    with (
+        RegridClient(TOKEN, transport=transport, max_limit=2, default_limit=1) as client,
+        RegridClient(live_full.BAD_TOKEN, transport=transport) as bad,
+    ):
+        assert live_full.run(client, "private-address", bad_client=bad) == 0
+        assert "PASS bad token: rejected with HTTP 401" in lines(capsys)
+        # Both clients should still be able to fetch a public schema.
+        assert (
+            client.schema("parcel")
+            == bad.schema("parcel")
+            == {"schema": {"parcelnumb": {"type": "text"}}}
+        )
+
+
+def test_run_closes_its_own_bad_client_and_uses_public_settings(monkeypatch, capsys):
     server = Server()
     transport = httpx.MockTransport(server)
-    real = live_full.RegridClient
-    monkeypatch.setattr(
-        live_full, "RegridClient", lambda *a, **kw: real(*a, transport=transport, **kw)
-    )
-    with real(TOKEN, transport=transport, max_limit=2, default_limit=1) as client:
-        assert live_full.run(client, "private-address") == 0
-    assert "PASS bad token: rejected with HTTP 401" in lines(capsys)
-
-
-def test_run_preserves_custom_base_urls_for_bad_client(monkeypatch, capsys):
-    server = Server()
-    transport = httpx.MockTransport(server)
-    real = live_full.RegridClient
-    calls = []
+    created = []
     closed = []
 
-    def fake_client(*args, **kwargs):
-        bad = real(*args, transport=transport, **kwargs)
-        orig_close = bad.close
+    class ProbeClient(RegridClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, transport=transport, **kwargs)
+            created.append(self)
 
-        def tracked_close():
-            closed.append(bad)
-            orig_close()
-
-        bad.close = tracked_close
-        calls.append((args, kwargs, bad))
-        return bad
-
-    monkeypatch.setattr(live_full, "RegridClient", fake_client)
-    with real(
-        TOKEN,
-        base_url="https://staging.example/api/v2",
-        tiles_base_url="https://tiles.staging.example",
-        transport=transport,
-        max_limit=2,
-        default_limit=1,
-    ) as client:
-        live_full.run(client, "private-address")
-    assert len(calls) == 1
-    args, kwargs, bad = calls[0]
-    assert args == (live_full.BAD_TOKEN,)
-    assert kwargs["base_url"] == "https://staging.example/api/v2"
-    assert kwargs["tiles_base_url"] == "https://tiles.staging.example"
-    assert closed == [bad]
-    assert bad._http.is_closed
-    bad_requests = [r for r in server.requests if r.url.params.get("token") == live_full.BAD_TOKEN]
-    assert bad_requests and bad_requests[0].url.host == "staging.example"
-    assert "PASS bad token: rejected with HTTP 401" in lines(capsys)
-
-
-def test_run_forwards_public_client_settings_without_private_attrs(monkeypatch, capsys):
-    server = Server()
-    transport = httpx.MockTransport(server)
-    real = live_full.RegridClient
-    calls = []
-
-    def fake_client(*args, **kwargs):
-        bad = real(*args, transport=transport, **kwargs)
-        calls.append(kwargs)
-        return bad
+        def close(self):
+            closed.append(self)
+            super().close()
 
     class PublicSettingsView:
         def __init__(self, inner):
@@ -672,8 +686,8 @@ def test_run_forwards_public_client_settings_without_private_attrs(monkeypatch, 
                 raise AssertionError(f"accessed private attribute {name}")
             return getattr(self._inner, name)
 
-    monkeypatch.setattr(live_full, "RegridClient", fake_client)
-    with real(
+    monkeypatch.setattr(live_full, "RegridClient", ProbeClient)
+    with RegridClient(
         TOKEN,
         base_url="https://staging.example/api/v2",
         tiles_base_url="https://tiles.staging.example",
@@ -682,20 +696,16 @@ def test_run_forwards_public_client_settings_without_private_attrs(monkeypatch, 
         max_limit=2,
         default_limit=1,
     ) as client:
-        assert client.base_url == "https://staging.example/api/v2"
-        assert client.tiles_base_url == "https://tiles.staging.example"
-        assert client.timeout == 12.5
-        with pytest.raises(AttributeError):
-            client.base_url = "https://other.example"  # type: ignore[misc]
-        with pytest.raises(AttributeError):
-            client.tiles_base_url = "https://other.example"  # type: ignore[misc]
-        with pytest.raises(AttributeError):
-            client.timeout = 1.0  # type: ignore[misc]
-        live_full.run(PublicSettingsView(client), "private-address")  # type: ignore[arg-type]
-    assert len(calls) == 1
-    assert calls[0]["base_url"] == "https://staging.example/api/v2"
-    assert calls[0]["tiles_base_url"] == "https://tiles.staging.example"
-    assert calls[0]["timeout"] == 12.5
+        assert live_full.run(PublicSettingsView(client), "private-address") == 0
+    (bad,) = created
+    assert bad.base_url == "https://staging.example/api/v2"
+    assert bad.tiles_base_url == "https://tiles.staging.example"
+    assert bad.timeout == 12.5
+    assert closed == [bad]
+    assert bad._http.is_closed
+    assert {r.url.host for r in server.requests} == {"staging.example", "tiles.staging.example"}
+    probes = [r for r in server.requests if r.url.params.get("token") == live_full.BAD_TOKEN]
+    assert [(r.url.host, r.url.path) for r in probes] == [("staging.example", "/api/v2/usage")]
     assert "PASS bad token: rejected with HTTP 401" in lines(capsys)
 
 
@@ -721,8 +731,6 @@ def test_geometry_helpers():
     assert live_full.county_path(None) is None
     assert live_full.tile_xy(39.123456, -75.654321, 16) == (18995, 25017)
     assert live_full.tile_xy(89.0, 200.0, 2) == (3, 0)
-    ring = live_full.square(39.0, -75.0)["coordinates"][0]
-    assert ring[0] == ring[-1] and len(ring) == 5
     assert live_full._number(True) is None
     assert live_full._number("x") is None
     assert live_full._number("500") is None
@@ -874,25 +882,3 @@ def test_module_entrypoint(monkeypatch, capsys):
         runpy.run_module("regrid.live_full", run_name="__main__")
     assert exc.value.code == 2
     assert "NOT RUN" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("succeed", [True, False])
-def test_main_restores_previous_logging_disable_level(monkeypatch, capsys, succeed):
-    monkeypatch.setenv("REGRID_TOKEN", TOKEN)
-    if succeed:
-        transport = httpx.MockTransport(Server())
-        real = live_full.RegridClient
-        monkeypatch.setattr(
-            live_full, "RegridClient", lambda *a, **kw: real(*a, transport=transport, **kw)
-        )
-    else:
-
-        def boom(*_args, **_kwargs):
-            raise RuntimeError(TOKEN)
-
-        monkeypatch.setattr(live_full, "RegridClient", boom)
-
-    logging.disable(logging.WARNING)
-    assert live_full.main() == (0 if succeed else 1)
-    assert logging.root.manager.disable == logging.WARNING
-    capsys.readouterr()

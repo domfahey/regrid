@@ -4,232 +4,222 @@ import sys
 
 import httpx
 import pytest
+from http_fixtures import INCOMPARABLE_USAGE, response_transport, usage
 
 from regrid import RegridClient, live
 
+TOKEN = "private-token"
+ADDRESS = "private-address"
+SCHEMA = {"schema": {"parcelnumb": {"type": "text"}}}
+FEATURE = {"properties": {"fields": {"parcelnumb": "00123", "owner": "private-owner"}}}
+WRONG_COUNT = "FAIL parcel lookup: expected exactly one result; no expanded search attempted"
+LOOKUP_FAILED = "FAIL parcel lookup or typed validation"
+DELTA = "PASS final usage: observed record delta 3"
+UNAVAILABLE = "PASS final usage: comparable record counters unavailable"
 
-@pytest.fixture(autouse=True)
-def restore_logging():
-    yield
-    logging.disable(logging.NOTSET)
+
+def lookup(*features):
+    return {"parcels": {"type": "FeatureCollection", "features": list(features)}}
 
 
-def test_missing_configuration_makes_no_requests(monkeypatch, capsys):
-    monkeypatch.delenv("REGRID_TOKEN", raising=False)
-    monkeypatch.delenv("REGRID_LIVE_ADDRESS", raising=False)
+def lines(capsys):
+    output = capsys.readouterr()
+    assert output.err == ""
+    for private in (TOKEN, ADDRESS, "private-owner", "00123", "75.0123", "39.9456"):
+        assert private not in output.out
+    return output.out.splitlines()
+
+
+@pytest.mark.parametrize("token", ["  ", " replace_with_your_regrid_api_token "])
+def test_missing_configuration_makes_no_requests(monkeypatch, capsys, token):
+    monkeypatch.setenv("REGRID_TOKEN", token)
     monkeypatch.setattr(live, "RegridClient", lambda *a, **kw: pytest.fail("unexpected client"))
     assert live.main() == 2
-    assert "NOT RUN" in capsys.readouterr().out
+    assert lines(capsys) == ["NOT RUN: set REGRID_TOKEN in your environment"]
 
 
-@pytest.mark.parametrize("outcome", ["ok", "empty", "invalid", "http", "final-usage"])
-def test_bounded_smoke_and_final_usage_even_after_parcel_failure(outcome, capsys):
-    requests = []
+@pytest.mark.parametrize(
+    ("parcel", "final", "failures"),
+    [
+        pytest.param(lookup(FEATURE), usage(26), [], id="ok"),
+        pytest.param(lookup(), usage(26), [WRONG_COUNT], id="empty"),
+        pytest.param(lookup(FEATURE, FEATURE), usage(26), [WRONG_COUNT], id="too-many"),
+        pytest.param(
+            lookup({"properties": {"fields": {"parcelnumb": 123}}}),
+            usage(26),
+            [LOOKUP_FAILED],
+            id="wrong-type",
+        ),
+        pytest.param(
+            lookup({"properties": None}),
+            usage(26),
+            ["FAIL parcel validation: missing properties or fields"],
+            id="missing-properties",
+        ),
+        pytest.param(
+            httpx.Response(401, text=f"{TOKEN} {ADDRESS}"),
+            usage(26),
+            [LOOKUP_FAILED],
+            id="http",
+        ),
+        pytest.param(
+            lookup(FEATURE),
+            httpx.Response(500, text=TOKEN),
+            ["FAIL final usage: consumption could not be checked"],
+            id="final-usage",
+        ),
+    ],
+)
+def test_bounded_lookup_reports_outcome_and_always_checks_final_usage(
+    parcel, final, failures, capsys
+):
+    seen = []
+    transport = response_transport([SCHEMA, usage(23), parcel, final], seen=seen)
+    with RegridClient(TOKEN, transport=transport) as client:
+        assert live.run(client, ADDRESS) == (1 if failures else 0)
+        assert client.request_count == 4
 
-    def handle(request):
-        requests.append(request)
-        if request.url.path.endswith("/schemas/parcel"):
-            assert "token" not in request.url.params
-            return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "text"}}})
-        assert request.url.params["token"] == "private-token"
-        if request.url.path.endswith("/usage"):
-            if len(requests) == 4 and outcome == "final-usage":
-                return httpx.Response(500, text="private-token")
-            return httpx.Response(200, json={"usage": {"cycle_usage": {"results": len(requests)}}})
-        assert dict(request.url.params) == {
-            "query": "private-address",
-            "limit": "1",
-            "return_parcels": "true",
-            "return_stacked": "false",
-            "return_zoning": "false",
-            "return_matched_buildings": "false",
-            "return_matched_addresses": "false",
-            "return_enhanced_ownership": "false",
-            "token": "private-token",
-        }
-        if outcome == "http":
-            return httpx.Response(401, text="private-token private-address")
-        features = (
-            []
-            if outcome == "empty"
-            else [
-                {
-                    "properties": {
-                        "fields": {
-                            "parcelnumb": 123 if outcome == "invalid" else "00123",
-                            "owner": "private-owner",
-                        }
-                    }
-                }
-            ]
-        )
-        return httpx.Response(
-            200, json={"parcels": {"type": "FeatureCollection", "features": features}}
-        )
-
-    with RegridClient("private-token", transport=httpx.MockTransport(handle)) as client:
-        assert live.run(client, "private-address") == (0 if outcome == "ok" else 1)
-    assert len(requests) == 4
-    assert requests[-1].url.path.endswith("/usage")
-    output = capsys.readouterr().out
-    assert all(
-        secret not in output for secret in ("private-token", "private-address", "private-owner")
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("GET", "/api/v2/schemas/parcel"),
+        ("GET", "/api/v2/usage"),
+        ("GET", "/api/v2/parcels/address"),
+        ("GET", "/api/v2/usage"),
+    ]
+    assert "token" not in seen[0].url.params
+    assert dict(seen[1].url.params) == dict(seen[3].url.params) == {"token": TOKEN}
+    assert dict(seen[2].url.params) == {
+        "query": ADDRESS,
+        "limit": "1",
+        "return_parcels": "true",
+        "return_stacked": "false",
+        "return_zoning": "false",
+        "return_matched_buildings": "false",
+        "return_matched_addresses": "false",
+        "return_enhanced_ownership": "false",
+        "token": TOKEN,
+    }
+    output = lines(capsys)
+    assert [line for line in output if line.startswith("FAIL")] == failures
+    assert [line for line in output if line.startswith("PASS final usage")] == (
+        [] if isinstance(final, httpx.Response) else [DELTA]
     )
 
 
-def test_schema_failure_stops_before_billable_request(capsys):
-    calls = []
-
-    def handle(request):
-        calls.append(request)
-        return httpx.Response(500, text="sensitive")
-
-    with RegridClient("test", transport=httpx.MockTransport(handle)) as client:
-        assert live.run(client, "address") == 1
-    assert len(calls) == 1
-    assert "sensitive" not in capsys.readouterr().out
-
-
-GEOMETRY_CASES = [
-    pytest.param(
-        {"type": "Polygon", "coordinates": [[[-75.0123, 39.9456], [-75.0124, 39.9457]]]},
-        "PASS geometry present",
-        id="polygon",
-    ),
-    pytest.param(None, "NOTE geometry null (no boundary on file)", id="null"),
-    pytest.param("absent", "NOTE geometry field absent (map would fail)", id="absent"),
-]
-
-
-@pytest.mark.parametrize(("geometry", "expected_line"), GEOMETRY_CASES)
-def test_live_run_reports_geometry_presence_without_coordinates(geometry, expected_line, capsys):
-    requests = []
-
-    def handle(request):
-        requests.append(request)
-        if request.url.path.endswith("/schemas/parcel"):
-            return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "text"}}})
-        if request.url.path.endswith("/usage"):
-            return httpx.Response(200, json={"usage": {"cycle_usage": {"results": 0}}})
-        feature = {"properties": {"fields": {"parcelnumb": "00123"}}}
-        if geometry != "absent":
-            feature["geometry"] = geometry
-        return httpx.Response(
-            200, json={"parcels": {"type": "FeatureCollection", "features": [feature]}}
-        )
-
-    with RegridClient("private-token", transport=httpx.MockTransport(handle)) as client:
-        assert live.run(client, "private-address") == 0
-    assert len(requests) == 4
-    output = capsys.readouterr().out.splitlines()
-    assert expected_line in output
-    assert sum(line.startswith(("PASS geometry", "NOTE geometry")) for line in output) == 1
-    assert "75.0123" not in "\n".join(output)
-    assert "39.9456" not in "\n".join(output)
+@pytest.mark.parametrize(
+    ("responses", "failure"),
+    [
+        (
+            [httpx.Response(500, text=TOKEN)],
+            "FAIL public schema: request or response validation failed",
+        ),
+        ([{"schema": {}}], "FAIL public schema: no field definitions"),
+        (
+            [SCHEMA, httpx.Response(401, text=TOKEN)],
+            "FAIL usage baseline: request or response validation failed",
+        ),
+    ],
+    ids=["schema-request", "empty-schema", "usage-baseline"],
+)
+def test_preflight_failure_stops_before_billable_lookup(responses, failure, capsys):
+    seen = []
+    with RegridClient(TOKEN, transport=response_transport(responses, seen=seen)) as client:
+        assert live.run(client, ADDRESS) == 1
+    assert [r.url.path for r in seen] == ["/api/v2/schemas/parcel", "/api/v2/usage"][
+        : len(responses)
+    ]
+    assert "token" not in seen[0].url.params
+    assert lines(capsys)[-1] == failure
 
 
-def test_empty_schema_stops_before_billable_request(capsys):
-    calls = []
-
-    def handle(request):
-        calls.append(request)
-        return httpx.Response(200, json={"schema": {}})
-
-    with RegridClient("private-token", transport=httpx.MockTransport(handle)) as client:
-        assert live.run(client, "private-address") == 1
-    assert len(calls) == 1
-    assert capsys.readouterr().out.splitlines() == ["FAIL public schema: no field definitions"]
-
-
-def test_schema_mismatch_note_and_unavailable_usage_counters(capsys):
-    def handle(request):
-        if request.url.path.endswith("/schemas/parcel"):
-            return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "integer"}}})
-        if request.url.path.endswith("/usage"):
-            return httpx.Response(200, json={"usage": {}})
-        return httpx.Response(
-            200,
-            json={
-                "parcels": {
-                    "type": "FeatureCollection",
-                    "features": [{"properties": {"fields": {"parcelnumb": "00123"}}}],
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        pytest.param(
+            {
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[-75.0123, 39.9456], [-75.0124, 39.9457]]],
                 }
             },
-        )
+            "PASS geometry present",
+            id="polygon",
+        ),
+        pytest.param({"geometry": None}, "NOTE geometry null (no boundary on file)", id="null"),
+        pytest.param({}, "NOTE geometry field absent (map would fail)", id="absent"),
+    ],
+)
+def test_geometry_presence_without_coordinates(extra, expected, capsys):
+    responses = [SCHEMA, usage(23), lookup({**FEATURE, **extra}), usage(26)]
+    with RegridClient(TOKEN, transport=response_transport(responses)) as client:
+        assert live.run(client, ADDRESS) == 0
+        assert client.request_count == 4
+    output = lines(capsys)
+    assert [line for line in output if line.startswith(("PASS geometry", "NOTE geometry"))] == [
+        expected
+    ]
+    assert "NOTE a returned result does not confirm the address is an exact match" in output
 
-    with RegridClient("private-token", transport=httpx.MockTransport(handle)) as client:
-        assert live.run(client, "private-address") == 0
-    output = capsys.readouterr().out.splitlines()
+
+def test_schema_drift_warns_without_blocking_a_valid_lookup(capsys):
+    drift = {"schema": {"parcelnumb": {"type": "integer"}}}
+    transport = response_transport([drift, usage(23), lookup(FEATURE), usage(26)])
+    with RegridClient(TOKEN, transport=transport) as client:
+        assert live.run(client, ADDRESS) == 0
+    output = lines(capsys)
     assert "PASS public schema: 1 definitions; 1 type differences" in output
     assert "NOTE schema differs from local catalog; typed validation may fail" in output
-    assert "PASS final usage: comparable record counters unavailable" in output
+    assert "PASS one-record lookup and typed fields (same response)" in output
+    assert DELTA in output
 
 
-def test_missing_parcel_properties_fails_and_still_checks_final_usage(capsys):
-    requests = []
-
-    def handle(request):
-        requests.append(request)
-        if request.url.path.endswith("/schemas/parcel"):
-            return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "text"}}})
-        if request.url.path.endswith("/usage"):
-            return httpx.Response(200, json={"usage": {"cycle_usage": {"results": len(requests)}}})
-        return httpx.Response(
-            200, json={"parcels": {"type": "FeatureCollection", "features": [{"properties": None}]}}
-        )
-
-    with RegridClient("private-token", transport=httpx.MockTransport(handle)) as client:
-        assert live.run(client, "private-address") == 1
-    assert len(requests) == 4
-    assert requests[-1].url.path.endswith("/usage")
-    assert "FAIL parcel validation: missing properties or fields" in capsys.readouterr().out
+@pytest.mark.parametrize(("baseline", "final"), INCOMPARABLE_USAGE)
+def test_incomparable_usage_is_reported_without_a_delta(baseline, final, capsys):
+    transport = response_transport([SCHEMA, baseline, lookup(FEATURE), final])
+    with RegridClient(TOKEN, transport=transport) as client:
+        assert live.run(client, ADDRESS) == 0
+    output = lines(capsys)
+    assert [line for line in output if line.startswith("PASS final usage")] == [UNAVAILABLE]
 
 
-def test_main_runs_with_environment_and_suppresses_logging(monkeypatch, capsys):
-    seen_levels = []
-    seen_queries = []
+@pytest.mark.parametrize(
+    ("address", "expected"), [("  private-address  ", ADDRESS), ("  ", live.DEFAULT_ADDRESS)]
+)
+def test_main_uses_environment_and_suppresses_logging_during_requests(
+    monkeypatch, capsys, prior_log_level, address, expected
+):
+    levels = []
+    seen = []
+    replies = response_transport([SCHEMA, usage(23), lookup(FEATURE), usage(26)], seen=seen)
 
     def handle(request):
-        seen_levels.append(logging.root.manager.disable)
-        if request.url.path.endswith("/schemas/parcel"):
-            return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "text"}}})
-        if request.url.path.endswith("/usage"):
-            return httpx.Response(200, json={"usage": {"cycle_usage": {"results": 1}}})
-        seen_queries.append(request.url.params.get("query"))
-        return httpx.Response(
-            200,
-            json={
-                "parcels": {
-                    "type": "FeatureCollection",
-                    "features": [{"properties": {"fields": {"parcelnumb": "00123"}}}],
-                }
-            },
-        )
+        levels.append(logging.root.manager.disable)
+        return replies.handle_request(request)
 
-    transport = httpx.MockTransport(handle)
-    real_client = live.RegridClient
-    monkeypatch.setenv("REGRID_TOKEN", "private-token")
-    monkeypatch.setenv("REGRID_LIVE_ADDRESS", "private-address")
+    monkeypatch.setenv("REGRID_TOKEN", f" {TOKEN} ")
+    monkeypatch.setenv("REGRID_LIVE_ADDRESS", address)
     monkeypatch.setattr(
-        live, "RegridClient", lambda *a, **kw: real_client(*a, transport=transport, **kw)
+        live,
+        "RegridClient",
+        lambda *a, **kw: RegridClient(*a, transport=httpx.MockTransport(handle), **kw),
     )
     assert live.main() == 0
-    assert seen_levels and all(level >= logging.CRITICAL for level in seen_levels)
-    assert seen_queries == ["private-address"]
-    output = capsys.readouterr().out
-    assert "private-token" not in output
-    assert "private-address" not in output
+    assert logging.root.manager.disable == prior_log_level
+    assert len(levels) == 4 and all(level >= logging.CRITICAL for level in levels)
+    assert seen[2].url.params["query"] == expected
+    assert seen[2].url.params["token"] == TOKEN
+    assert DELTA in lines(capsys)
 
 
-def test_main_initialization_failure_is_generic(monkeypatch, capsys):
-    monkeypatch.setenv("REGRID_TOKEN", "private-token")
+def test_main_initialization_failure_is_generic(monkeypatch, capsys, prior_log_level):
+    monkeypatch.setenv("REGRID_TOKEN", TOKEN)
 
     def boom(*_args, **_kwargs):
-        raise RuntimeError("private-token")
+        raise RuntimeError(TOKEN)
 
     monkeypatch.setattr(live, "RegridClient", boom)
     assert live.main() == 1
-    assert capsys.readouterr().out.strip() == "FAIL live smoke test initialization"
+    assert logging.root.manager.disable == prior_log_level
+    assert lines(capsys) == ["FAIL live smoke test initialization"]
 
 
 def test_module_entrypoint(monkeypatch, capsys):
@@ -238,42 +228,4 @@ def test_module_entrypoint(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         runpy.run_module("regrid.live", run_name="__main__")
     assert exc.value.code == 2
-    assert "NOT RUN" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("succeed", [True, False])
-def test_main_restores_previous_logging_disable_level(monkeypatch, capsys, succeed):
-    monkeypatch.setenv("REGRID_TOKEN", "private-token")
-    if succeed:
-
-        def handle(request):
-            if request.url.path.endswith("/schemas/parcel"):
-                return httpx.Response(200, json={"schema": {"parcelnumb": {"type": "text"}}})
-            if request.url.path.endswith("/usage"):
-                return httpx.Response(200, json={"usage": {"cycle_usage": {"results": 1}}})
-            return httpx.Response(
-                200,
-                json={
-                    "parcels": {
-                        "type": "FeatureCollection",
-                        "features": [{"properties": {"fields": {"parcelnumb": "00123"}}}],
-                    }
-                },
-            )
-
-        transport = httpx.MockTransport(handle)
-        real_client = live.RegridClient
-        monkeypatch.setattr(
-            live, "RegridClient", lambda *a, **kw: real_client(*a, transport=transport, **kw)
-        )
-    else:
-
-        def boom(*_args, **_kwargs):
-            raise RuntimeError("private-token")
-
-        monkeypatch.setattr(live, "RegridClient", boom)
-
-    logging.disable(logging.WARNING)
-    assert live.main() == (0 if succeed else 1)
-    assert logging.root.manager.disable == logging.WARNING
-    capsys.readouterr()
+    assert lines(capsys) == ["NOT RUN: set REGRID_TOKEN in your environment"]

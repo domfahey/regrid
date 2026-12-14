@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .client import RegridClient, RegridHTTPError
-from .live import DEFAULT_ADDRESS
+from .live import DEFAULT_ADDRESS, report_final_usage
 from .models import (
     DetailedUsageResponse,
     ParcelResponse,
@@ -558,21 +558,7 @@ class Runner:
             print("FAIL final usage: consumption could not be checked")
             self.failed = True
             return
-        baseline = self.baseline
-        before = baseline.usage.cycle_usage if baseline else None
-        after = final.usage.cycle_usage
-        if (
-            baseline is not None
-            and before is not None
-            and after is not None
-            and before.results is not None
-            and after.results is not None
-            and baseline.usage.cycle_dates == final.usage.cycle_dates
-        ):
-            print(f"PASS final usage: observed record delta {after.results - before.results}")
-        else:
-            print("PASS final usage: comparable record counters unavailable")
-        print("NOTE usage may lag or include other clients; delta is not a billing guarantee")
+        report_final_usage(self.baseline, final)
 
     def run(self) -> int:
         self.schemas()

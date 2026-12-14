@@ -39,6 +39,7 @@ def source(tmp_path):
 def archive_contents(path):
     with ZipFile(path) as archive:
         assert archive.testzip() is None
+        assert archive.namelist() == sorted(set(archive.namelist()))
         return {name: archive.read(name) for name in archive.namelist()}
 
 
@@ -50,26 +51,32 @@ def packaged_archives(tmp_path_factory):
 
 def test_transports_share_complete_skill_and_build_reproducibly(source, tmp_path):
     paths = builder.build(source, tmp_path / "first")
+    version = json.loads((source / ".claude-plugin/plugin.json").read_bytes())["version"]
+    assert [path.name for path in paths] == [
+        f"regrid-research-cowork-{version}.zip",
+        f"regrid-research-claude-code-{version}.zip",
+        f"regrid-property-research-skill-{version}.zip",
+    ]
     cowork, code, skill = map(archive_contents, paths)
     assert json.loads(cowork[".mcp.json"]) == {
         "mcpServers": {"regrid": {"type": "http", "url": "https://support.regrid.com/mcp"}}
     }
-    server = json.loads(code[".mcp.json"])["mcpServers"]["regrid"]
-    assert server == {
-        "type": "http",
-        "url": "https://support.regrid.com/mcp",
-        "headers": {"x-regrid-token": "${REGRID_TOKEN}"},
+    assert json.loads(code[".mcp.json"]) == {
+        "mcpServers": {
+            "regrid": {
+                "type": "http",
+                "url": "https://support.regrid.com/mcp",
+                "headers": {"x-regrid-token": "${REGRID_TOKEN}"},
+            }
+        }
     }
-    assert not {"command", "args", "env"} & set(server)
-    assert "npx" not in code[".mcp.json"].decode()
-    assert set(cowork) == set(code)
-    for name in cowork:
-        if name != ".mcp.json":
-            assert cowork[name] == code[name]
-    for name, content in skill.items():
-        assert name.startswith("property-research/")
-        if name != "property-research/LICENSE":
-            assert content == code["skills/" + name]
+    assert cowork == {**code, ".mcp.json": cowork[".mcp.json"]}
+    expected_skill = {
+        name.removeprefix("skills/"): data
+        for name, data in code.items()
+        if name.startswith("skills/property-research/")
+    }
+    assert skill == {**expected_skill, "property-research/LICENSE": code["LICENSE"]}
     assert "property-research/references/packaging-test.md" in skill
     second = builder.build(source, tmp_path / "second")
     assert [p.read_bytes() for p in paths] == [p.read_bytes() for p in second]
@@ -139,14 +146,26 @@ def test_workflow_helper_is_shared_but_scratch_scripts_are_excluded(source, tmp_
     cowork, code, standalone = map(archive_contents, builder.build(source, tmp_path / "out"))
     name = "skills/property-research/scripts/workflow.py"
     assert cowork[name] == code[name] == standalone["property-research/scripts/workflow.py"]
-    assert all(b"DO_NOT_PACKAGE" not in value for value in code.values())
+    assert code[name] == (scripts / "workflow.py").read_bytes()
+    for archive in (cowork, code, standalone):
+        assert all(b"DO_NOT_PACKAGE" not in value for value in archive.values())
 
 
-def test_map_helper_is_shared_across_all_archives(packaged_archives):
+def test_archives_preserve_canonical_plugin_and_skill_files(packaged_archives):
     cowork, code, standalone = packaged_archives
-    name = "skills/property-research/scripts/map.py"
-    assert name in code
-    assert cowork[name] == code[name] == standalone["property-research/scripts/map.py"]
+    for path in (".claude-plugin/plugin.json", "README.md", "skills/setup/SKILL.md"):
+        assert code[path] == cowork[path] == (PLUGIN / path).read_bytes()
+
+    skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    references = set(re.findall(r"\]\((references/[\w.-]+\.(?:md|json))\)", skill))
+    assert "references/fields.json" in references
+    helpers = {"scripts/workflow.py", "scripts/map.py", "scripts/fields.py", "scripts/freshness.py"}
+    for relative in sorted({"SKILL.md", *helpers, *references}):
+        expected = (SKILL_ROOT / relative).read_bytes()
+        name = f"property-research/{relative}"
+        assert code[f"skills/{name}"] == expected, name
+        assert cowork[f"skills/{name}"] == expected, name
+        assert standalone[name] == expected, name
 
 
 def test_mcp_examples_use_current_spec_title():
@@ -168,7 +187,8 @@ def test_query_endpoint_notes_required_filter():
 
 def test_command_ships_in_plugin_archives_only(packaged_archives):
     cowork, code, standalone = packaged_archives
-    assert "commands/address-map.md" in code and "commands/address-map.md" in cowork
+    command = "commands/address-map.md"
+    assert code[command] == cowork[command] == (PLUGIN / command).read_bytes()
     assert not any(name.startswith("commands/") for name in standalone)
 
 
@@ -262,14 +282,6 @@ def test_premium_guide_covers_every_flag_and_requires_authorization():
     assert guide.lower().count("authoriz") >= 4 and "beneficial" in guide
     assert "`notes`" in guide
     assert "Premium datasets are US-only" not in guide
-
-
-def test_fields_helper_and_catalog_are_shared_across_all_archives(packaged_archives):
-    cowork, code, standalone = packaged_archives
-    name = "skills/property-research/scripts/fields.py"
-    assert cowork[name] == code[name] == standalone["property-research/scripts/fields.py"]
-    catalog = "skills/property-research/references/fields.json"
-    assert catalog in code
 
 
 NEW_ENDPOINTS = [

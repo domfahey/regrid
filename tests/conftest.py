@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,17 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+
+
+@pytest.fixture
+def prior_log_level() -> Iterator[int]:
+    """Make an unconditional reset to NOTSET observable after a smoke test."""
+    previous = logging.root.manager.disable
+    logging.disable(logging.WARNING)
+    try:
+        yield logging.WARNING
+    finally:
+        logging.disable(previous)
 
 
 @pytest.fixture

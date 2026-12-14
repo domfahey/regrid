@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from json_depth import DEEP_DUMPS_DEPTH
-from map_fixtures import expected_sqft, feature, good_feature, square, write_response
+from map_fixtures import embedded_data, expected_sqft, feature, good_feature, square, write_response
 
 from regrid.offline import map as parcel_map
 
@@ -23,12 +23,6 @@ SCRIPT = (
 )
 
 MapError = parcel_map.MapError
-
-
-def _embedded_data(path, name="parcel-data"):
-    page = path.read_text(encoding="utf-8")
-    payload = page.split(f'id="{name}">', 1)[1].split("</script>", 1)[0]
-    return json.loads(payload)
 
 
 @pytest.mark.parametrize("top_path", [None, "", 17])
@@ -43,7 +37,7 @@ def test_field_path_survives_map_and_exports(tmp_path, top_path, all_fields):
     response = write_response(tmp_path / "r.json", item)
     output = tmp_path / "m.html"
     parcel_map.render(response, output)
-    assert ["Path", parcel_path] in _embedded_data(output)[0]["facts"]
+    assert ["Path", parcel_path] in embedded_data(output)[0]["facts"]
     csv_path, geo_path = tmp_path / "o.csv", tmp_path / "o.geojson"
     parcel_map.export(response, csv_path=csv_path, geojson_path=geo_path, all_fields=all_fields)
     with csv_path.open(encoding="utf-8-sig", newline="") as stream:
@@ -108,7 +102,7 @@ def test_display_geometry_excludes_unchecked_members(tmp_path, neighbour, antime
         parcel_map.render(source, output, neighbours_path=tmp_path / "r.json")
     else:
         parcel_map.render(source, output)
-    embedded = _embedded_data(output, "neighbour-data" if neighbour else "parcel-data")
+    embedded = embedded_data(output, "neighbour-data" if neighbour else "parcel-data")
     displayed = embedded[0]["geometry"]
     expected = (
         _ring([[179.95, 52.0], [180.05, 52.0], [180.05, 52.1], [179.95, 52.1]])
@@ -402,7 +396,7 @@ def test_us_bounds_preserve_territory_and_aleutian_geometry(tmp_path, lon, lat):
     source = write_response(tmp_path / "r.json", feature(geometry, ll_gissqft=area))
     output = tmp_path / "m.html"
     summary = parcel_map.render(source, output)
-    assert _embedded_data(output)[0]["geometry"] == geometry
+    assert embedded_data(output)[0]["geometry"] == geometry
     assert summary["area_checks"][0]["computed_sqft"] == pytest.approx(area)
     assert summary["warnings"] == []
 
@@ -632,7 +626,7 @@ def test_extracted_map_helper_renders(tmp_path):
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert dict(_embedded_data(output)[0]["facts"])["Owner"] == "Example LLC"
+    assert dict(embedded_data(output)[0]["facts"])["Owner"] == "Example LLC"
     assert json.loads(result.stdout)["features"] == 1
 
 
@@ -683,7 +677,7 @@ def test_malformed_fields_keep_valid_headline_and_geometry(tmp_path, properties,
     )
     assert result.returncode == 0 and result.stderr == ""
     assert json.loads(result.stdout)["area_checks"][0]["status"] == "unavailable"
-    (parcel,) = _embedded_data(tmp_path / "m.html")
+    (parcel,) = embedded_data(tmp_path / "m.html")
     assert parcel["geometry"] == square()
     facts = dict(parcel["facts"])
     assert facts["Owner"] == facts["Parcel number"] == "not in record"
@@ -694,7 +688,7 @@ def test_missing_owner_is_distinct_from_present_parcel_number(tmp_path):
     response = write_response(tmp_path / "r.json", good_feature(parcelnumb="0012-A"))
     output = tmp_path / "m.html"
     parcel_map.render(response, output)
-    facts = dict(_embedded_data(output)[0]["facts"])
+    facts = dict(embedded_data(output)[0]["facts"])
     assert facts["Owner"] == "not in record"
     assert facts["Parcel number"] == "0012-A"
 
@@ -1628,7 +1622,7 @@ def test_render_prunes_geometry_once_per_feature(tmp_path, monkeypatch):
     output = tmp_path / "m.html"
     summary = parcel_map.render(response, output, all_candidates=True)
     assert calls == 2
-    assert [item["geometry"] for item in _embedded_data(output)] == [square(), second]
+    assert [item["geometry"] for item in embedded_data(output)] == [square(), second]
     assert summary["warnings"] == ["Candidate 1: Degenerate ring skipped"]
 
 

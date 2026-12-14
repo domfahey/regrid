@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from http_fixtures import response_transport
 
 from regrid import RegridClient
 
@@ -16,11 +17,8 @@ def test_tile_paths_and_binary_response(format, retina, suffix):
     payload = b"\x00\xff\x01tile"
     seen = []
 
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, content=payload)
-
-    with RegridClient(token="tile-token", transport=httpx.MockTransport(handler)) as client:
+    transport = response_transport([httpx.Response(200, content=payload)], seen=seen)
+    with RegridClient(token="tile-token", transport=transport) as client:
         assert client.tile(10, 123, 456, format=format, retina=retina) == payload
     (request,) = seen
     assert request.method == "GET"
@@ -30,47 +28,34 @@ def test_tile_paths_and_binary_response(format, retina, suffix):
 
 
 @pytest.mark.parametrize(("z", "edge"), [(10, 1023), (21, 2**21 - 1)])
-def test_largest_valid_tile_coordinate_is_accepted(z, edge):
+def test_empty_tile_at_largest_valid_coordinate_returns_empty_bytes(z, edge):
     seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, content=b"t")
-
-    with RegridClient(token="tile-token", transport=httpx.MockTransport(handler)) as client:
-        assert client.tile(z, edge, edge) == b"t"
-    assert seen[0].url.path == f"/api/v1/parcels/{z}/{edge}/{edge}.mvt"
-
-
-def test_tilejson_vector_metadata():
-    metadata = {"tiles": ["https://tiles.example/{z}/{x}/{y}.mvt"], "minzoom": 10, "maxzoom": 21}
-
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json=metadata)
-
-    with RegridClient(token="tile-token", transport=httpx.MockTransport(handler)) as client:
-        assert client.tilejson(format="mvt") == metadata
+    transport = response_transport([httpx.Response(204)], seen=seen)
+    with RegridClient(token="tile-token", transport=transport) as client:
+        assert client.tile(z, edge, edge) == b""
+        assert client.request_count == 1
     (request,) = seen
+    assert request.url.path == f"/api/v1/parcels/{z}/{edge}/{edge}.mvt"
+
+
+@pytest.mark.parametrize(
+    ("format", "expected"),
+    [("mvt", {"format": "mvt", "token": "tile-token"}), ("png", {"token": "tile-token"})],
+)
+def test_tilejson_preserves_metadata_and_only_sends_format_for_vectors(format, expected):
+    metadata = {
+        "tiles": ["https://tiles.example/{z}/{x}/{y}." + format],
+        "minzoom": 10,
+        "maxzoom": 21,
+    }
+    seen = []
+    with RegridClient("tile-token", transport=response_transport([metadata], seen=seen)) as client:
+        assert client.tilejson(format=format) == metadata
+    (request,) = seen
+    assert request.method == "GET"
     assert request.url.host == "tiles.regrid.com"
     assert request.url.path == "/api/v1/parcels"
-    assert dict(request.url.params) == {"format": "mvt", "token": "tile-token"}
-
-
-def test_tilejson_png_sends_no_format_and_unknown_format_sends_nothing():
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json={"tiles": []})
-
-    with RegridClient(token="tile-token", transport=httpx.MockTransport(handler)) as client:
-        client.tilejson(format="png")
-        with pytest.raises(ValueError, match="format must be mvt or png"):
-            client.tilejson(format="jpg")
-    assert [dict(request.url.params) for request in seen] == [{"token": "tile-token"}]
+    assert sorted(request.url.params.multi_items()) == sorted(expected.items())
 
 
 @pytest.mark.parametrize(
@@ -82,28 +67,21 @@ def test_tilejson_png_sends_no_format_and_unknown_format_sends_nothing():
         (10, 0, -1),
         (10, 1024, 0),
         (10, 0, 1024),
+        (21, 2**21, 0),
+        (21, 0, 2**21),
         (10.5, 0, 0),
         (10, True, 0),
     ],
 )
 def test_invalid_tile_coordinates_never_send_request(z, x, y):
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, content=b"")
-
-    with RegridClient(token="tile-token", transport=httpx.MockTransport(handler)) as client:
-        # Always the sanitized ValueError, never a raw TypeError/ValidationError leaking input.
+    with RegridClient(token="tile-token", transport=response_transport([])) as client:
         with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
             client.tile(z, x, y)
-    assert seen == []
+        assert client.request_count == 0
 
 
 def test_retina_vector_is_rejected():
-    def unexpected(request: httpx.Request) -> httpx.Response:
-        pytest.fail(f"Unexpected HTTP request: {request.url}")
-
-    with RegridClient(token="tile-token", transport=httpx.MockTransport(unexpected)) as client:
+    with RegridClient(token="tile-token", transport=response_transport([])) as client:
         with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
             client.tile(10, 0, 0, format="mvt", retina=True)
+        assert client.request_count == 0

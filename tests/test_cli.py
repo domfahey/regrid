@@ -5,9 +5,10 @@ import sys
 
 import httpx
 import pytest
+from http_fixtures import install_bodies, response_transport
 
 from regrid import cli
-from regrid.client import RegridClient
+from regrid.client import RegridClient, RegridHTTPError
 
 TILE_BYTES = b"\x00\xffparcel-tile\x80"
 RESPONSE = {
@@ -165,7 +166,7 @@ def test_commands(argv, host, path, method, params, body, requests, capsys):
 
 def test_file_inputs_options_timeout(requests, tmp_path, capsys):
     fields = tmp_path / "fields.json"
-    fields.write_text('{"geoid":{"eq":"123"}}')
+    fields.write_text('{"geoid":{"eq":"123"},"owner":{"eq":"Café — Straße"}}', encoding="utf-8")
     options = tmp_path / "options.json"
     options.write_text('{"limit":2}')
     assert (
@@ -185,6 +186,7 @@ def test_file_inputs_options_timeout(requests, tmp_path, capsys):
     assert len(requests) == 1
     assert dict(requests[0].url.params) == {
         "fields[geoid][eq]": "123",
+        "fields[owner][eq]": "Café — Straße",
         "limit": "2",
         "return_parcels": "true",
         "token": "secret",
@@ -200,32 +202,39 @@ def test_file_inputs_options_timeout(requests, tmp_path, capsys):
     assert captured.err == "regrid: requests made: 1\n"
 
 
-def test_api_error_still_reports_requests_made(monkeypatch, capsys):
-    monkeypatch.setenv("REGRID_TOKEN", "secret")
-    monkeypatch.setattr(
-        cli,
-        "RegridClient",
-        lambda **kw: RegridClient(
-            **kw, transport=httpx.MockTransport(lambda req: httpx.Response(500))
-        ),
-    )
-    assert cli.main(["apn", "000123"]) == 1
+@pytest.mark.parametrize(
+    ("argv", "status", "message"),
+    [
+        (["apn", "000123"], 500, "Regrid returned HTTP 500"),
+        (["usage"], 403, "Regrid returned HTTP 403"),
+        (["usage"], 200, "Regrid returned invalid JSON"),
+    ],
+)
+def test_failed_request_reports_count_without_echoing_body(
+    monkeypatch, capsys, argv, status, message
+):
+    seen = install_bodies(monkeypatch, [httpx.Response(status, text="secret private-response")])
+    assert cli.main(argv) == 1
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err.splitlines() == [
-        "regrid: Regrid returned HTTP 500",
-        "regrid: requests made: 1",
-    ]
-    assert "secret" not in captured.err
+    assert len(seen) == 1 and captured.out == ""
+    assert captured.err.splitlines() == [f"regrid: {message}", "regrid: requests made: 1"]
 
 
-def test_client_request_count_counts_every_sent_request():
-    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={}))
+def test_client_request_count_tracks_sent_requests_across_failures():
+    seen = []
+    transport = response_transport([{}, httpx.Response(429), RESPONSE], seen=seen)
     with RegridClient("t", transport=transport) as client:
         assert client.request_count == 0
         client.schema()
-        client.address("x")
-        assert client.request_count == 2
+        assert client.request_count == len(seen) == 1
+        with pytest.raises(ValueError):
+            client.address("x", limit=0)
+        assert client.request_count == len(seen) == 1
+        with pytest.raises(RegridHTTPError, match="HTTP 429"):
+            client.address("x")
+        assert client.request_count == len(seen) == 2
+        assert client.address("x") == RESPONSE
+        assert client.request_count == len(seen) == 3
 
 
 def test_tile(requests, tmp_path, capsys):
@@ -358,25 +367,6 @@ def test_tile_atomic_write_map_error_surfaces_safe_message(requests, monkeypatch
     assert str(dest) not in captured.err
 
 
-@pytest.mark.parametrize("response", [httpx.Response(403), httpx.Response(200, text="broken")])
-def test_http_error(monkeypatch, response, capsys):
-    monkeypatch.setenv("REGRID_TOKEN", "secret")
-    monkeypatch.setattr(
-        cli,
-        "RegridClient",
-        lambda **kw: RegridClient(**kw, transport=httpx.MockTransport(lambda req: response)),
-    )
-    assert cli.main(["usage"]) == 1
-    captured = capsys.readouterr()
-    expected = (
-        "Regrid returned HTTP 403"
-        if response.status_code == 403
-        else "Regrid returned invalid JSON"
-    )
-    assert captured.err == f"regrid: {expected}\nregrid: requests made: 1\n"
-    assert captured.out == ""
-
-
 @pytest.mark.parametrize("token", ["", "   "])
 def test_blank_token_is_treated_as_unset(token, monkeypatch, capsys):
     seen = []
@@ -472,23 +462,23 @@ def test_json_argument_error_does_not_retain_input_context():
 def test_surrounding_whitespace_is_trimmed_from_token(requests, monkeypatch, capsys):
     monkeypatch.setenv("REGRID_TOKEN", "  padded-token\n")
     assert cli.main(["address", "123 Main"]) == 0
-    assert requests[-1].url.params["token"] == "padded-token"
+    (sent,) = requests
+    assert sent.url.params.get_list("token") == ["padded-token"]
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == RESPONSE
+    assert captured.err == "regrid: requests made: 1\n"
 
 
-def test_file_input_reads_utf8_json(requests, tmp_path, capsys):
-    fields = tmp_path / "utf8-fields.json"
-    fields.write_text('{"owner":{"eq":"Café — Straße"}}', encoding="utf-8")
-    assert cli.main(["query", "--fields", "@" + str(fields)]) == 0
-    assert requests[-1].url.params["fields[owner][eq]"] == "Café — Straße"
-    assert json.loads(capsys.readouterr().out) == RESPONSE
-
-
-def test_fields_command_rejects_nan_values(monkeypatch, capsys):
-    monkeypatch.setattr(
-        cli.parcel_fields, "search", lambda catalog, term: [{"name": "x", "bad": float("nan")}]
+@pytest.mark.parametrize("action", ["search", "explain"])
+def test_fields_command_rejects_nan_values(tmp_path, monkeypatch, capsys, action):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "parcel_fields.json").write_text(
+        '{"fields":[{"name":"owner","description":NaN}]}', encoding="utf-8"
     )
-    assert cli.main(["fields", "search", "x"]) == 1
+    monkeypatch.setattr(cli, "files", lambda _pkg: tmp_path)
+    assert cli.main(["fields", action, "owner"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "Traceback" not in captured.err
-    assert captured.err.startswith("regrid: ")
+    assert captured.err.startswith("regrid: Out of range float values")
+    assert captured.err.count("\n") == 1

@@ -1,7 +1,7 @@
-"""Every CLI subcommand must have an end-to-end test (runs in `make check`, not `make e2e`).
+"""Check CLI subcommand coverage in `make check`, where e2e tests are deselected.
 
-E2E tests are deselected from `make check`, so this parses their sources: it collects the
-subcommand argument of every ``run_cli``/``run_cli_offline`` call, not any matching string.
+Count literal subcommand arguments passed to run_cli or run_cli_offline in the bodies
+of the suite's top-level test functions.
 """
 
 import argparse
@@ -41,12 +41,22 @@ def _called_subcommand(call: ast.Call, positional: int) -> str | None:
 def exercised_subcommands(files: list[Path]) -> set[str]:
     found: set[str] = set()
     for path in files:
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id in RUNNERS:
-                    name = _called_subcommand(node, 1 if node.func.id == "run_cli" else 0)
-                    if name:
-                        found.add(name)
+        module = ast.parse(path.read_text(encoding="utf-8"))
+        pending: list[ast.AST] = []
+        for function in module.body:
+            if isinstance(function, ast.FunctionDef) and function.name.startswith("test_"):
+                pending.extend(function.body)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue  # A nested helper may never be called.
+            pending.extend(ast.iter_child_nodes(node))
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                continue
+            if node.func.id in RUNNERS:
+                name = _called_subcommand(node, 1 if node.func.id == "run_cli" else 0)
+                if name:
+                    found.add(name)
     return found
 
 
@@ -57,11 +67,19 @@ def test_every_subcommand_has_an_e2e_test() -> None:
     assert not missing, f"CLI subcommands without an e2e test: {missing}"
 
 
-def test_inventory_ignores_stray_literals(tmp_path: Path) -> None:
+def test_inventory_ignores_stray_literals_and_calls_outside_tests(tmp_path: Path) -> None:
     sample = tmp_path / "test_e2e_sample.py"
     sample.write_text(
-        'fields = {"owner": 1}\nparams = {"query": 2}\n'
-        'run_cli(server, "--timeout", "1", "address", "x")\n'
-        'run_cli_offline("--base-url", "u", "map", "a")\n'
+        'run_cli(server, "grid")\n'
+        "def check_typeahead(server):\n"
+        '    run_cli(server, "typeahead", "x")\n'
+        "def test_example(server):\n"
+        '    fields = {"owner": 1}\n'
+        '    params = {"query": 2}\n'
+        "    def unused():\n"
+        '        run_cli_offline("export", "a")\n'
+        '    ok(run_cli(server, "--timeout", "1", "address", "x"))\n'
+        '    run_cli_offline("--base-url", "u", "map", "a")\n',
+        encoding="utf-8",
     )
     assert exercised_subcommands([sample]) == {"address", "map"}

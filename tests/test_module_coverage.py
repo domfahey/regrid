@@ -61,12 +61,16 @@ def test_evaluate_report_matches_coverage_rounding_semantics():
         "files": {
             "src/regrid/borderline_pass.py": {"summary": {"percent_covered": 94.9975}},
             "src/regrid/borderline_fail.py": {"summary": {"percent_covered": 94.994}},
+            "src/regrid/offline/low.py": {"summary": {"percent_covered": 82.5}},
         },
     }
     failures, lowest, count = checker.evaluate_report(report, 95.0, precision=2)
-    assert failures == [("src/regrid/borderline_fail.py", 94.994, "94.99")]
-    assert lowest == ("src/regrid/borderline_fail.py", 94.994, "94.99")
-    assert count == 2
+    assert failures == [
+        ("src/regrid/borderline_fail.py", 94.994, "94.99"),
+        ("src/regrid/offline/low.py", 82.5, "82.50"),
+    ]
+    assert lowest == ("src/regrid/offline/low.py", 82.5, "82.50")
+    assert count == 3
 
 
 @pytest.mark.parametrize(
@@ -224,12 +228,14 @@ def test_main_multi_module_config_and_source_dir_completeness(tmp_path, monkeypa
     assert "failed for 1 of 3 module(s)" in err
     assert "low.py" in err
 
-    # With an unmeasured module added under pkg/, --source-dir flags it as missing (0.00%).
-    (pkg / "unmeasured.py").write_text("x = 1\n", encoding="utf-8")
+    # Newly added nested modules must fail the gate even when all measured files pass.
+    missing = pkg / "offline" / "unmeasured.py"
+    missing.parent.mkdir()
+    missing.write_text("x = 1\n", encoding="utf-8")
     assert checker.main(["--fail-under", "50", "--source-dir", "pkg"]) == 1
     err = capsys.readouterr().err
     assert "failed for 1 of 4 module(s)" in err
-    assert "unmeasured.py (not measured)" in err
+    assert f"{missing.relative_to(tmp_path)} (not measured): 0.00% < 50.00%" in err
 
     # Missing --source-dir fails cleanly.
     assert checker.main(["--source-dir", "does_not_exist"]) == 1

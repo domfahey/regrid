@@ -1,9 +1,11 @@
 import json
 import os
+import re
 
 import httpx
 import pytest
-from map_fixtures import good_feature
+from http_fixtures import install_bodies
+from map_fixtures import embedded_data, good_feature, write_response
 
 import regrid.offline.map
 from regrid import cli
@@ -61,28 +63,29 @@ def test_address_map_one_request_exact_params(tmp_path, seen, capsys):
     captured = capsys.readouterr()
     assert "regrid: requests made: 1" in captured.err
     summary = json.loads(captured.out)
-    assert summary["response"] == str(tmp_path / "m.json") and out.exists()
+    assert summary["response"] == str(tmp_path / "m.json") and summary["output"] == str(out)
+    (parcel,) = embedded_data(out)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", dict(parcel["facts"])["Retrieved"])
     assert "secret" not in out.read_text(encoding="utf-8") + (tmp_path / "m.json").read_text(
         encoding="utf-8"
     )
 
 
-def test_existing_output_refuses_before_request(tmp_path, seen, capsys):
-    (tmp_path / "m.json").write_text("keep", encoding="utf-8")
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
-    err = capsys.readouterr().err
-    assert seen == [] and "requests made: 0" in err and "exists; pass --replace" in err
-    assert (tmp_path / "m.json").read_text(encoding="utf-8") == "keep"
-    assert not (tmp_path / "m.html").exists()
-
-
-def test_existing_html_refuses_before_request(tmp_path, seen, capsys):
-    (tmp_path / "m.html").write_text("keep", encoding="utf-8")
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
-    err = capsys.readouterr().err
-    assert seen == [] and "requests made: 0" in err and "exists; pass --replace" in err
-    assert (tmp_path / "m.html").read_text(encoding="utf-8") == "keep"
-    assert not (tmp_path / "m.json").exists()
+@pytest.mark.parametrize("name", ["m.json", "m.html", "m.neighbours.json"])
+def test_existing_target_refuses_before_request(tmp_path, seen, capsys, name):
+    target = tmp_path / name
+    target.write_text("keep", encoding="utf-8")
+    args = ["address-map", "x", str(tmp_path / "m.html")]
+    if name == "m.neighbours.json":
+        args.append("--neighbours")
+    assert cli.main(args) == 1
+    captured = capsys.readouterr()
+    assert seen == [] and captured.out == ""
+    assert captured.err.splitlines() == [
+        "regrid: requests made: 0",
+        f"regrid: {target} exists; pass --replace to overwrite it",
+    ]
+    assert list(tmp_path.iterdir()) == [target] and target.read_text(encoding="utf-8") == "keep"
 
 
 def test_same_response_and_output_refused(tmp_path, seen, capsys):
@@ -90,31 +93,32 @@ def test_same_response_and_output_refused(tmp_path, seen, capsys):
     assert seen == [] and "different files" in capsys.readouterr().err
 
 
-def test_replace_overwrites_and_custom_response_path(tmp_path, seen, capsys):
-    (tmp_path / "m.html").write_text("old", encoding="utf-8")
-    (tmp_path / "r.json").write_text("old", encoding="utf-8")
-    argv = [
-        "address-map",
-        "x",
-        str(tmp_path / "m.html"),
-        "--save-response",
-        str(tmp_path / "r.json"),
-    ]
-    argv += ["--replace", "--retrieved-at", "2026-01-02T03:04:05Z"]
-    assert cli.main(argv) == 0
-    assert "2026-01-02T03:04:05Z" in (tmp_path / "m.html").read_text(encoding="utf-8")
-    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["parcels"]
-    assert json.loads(capsys.readouterr().out)["response"] == str(tmp_path / "r.json")
+def test_replace_saves_full_custom_response_and_reproduces_map(tmp_path, monkeypatch, capsys):
+    page = tmp_path / "m.html"
+    saved = tmp_path / "r.json"
+    page.write_text("old", encoding="utf-8")
+    saved.write_text("old", encoding="utf-8")
+    body = {
+        "parcels": {"features": [good_feature(owner="Müller LLC")]},
+        "county_extra": {"apn": "000123", "optional": None},
+    }
+    seen = install_bodies(monkeypatch, [body])
+    stamp = "2026-01-02T03:04:05Z"
+    argv = ["address-map", "x", str(page), "--save-response", str(saved)]
+    assert cli.main([*argv, "--replace", "--retrieved-at", stamp]) == 0
+    captured = capsys.readouterr()
+    assert len(seen) == 1 and captured.err == "regrid: requests made: 1\n"
+    summary = json.loads(captured.out)
+    assert summary["response"] == str(saved) and summary["output"] == str(page)
+    assert json.loads(saved.read_bytes()) == body and not (tmp_path / "m.json").exists()
+    (parcel,) = embedded_data(page)
+    facts = dict(parcel["facts"])
+    assert facts["Retrieved"] == stamp and facts["Owner"] == "Müller LLC"
 
-
-def test_default_retrieved_at_is_utc_timestamp(tmp_path, seen):
-    import re
-
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 0
-    assert re.search(
-        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", (tmp_path / "m.html").read_text(encoding="utf-8")
-    )
-    assert len(seen) == 1
+    replay = tmp_path / "offline.html"
+    result = regrid.offline.map.render(saved, replay, retrieved_at=stamp)
+    assert result["features"] == 1 and result["warnings"] == []
+    assert embedded_data(replay) == [parcel]
 
 
 def test_api_error_writes_no_page_and_hides_secrets(tmp_path, failing_401, capsys):
@@ -125,10 +129,21 @@ def test_api_error_writes_no_page_and_hides_secrets(tmp_path, failing_401, capsy
     assert not (tmp_path / "m.html").exists()
 
 
-def test_empty_result_keeps_response_and_fails(tmp_path, empty_response, capsys):
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
-    assert (tmp_path / "m.json").exists() and not (tmp_path / "m.html").exists()
-    assert "Response contains no parcels" in capsys.readouterr().err
+@pytest.mark.parametrize("options", [[], ["--neighbours"]])
+def test_empty_result_keeps_response_and_reports_saved_path(
+    tmp_path, empty_response, capsys, options
+):
+    saved = tmp_path / "m.json"
+    assert cli.main(["address-map", "x", str(tmp_path / "m.html"), *options]) == 1
+    captured = capsys.readouterr()
+    assert len(empty_response) == 1 and captured.out == ""
+    assert list(tmp_path.iterdir()) == [saved]
+    assert json.loads(saved.read_bytes()) == {"parcels": {"features": []}}
+    assert captured.err.splitlines() == [
+        "regrid: requests made: 1",
+        f"regrid: response saved to {saved}",
+        "regrid: Response contains no parcels",
+    ]
 
 
 def test_missing_token_makes_no_request(tmp_path, seen, monkeypatch, capsys):
@@ -166,13 +181,6 @@ def test_same_file_via_relative_spelling_refused(tmp_path, seen, capsys, monkeyp
     assert (tmp_path / "m.json").read_text(encoding="utf-8") == "keep"
 
 
-def test_render_failure_reports_saved_response(tmp_path, empty_response, capsys):
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
-    err = capsys.readouterr().err
-    saved = f"regrid: response saved to {tmp_path / 'm.json'}"
-    assert err.index("requests made") < err.index(saved) < err.index("no parcels")
-
-
 def test_type_error_is_sanitized(tmp_path, seen, monkeypatch, capsys):
     def boom(*a, **k):
         raise TypeError("secret private-address")
@@ -181,13 +189,6 @@ def test_type_error_is_sanitized(tmp_path, seen, monkeypatch, capsys):
     assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 1
     err = capsys.readouterr().err
     assert "Invalid input or output file" in err and "private-address" not in err
-
-
-def test_cli_saved_response_renders_like_mcp_body(tmp_path, seen):
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html")]) == 0
-    summary = regrid.offline.map.render(tmp_path / "m.json", tmp_path / "n.html")
-    assert summary["features"] == 1 and summary["warnings"] == []
-    assert (tmp_path / "n.html").exists()
 
 
 def test_transport_failure_counts_one(tmp_path, monkeypatch, capsys):
@@ -216,11 +217,19 @@ def _two_stage(monkeypatch, subject_fields, neighbour_status=200):
     return _install(monkeypatch, handler)
 
 
-def test_neighbours_second_request_exact_params(tmp_path, monkeypatch, capsys):
-    seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
+@pytest.mark.parametrize("coords", [{"lat": 39.9, "lon": -75.03}, {"lat": "39.9", "lon": "-75.03"}])
+def test_neighbours_preserves_both_responses_and_draws_only_other_parcels(
+    tmp_path, monkeypatch, capsys, coords
+):
+    subject = good_feature(owner="Subject", **coords)
+    other = good_feature(owner="Neighbour")
+    other["properties"]["ll_uuid"] = "00000000-0000-4000-8000-000000000002"
+    address = {"parcels": {"features": [subject]}}
+    nearby = {"parcels": {"features": [subject, other]}, "county_extra": {"total": 2}}
+    seen = install_bodies(monkeypatch, [address, nearby])
     out = tmp_path / "m.html"
     assert cli.main(["address-map", "x", str(out), "--neighbours"]) == 0
-    assert len(seen) == 2 and seen[1].url.path == "/api/v2/parcels/point"
+    assert [r.url.path for r in seen] == ["/api/v2/parcels/address", "/api/v2/parcels/point"]
     params = dict(seen[1].url.params)
     params.pop("token")
     assert params == {
@@ -237,17 +246,14 @@ def test_neighbours_second_request_exact_params(tmp_path, monkeypatch, capsys):
         "return_enhanced_ownership": "false",
     }
     captured = capsys.readouterr()
-    assert "requests made: 2" in captured.err
-    assert json.loads((tmp_path / "m.neighbours.json").read_text(encoding="utf-8"))["parcels"]
+    assert captured.err == "regrid: requests made: 2\n"
+    assert json.loads((tmp_path / "m.json").read_bytes()) == address
+    assert json.loads((tmp_path / "m.neighbours.json").read_bytes()) == nearby
+    (neighbour,) = embedded_data(out, "neighbour-data")
+    assert dict(neighbour["facts"])["Owner"] == "Neighbour"
     summary = json.loads(captured.out)
     assert summary["neighbours"] == 1
     assert summary["neighbours_response"] == str(tmp_path / "m.neighbours.json")
-
-
-def test_neighbours_string_coordinates_count_as_numeric(tmp_path, monkeypatch, capsys):
-    seen = _two_stage(monkeypatch, {"lat": "39.9", "lon": "-75.03"})
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html"), "--neighbours"]) == 0
-    assert len(seen) == 2 and dict(seen[1].url.params)["lat"] == "39.9"
 
 
 def test_neighbours_skipped_without_coordinates(tmp_path, monkeypatch, capsys):
@@ -274,14 +280,6 @@ def test_no_flag_makes_one_request(tmp_path, monkeypatch, capsys):
     assert not (tmp_path / "m.neighbours.json").exists()
 
 
-def test_existing_neighbours_file_refuses_before_request(tmp_path, monkeypatch, capsys):
-    seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
-    (tmp_path / "m.neighbours.json").write_text("keep", encoding="utf-8")
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html"), "--neighbours"]) == 1
-    assert seen == [] and "requests made: 0" in capsys.readouterr().err
-    assert (tmp_path / "m.neighbours.json").read_text(encoding="utf-8") == "keep"
-
-
 def test_neighbours_file_ignored_without_flag(tmp_path, monkeypatch):
     seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
     (tmp_path / "m.neighbours.json").write_text("keep", encoding="utf-8")
@@ -298,27 +296,34 @@ def test_neighbours_path_colliding_with_response_refused(tmp_path, monkeypatch, 
     assert seen == [] and "different files" in capsys.readouterr().err
 
 
-def test_neighbours_without_parcels_makes_no_second_request(tmp_path, monkeypatch, capsys):
-    seen = _install(
-        monkeypatch, lambda request: httpx.Response(200, json={"parcels": {"features": []}})
-    )
-    assert cli.main(["address-map", "x", str(tmp_path / "m.html"), "--neighbours"]) == 1
-    err = capsys.readouterr().err
-    assert len(seen) == 1 and "requests made: 1" in err
-    assert "Response contains no parcels" in err and "neighbours skipped" not in err
-    assert not (tmp_path / "m.neighbours.json").exists()
-
-
-def test_neighbours_failure_still_renders_subject(tmp_path, monkeypatch, capsys):
-    seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03}, neighbour_status=500)
+@pytest.mark.parametrize("replace", [False, True])
+def test_neighbours_failure_still_renders_subject(tmp_path, monkeypatch, capsys, replace):
+    subject = {"lat": 39.9, "lon": -75.03, "owner": "Subject LLC"}
+    seen = _two_stage(monkeypatch, subject, neighbour_status=500)
     out = tmp_path / "m.html"
-    assert cli.main(["address-map", "x", str(out), "--neighbours"]) == 0
+    nearby = tmp_path / "m.neighbours.json"
+    args = ["address-map", "x", str(out), "--neighbours"]
+    if replace:
+        old = good_feature(owner="Unrelated LLC")
+        old["properties"]["ll_uuid"] = "00000000-0000-4000-8000-000000000002"
+        write_response(nearby, old)
+        original = nearby.read_bytes()
+        args.append("--replace")
+    assert cli.main(args) == 0
     captured = capsys.readouterr()
-    assert len(seen) == 2 and "requests made: 2" in captured.err
-    assert "regrid: neighbours skipped: request failed" in captured.err
-    assert out.exists() and not (tmp_path / "m.neighbours.json").exists()
-    assert "neighbours_response" not in json.loads(captured.out)
-    assert "secret" not in captured.err
+    assert len(seen) == 2 and captured.err.splitlines() == [
+        "regrid: requests made: 2",
+        "regrid: neighbours skipped: request failed",
+    ]
+    summary = json.loads(captured.out)
+    assert "neighbours_response" not in summary and summary["neighbours"] == 0
+    (parcel,) = embedded_data(out)
+    assert dict(parcel["facts"])["Owner"] == "Subject LLC"
+    assert embedded_data(out, "neighbour-data") == []
+    if replace:
+        assert nearby.read_bytes() == original
+    else:
+        assert not nearby.exists()
 
 
 def test_render_failure_reports_neighbours_file(tmp_path, monkeypatch, capsys):
@@ -432,19 +437,21 @@ def test_save_json_race_reports_exists(tmp_path, monkeypatch, capsys):
     assert (tmp_path / "m.json").read_text(encoding="utf-8") == "other"
 
 
-def test_neighbours_branch_loads_subject_once(tmp_path, monkeypatch):
+def test_neighbours_loads_subject_once_before_point_request(tmp_path, monkeypatch):
+    seen = _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
     calls = []
     real = cli.parcel_map.load_features
 
     def counting(document):
-        calls.append(1)
+        calls.append((len(seen), document))
         return real(document)
 
     monkeypatch.setattr(cli.parcel_map, "load_features", counting)
-    _two_stage(monkeypatch, {"lat": 39.9, "lon": -75.03})
-    monkeypatch.setattr(cli.parcel_map, "render", lambda *a, **k: {})
+    # Rendering independently reads the saved response from disk.
+    monkeypatch.setattr(cli.parcel_map, "render", lambda *args, **kwargs: {})
     assert cli.main(["address-map", "x", str(tmp_path / "m.html"), "--neighbours"]) == 0
-    assert len(calls) == 1
+    assert [r.url.path for r in seen] == ["/api/v2/parcels/address", "/api/v2/parcels/point"]
+    assert calls == [(1, json.loads((tmp_path / "m.json").read_bytes()))]
 
 
 def _subject_variant(monkeypatch, mutate):
@@ -522,8 +529,6 @@ def test_address_map_refuses_nfc_nfd_and_case_collisions(tmp_path, seen, capsys)
 
 
 def test_map_command_refuses_case_variant_of_response(tmp_path, capsys):
-    from map_fixtures import write_response
-
     write_response(tmp_path / "RESP.json", good_feature())
     argv = ["map", str(tmp_path / "RESP.json"), str(tmp_path / "resp.json"), "--replace"]
     assert cli.main(argv) == 1

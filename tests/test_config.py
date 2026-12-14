@@ -2,8 +2,9 @@ import traceback
 
 import httpx
 import pytest
+from http_fixtures import response_transport
 
-from regrid import RegridClient, TypedRegridClient
+from regrid import RegridClient, RegridDecodeError, TypedRegridClient
 from regrid.config import ClientSettings
 
 
@@ -39,25 +40,27 @@ def test_token_stays_masked_until_transport():
 @pytest.mark.parametrize("client_class", [RegridClient, TypedRegridClient])
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e9999"])
 def test_nonfinite_upstream_json_is_rejected_instead_of_lost(client_class, number):
-    from regrid import RegridDecodeError
-
-    body = '{"usage": {}, "county_extra": ' + number + "}"
-    with client_class(
-        "test-placeholder",
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, text=body)),
-    ) as client:
-        with pytest.raises(RegridDecodeError):
+    body = '{"usage": {}, "county_extra": ["private-record", ' + number + "]}"
+    transport = response_transport([httpx.Response(200, text=body)])
+    with client_class("test-placeholder", transport=transport) as client:
+        with pytest.raises(RegridDecodeError, match="invalid JSON") as caught:
             client.usage()
+        assert client.request_count == 1
+    assert "private-record" not in "".join(traceback.format_exception(caught.value))
+    assert caught.value.__context__ is None
 
 
-def test_finite_response_numbers_are_preserved():
-    with RegridClient(
-        "test-placeholder",
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, text='{"amount": 0.125}')
-        ),
-    ) as client:
-        assert client.usage() == {"amount": 0.125}
+@pytest.mark.parametrize("client_class", [RegridClient, TypedRegridClient])
+def test_finite_response_numbers_are_preserved(client_class):
+    payload = {
+        "usage": {"cycle_usage": {"requests": 1}},
+        "county_extra": [0.125, 1e-25, 9007199254740993],
+    }
+    with client_class("test-placeholder", transport=response_transport([payload])) as client:
+        result = client.usage()
+    actual = result.to_dict() if client_class is TypedRegridClient else result
+    assert actual == payload
+    assert type(actual["county_extra"][-1]) is int
 
 
 @pytest.mark.parametrize("field", ["base_url", "tiles_base_url"])

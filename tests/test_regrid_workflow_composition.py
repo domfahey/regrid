@@ -187,7 +187,9 @@ def test_reconciliation_preserves_attempt_history_results_and_exact_counts(tmp_p
     old = uncertain()
     doc = workflow.upgrade_workflow(old)
     before = deepcopy(doc)
-    reconciled = workflow.reconcile_attempt(doc, "attempt-000001", proof(), evidence_verified=True)
+    receipt = proof()
+    reconciled = workflow.reconcile_attempt(doc, "attempt-000001", receipt, evidence_verified=True)
+    receipt["returned_records"] = 0
     assert doc == before
     assert reconciled["attempts"] == before["attempts"]
     assert reconciled["results"] == before["results"]
@@ -385,8 +387,10 @@ def test_filter_preserves_nested_json_and_defers_endpoint_operator_validation():
         "scope": "us/nj",
         "filters": {"owner": {"future_operator": ["a", {"b": None}]}},
     }
+    original = deepcopy(query)
     doc = workflow.new_workflow("filter", [query], 1, 1, schema_version="1.1")
-    assert doc["results"][0]["requested"] == query
+    query["filters"]["owner"]["future_operator"][1]["b"] = "edited"
+    assert doc["results"][0]["requested"] == original
 
 
 def test_json_schema_and_runtime_agree_on_versioned_structural_contract():
@@ -452,24 +456,6 @@ def test_reconcile_unknown_attempt_and_bad_proof_use_validator_messages():
     with pytest.raises(workflow.ValidationError):
         workflow.reconcile_attempt(doc, "attempt-000001", None, evidence_verified=True)
     assert doc == before
-
-
-def test_cli_freshness_zero_record_attempt_keeps_ledger_valid():
-    doc = workflow.reserve_attempt(workflow.upgrade_workflow(legacy()), [], 0, kind="diagnostic")
-    workflow.validate(doc)
-    doc = workflow.complete_attempt(doc, "attempt-000001", "success", 0)
-    workflow.validate(doc)
-    assert doc["budget"]["attempted_requests"] == 1
-    assert doc["budget"]["returned_records"] == 0
-    assert doc["budget"]["uncertain_records"] == 0
-
-
-def test_cli_freshness_diagnostic_uncertain_validates():
-    doc = workflow.reserve_attempt(workflow.upgrade_workflow(legacy()), [], 0, kind="diagnostic")
-    doc = workflow.complete_attempt(doc, "attempt-000001", "uncertain", None)
-    workflow.validate(doc)
-    assert doc["budget"]["attempted_requests"] == 1
-    assert doc["budget"]["uncertain_records"] == 0
 
 
 def test_neighbours_reservation_after_subject_lookup_needs_authorized_retry_and_budget():
@@ -678,8 +664,10 @@ def test_v11_upgrade_tighten_and_reconcile_avoid_dumps_and_redundant_validation(
         ("lookup", "success", 3, 2, ["input-000001"], ["input-000002"]),
         ("lookup", "error", 3, 0, ["input-000001"], ["input-000002"]),
         ("lookup", "error", 3, 1, ["input-000001"], ["input-000002"]),
+        ("lookup", "uncertain", 3, None, ["input-000001"], ["input-000002"]),
         ("diagnostic", "success", 0, 0, [], ["input-000001", "input-000002"]),
         ("diagnostic", "error", 0, 0, [], ["input-000001", "input-000002"]),
+        ("diagnostic", "uncertain", 0, None, [], ["input-000001", "input-000002"]),
     ],
 )
 def test_attempt_ledger_kind_and_completion_matrix(
@@ -715,8 +703,8 @@ def test_attempt_ledger_kind_and_completion_matrix(
         "max_requests": 3,
         "max_records": 5,
         "attempted_requests": 1,
-        "returned_records": returned_records,
-        "uncertain_records": 0,
+        "returned_records": 0 if returned_records is None else returned_records,
+        "uncertain_records": record_limit if action_state == "uncertain" else 0,
     }
     assert settled["results"] == before["results"]
     assert workflow.pending_input_ids(settled) == expected_pending

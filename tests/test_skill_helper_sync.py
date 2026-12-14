@@ -3,6 +3,8 @@
 import ast
 import importlib.util
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SCRIPTS = Path("plugins/regrid-research/skills/property-research/scripts")
 OFFLINE = Path("src/regrid/offline")
+HELPERS = ("map.py", "fields.py", "freshness.py")
 
 _spec = importlib.util.spec_from_file_location(
     "sync_skill_helpers", ROOT / "scripts/sync_skill_helpers.py"
@@ -30,37 +33,57 @@ def make_tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("name", ["map.py", "fields.py", "freshness.py"])
+@pytest.mark.parametrize("name", HELPERS)
 def test_skill_copies_match_sources_and_sync_repairs_drift(tmp_path, name):
     expected = (ROOT / OFFLINE / name).read_bytes()
     assert (ROOT / SKILL_SCRIPTS / name).read_bytes() == expected
 
     fake = make_tree(tmp_path)
+    source = fake / OFFLINE / name
     target = fake / SKILL_SCRIPTS / name
-    # Include a line-ending change. Check mode must leave even this difference intact.
-    edited = expected.replace(b"\n", b"\r\n")
-    target.write_bytes(edited)
+    # Only the caller's tree has this change. Check mode must leave both files intact.
+    edited = (
+        expected.replace(b"\r\n", b"\n")
+        if b"\r\n" in expected
+        else expected.replace(b"\n", b"\r\n")
+    )
+    source.write_bytes(edited)
     assert sync_module.sync(fake, check=True) == [name]
-    assert target.read_bytes() == edited
-    assert sync_module.sync(fake, check=False) == [name]
+    assert source.read_bytes() == edited
     assert target.read_bytes() == expected
-    assert (fake / OFFLINE / name).read_bytes() == expected
+    assert sync_module.sync(fake, check=False) == [name]
+    assert target.read_bytes() == source.read_bytes() == edited
     assert sync_module.sync(fake, check=False) == []
 
 
-def test_sync_can_rebuild_missing_helpers_without_touching_workflow(tmp_path):
-    fake = make_tree(tmp_path)
-    helpers = ["map.py", "fields.py", "freshness.py"]
-    scripts = fake / SKILL_SCRIPTS
-    workflow = (scripts / "workflow.py").read_bytes()
-    for name in helpers:
-        (scripts / name).unlink()
-    assert sorted(sync_module.sync(fake, check=True)) == sorted(helpers)
-    assert not any((scripts / name).exists() for name in helpers)
-    assert sorted(sync_module.sync(fake, check=False)) == sorted(helpers)
-    for name in helpers:
-        assert (scripts / name).read_bytes() == (ROOT / OFFLINE / name).read_bytes()
-    assert (scripts / "workflow.py").read_bytes() == workflow
+@pytest.mark.parametrize("existing", [False, True], ids=["missing-directory", "keep-workflow"])
+def test_sync_can_rebuild_missing_helpers_without_touching_workflow(tmp_path, existing):
+    scripts = tmp_path / SKILL_SCRIPTS
+    expected = {name: (ROOT / OFFLINE / name).read_bytes() for name in HELPERS}
+    (tmp_path / OFFLINE).mkdir(parents=True)
+    for name, data in expected.items():
+        (tmp_path / OFFLINE / name).write_bytes(data)
+    if existing:
+        scripts.mkdir(parents=True)
+        expected["workflow.py"] = b"# local workflow\n"
+        (scripts / "workflow.py").write_bytes(expected["workflow.py"])
+
+    assert sorted(sync_module.sync(tmp_path, check=True)) == sorted(HELPERS)
+    assert scripts.exists() is existing
+    assert not any((scripts / name).exists() for name in HELPERS)
+    assert sorted(sync_module.sync(tmp_path, check=False)) == sorted(HELPERS)
+    assert {path.name: path.read_bytes() for path in scripts.iterdir()} == expected
+
+
+@pytest.mark.parametrize("name", HELPERS)
+def test_bundled_helpers_start_without_site_packages(tmp_path, name):
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(ROOT / SKILL_SCRIPTS / name), "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert b"--help" in result.stdout
 
 
 def test_cli_check_exit_codes(tmp_path, capsys):
@@ -92,7 +115,7 @@ def _disallowed_imports(source: str) -> list[str]:
 
 def test_offline_helpers_import_nothing_from_regrid():
     paths = sorted((ROOT / "src/regrid/offline").glob("*.py"))
-    assert {"map.py", "fields.py", "freshness.py"} <= {p.name for p in paths}
+    assert set(HELPERS) <= {p.name for p in paths}
     for path in paths:
         assert _disallowed_imports(path.read_text(encoding="utf-8")) == []
     assert _disallowed_imports("import os, regrid\n") == ["import regrid"]
