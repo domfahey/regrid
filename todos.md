@@ -30,20 +30,14 @@ features/polish (`P2`–`P3`).
 
 ### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
 
-3. [ ] **Offline field catalogs for non-parcel schemas & catalog metadata completion** (**decision** + **authorization** — see `docs/proposals/018-offline-field-catalog-and-addons.md`):
-   fill verified metadata gaps across the 169 US parcel fields and snapshot `/schemas/zoning`
-   (26 fields), `/schemas/building` (19 fields), `/schemas/address` (37 fields observed live
-   2026-12-13, up from 36 on 2026-11-25/26), and `/schemas/enhanced_ownership` (60 fields) alongside `parcel_fields.json`
-   so `fields.py` / `regrid fields --schema ...` can answer addon field questions without
-   spending a `/schemas/*` request (4 public schema fetches at snapshot time; no parcel charges).
-4. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
+3. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
    count matching parcels first, then page results to CSV within an agreed budget.
    *Constraint:* `/parcels/owner` supports neither `return_count` nor `offset_id` paging, so
    this command must use `/parcels/query` with `fields[owner][ilike]` (queryable in
    `parcel_fields.json`) plus a geographic scope (`path` or `geojson`). Confirm whether
    substring matching via `/parcels/query` (`owner` is partially standardized) matches the
    intended workflow before building.
-5. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
+4. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
    wrap county freshness lookup as a plugin command.
    *Constraint:* `/verse` is CLI-only (`regrid freshness`) and forbidden over MCP, while
    `plugins/regrid-research/commands/` ships in both Claude Code and Cowork archives. Decide
@@ -53,11 +47,14 @@ features/polish (`P2`–`P3`).
 
 ### P3 — Optional directory polish
 
-6. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
+5. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
    add a square PNG (512–2048 px, <2 MB) at `plugins/regrid-research/.claude-plugin/icon.png`
    to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
 
 ## Recently completed
+
+- [x] **Offline addon field catalogs & parcel metadata gap-fill (Plan 018 Phase B, DEC-01–DEC-04)** (2026-12-14, 4 public unauthenticated `/schemas/*` fetches, 0 parcel charges):
+  verified all 169 US parcel fields in `src/regrid/data/parcel_fields.json` against all 15 Regrid category pages and `/docs/filter-parcels-query-by-field` (`0` null categories/standardized/sources, `3` explicitly null `queryable` `census_*_school_district` fields, `18` `preferred_alternatives`), snapshotted `zoning_fields.json` (26 fields), `building_fields.json` (19 fields), `address_fields.json` (37 fields), and `enhanced_ownership_fields.json` (60 fields) with `observed_date: "2026-12-14"`, added `load_addon_catalog()` in `regrid.catalog`, extended `generate_skill_fields.py` for all 5 compact skill references, and added `--schema parcel|zoning|building|address|enhanced_ownership|all` plus populated `queryable`/`standardized`/`preferred_alternatives` output to `regrid.offline.fields` and `regrid fields`.
 
 - [x] **Released SDK `0.7.0` (`sdk-v0.7.0`) and Regrid Research `0.9.11` (`regrid-research-v0.9.11`)** (2026-12-14, PR #44–#49):
   published wheel + 29-file allowlisted sdist and 3 deterministic plugin/skill ZIPs with
@@ -165,7 +162,7 @@ features/polish (`P2`–`P3`).
 ## Watch
 
 - Keep `property-research/SKILL.md` under its 950-word cap (`tests/test_claude_plugins.py`;
-  currently **803 words**, 147 words of headroom); move verbose guidance into references when
+  currently **813 words**, 137 words of headroom); move verbose guidance into references when
   adding features.
 
 ## Not doing (left out on purpose)

@@ -1,0 +1,308 @@
+{
+  "schema": "enhanced_ownership",
+  "observed_date": "2026-12-14",
+  "country": "us",
+  "source": "Public Regrid API GET https://app.regrid.com/api/v2/schemas/enhanced_ownership snapshot on 2026-12-14",
+  "fields": [
+    {
+      "name": "ll_uuid",
+      "datatype": "text",
+      "description": "Regrid UUID Uniquely identifies a single parcel with a v4 uuid. A stable parcel id across county data refreshes. This field should be used for tracking individual parcels."
+    },
+    {
+      "name": "attom_id",
+      "datatype": "text",
+      "description": "ATTOM Data Solutions internally generated integer identifier for the subject property"
+    },
+    {
+      "name": "eo_geoid",
+      "datatype": "text",
+      "description": "FIPS Code for the county the assessor record is in"
+    },
+    {
+      "name": "eo_last_refresh",
+      "datatype": "date",
+      "description": "The date when the assessor record was last updated"
+    },
+    {
+      "name": "eo_owner",
+      "datatype": "text",
+      "description": "The full unparsed primary owner's name. The primary owner is the individual or entity who holds the most interest in a property at the time assessment file was created."
+    },
+    {
+      "name": "eo_ownerfirst",
+      "datatype": "text",
+      "description": "The first name of the primary owner of the property. If primary owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_ownermiddle",
+      "datatype": "text",
+      "description": "The middle name of the primary owner of a property."
+    },
+    {
+      "name": "eo_ownerlast",
+      "datatype": "text",
+      "description": "The last name of the primary owner."
+    },
+    {
+      "name": "eo_ownersuffix",
+      "datatype": "text",
+      "description": "The suffix associated with the primary owner (Jr., III, etc.)."
+    },
+    {
+      "name": "eo_owner2",
+      "datatype": "text",
+      "description": "The full unparsed name of secondary property owner at the time the assessor file was created."
+    },
+    {
+      "name": "eo_owner2first",
+      "datatype": "text",
+      "description": "The first name of the secondary owner of the property. If the secondary owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_owner2middle",
+      "datatype": "text",
+      "description": "The middle name of the secondary owner."
+    },
+    {
+      "name": "eo_owner2last",
+      "datatype": "text",
+      "description": "The last name of the secondary owner."
+    },
+    {
+      "name": "eo_owner2suffix",
+      "datatype": "text",
+      "description": "The suffix associated with the secondary property owner of the property (Jr., III, etc.)."
+    },
+    {
+      "name": "eo_owner3",
+      "datatype": "text",
+      "description": "The full unparsed third owner's name."
+    },
+    {
+      "name": "eo_owner3first",
+      "datatype": "text",
+      "description": "The first name of the third owner of the property. If third owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_owner3middle",
+      "datatype": "text",
+      "description": "The middle name of the third owner of a property."
+    },
+    {
+      "name": "eo_owner3last",
+      "datatype": "text",
+      "description": "The third owner's last name."
+    },
+    {
+      "name": "eo_owner3suffix",
+      "datatype": "text",
+      "description": "The suffix associated with the third owner of the property (Jr., III, etc.)."
+    },
+    {
+      "name": "eo_owner4",
+      "datatype": "text",
+      "description": "The full unparsed fourth owner's name."
+    },
+    {
+      "name": "eo_owner4first",
+      "datatype": "text",
+      "description": "The first name of the fourth owner of the property. If fourth owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_owner4middle",
+      "datatype": "text",
+      "description": "The fourth name of the primary owner of a property."
+    },
+    {
+      "name": "eo_owner4last",
+      "datatype": "text",
+      "description": "The fourth owner's last name."
+    },
+    {
+      "name": "eo_owner4suffix",
+      "datatype": "text",
+      "description": "The suffix associated with the fourth owner of the property (Jr., III, etc.)."
+    },
+    {
+      "name": "eo_mail_county",
+      "datatype": "text",
+      "description": "Mailing address county."
+    },
+    {
+      "name": "eo_mail_geoid",
+      "datatype": "text",
+      "description": "Mailing Federal Information Processing Standard (FIPS) code for the county."
+    },
+    {
+      "name": "eo_mail_address",
+      "datatype": "text",
+      "description": "Mailing address of property owner from assessor record."
+    },
+    {
+      "name": "eo_mail_addno",
+      "datatype": "text",
+      "description": "Mailing address house number and fraction."
+    },
+    {
+      "name": "eo_mail_addpref",
+      "datatype": "text",
+      "description": "Mailing address pre-directional."
+    },
+    {
+      "name": "eo_mail_addstr",
+      "datatype": "text",
+      "description": "Mailing address street name."
+    },
+    {
+      "name": "eo_mail_addstsuf",
+      "datatype": "text",
+      "description": "Mailing address street name suffix."
+    },
+    {
+      "name": "eo_mail_adddir",
+      "datatype": "text",
+      "description": "Mailing address post-directional."
+    },
+    {
+      "name": "eo_mail_unitpref",
+      "datatype": "text",
+      "description": "Mailing address unit number prefix."
+    },
+    {
+      "name": "eo_mail_unit",
+      "datatype": "text",
+      "description": "Mailing address unit number."
+    },
+    {
+      "name": "eo_mail_city",
+      "datatype": "text",
+      "description": "Mailing address city."
+    },
+    {
+      "name": "eo_mail_state2",
+      "datatype": "text",
+      "description": "Mailing address state."
+    },
+    {
+      "name": "eo_mail_zip",
+      "datatype": "text",
+      "description": "Mailing address zip code."
+    },
+    {
+      "name": "eo_mail_zip4",
+      "datatype": "text",
+      "description": "Mailing address zip plus 4 code."
+    },
+    {
+      "name": "eo_mail_carte",
+      "datatype": "text",
+      "description": "The Mailing Address Postal Carrier Route."
+    },
+    {
+      "name": "eo_mail_addressinfoformat",
+      "datatype": "text",
+      "description": "Standard U.S., PO Box, Rural Route, etc."
+    },
+    {
+      "name": "eo_deedowner",
+      "datatype": "text",
+      "description": "The full unparsed owner's name on the latest Deed."
+    },
+    {
+      "name": "eo_deedownerfirst",
+      "datatype": "text",
+      "description": "The first deed owner's first name. If deed owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_deedownermiddle",
+      "datatype": "text",
+      "description": "The first deed owner's middle name."
+    },
+    {
+      "name": "eo_deedownerlast",
+      "datatype": "text",
+      "description": "The first deed owner's last name."
+    },
+    {
+      "name": "eo_deedownersuffix",
+      "datatype": "text",
+      "description": "The first deed owner's name suffix."
+    },
+    {
+      "name": "eo_deedowner2",
+      "datatype": "text",
+      "description": "The second full unparsed owner's name on the latest Deed."
+    },
+    {
+      "name": "eo_deedowner2first",
+      "datatype": "text",
+      "description": "The second deed owner's first name. If deed owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_deedowner2middle",
+      "datatype": "text",
+      "description": "The second deed owner's middle name."
+    },
+    {
+      "name": "eo_deedowner2last",
+      "datatype": "text",
+      "description": "The second deed owner's last name."
+    },
+    {
+      "name": "eo_deedowner2suffix",
+      "datatype": "text",
+      "description": "The second deed owner's name suffix."
+    },
+    {
+      "name": "eo_deedowner3",
+      "datatype": "text",
+      "description": "The third full unparsed owner's name on the latest Deed."
+    },
+    {
+      "name": "eo_deedowner3first",
+      "datatype": "text",
+      "description": "The third deed owner's first name. If deed owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_deedowner3middle",
+      "datatype": "text",
+      "description": "The third deed owner's middle name."
+    },
+    {
+      "name": "eo_deedowner3last",
+      "datatype": "text",
+      "description": "The third deed owner's last name."
+    },
+    {
+      "name": "eo_deedowner3suffix",
+      "datatype": "text",
+      "description": "The third deed owner's name suffix."
+    },
+    {
+      "name": "eo_deedowner4",
+      "datatype": "text",
+      "description": "The fourth full unparsed owner's name on the latest Deed."
+    },
+    {
+      "name": "eo_deedowner4first",
+      "datatype": "text",
+      "description": "The fourth deed owner's first name. If deed owner is a company the company name will be present in this field."
+    },
+    {
+      "name": "eo_deedowner4middle",
+      "datatype": "text",
+      "description": "The fourth deed owner's middle name."
+    },
+    {
+      "name": "eo_deedowner4last",
+      "datatype": "text",
+      "description": "The fourth deed owner's last name."
+    },
+    {
+      "name": "eo_deedowner4suffix",
+      "datatype": "text",
+      "description": "The fourth deed owner's name suffix."
+    }
+  ]
+}

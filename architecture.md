@@ -14,7 +14,7 @@ but not extended, and the Global and Batch APIs are intentionally absent.
 | `endpoints.py` | US/Canada routes, supported options, query serialization, and GET/POST bodies |
 | `requests.py` | Strict request models, cached endpoint-option models, and sanitized validation failures |
 | `config.py` | Client settings, HTTPS base URLs, limits, tile coordinates, and token storage |
-| `catalog.py`, `data/parcel_fields.json` | Versioned, immutable US field definitions and evidence-backed metadata |
+| `catalog.py`, `data/*_fields.json` | Versioned, immutable US parcel (`parcel_fields.json`) and addon (`zoning`, `building`, `address`, `enhanced_ownership`) field definitions and evidence-backed metadata |
 | `parcel_fields.py` | Generated opt-in strict parcel attributes, preserving JSON representations |
 | `query_catalog.py` | Optional US query field/operator validation before transport |
 | `models.py` | Response envelopes, discriminated GeoJSON models, usage, metadata, and serialization |
@@ -83,7 +83,7 @@ For a new endpoint, add its route and exact options, extend request validation, 
 
 ## Field Catalog Maintenance
 
-The catalog is bundled package data (`src/regrid/data/parcel_fields.json`). `make generate` runs `scripts/generate_parcel_fields.py` (producing static attributes in `src/regrid/parcel_fields.py` for IDE/type-checker discovery) and `scripts/generate_skill_fields.py` (producing the compact skill reference `plugins/regrid-research/skills/property-research/references/fields.json`); tests reject drift in either generated file. `ParcelProperties.typed_fields` validates on each explicit access, so raw mutable dictionaries remain authoritative. Query catalog checks are opt-in and US-only; the normal structural checks always apply. Unknown metadata remains unknown, and live coverage retrieval is separate.
+The parcel and addon field catalogs are bundled package data (`src/regrid/data/parcel_fields.json` plus `zoning_fields.json`, `building_fields.json`, `address_fields.json`, and `enhanced_ownership_fields.json`). `make generate` runs `scripts/generate_parcel_fields.py` (producing static attributes in `src/regrid/parcel_fields.py` for IDE/type-checker discovery) and `scripts/generate_skill_fields.py` (producing the compact skill references `plugins/regrid-research/skills/property-research/references/fields.json` and `*_fields.json`); tests reject drift in any generated file. `ParcelProperties.typed_fields` validates on each explicit access, so raw mutable dictionaries remain authoritative. Query catalog checks are opt-in and US-only; the normal structural checks always apply. Unknown metadata remains unknown, and live coverage retrieval is separate.
 
 ## Plugin and Offline Helper Boundary
 

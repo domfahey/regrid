@@ -183,11 +183,37 @@ def test_feature_suite_validates_trigger_cases(tmp_path, monkeypatch):
         run.load_cases("feature")
 
 
-def test_packet_omits_fields_json_content_outside_feature_suite():
+FIELD_CATALOG_REFS = (
+    "fields.json",
+    "zoning_fields.json",
+    "building_fields.json",
+    "address_fields.json",
+    "enhanced_ownership_fields.json",
+)
+
+
+def test_packet_omits_fields_json_content_outside_feature_suite(tmp_path):
     refs = run.packet(run.load_cases("research"), True)["references"]
-    note = refs["fields.json"]
-    assert "fields.py" in note and len(note) < 200 and "\n" not in note
+    for name in FIELD_CATALOG_REFS:
+        note = refs[name]
+        assert "fields.py" in note and len(note) < 200 and "\n" not in note, name
     assert "answers.md" in refs and "result.schema.json" in refs
+
+    # Non-catalog *_fields.json files and nested fields.json are preserved verbatim.
+    skill = _stage_skill_dir(tmp_path)
+    srefs = skill / "references"
+    (srefs / "fields.json").write_text('{"fields": []}', encoding="utf-8")
+    (srefs / "zoning_fields.json").write_text('{"fields": []}', encoding="utf-8")
+    (srefs / "custom_fields.json").write_text('{"custom": true}', encoding="utf-8")
+    (srefs / "sub").mkdir()
+    (srefs / "sub" / "fields.json").write_text('{"nested": true}', encoding="utf-8")
+    staged_refs = run.packet([], include_skill=True, include_fields=False, skill_dir=skill)[
+        "references"
+    ]
+    assert staged_refs["fields.json"] == run.FIELDS_NOTE
+    assert staged_refs["zoning_fields.json"] == run.FIELDS_NOTE
+    assert staged_refs["custom_fields.json"] == '{"custom": true}'
+    assert staged_refs["sub/fields.json"] == '{"nested": true}'
 
 
 @pytest.mark.parametrize(
@@ -211,13 +237,14 @@ def test_packet_includes_catalog_only_if_selected_cases_need_it(
     packet = json.loads(capsys.readouterr().out)
     expected = [case for case in run.load_cases(suite) if not selected or case["id"] in selected]
     assert packet["cases"] == expected
-    catalog = packet["references"]["fields.json"]
-    if include_catalog:
-        assert catalog == (
-            EVALS.parent / "skills/property-research/references/fields.json"
-        ).read_text(encoding="utf-8")
-    else:
-        assert "omitted" in catalog and len(catalog) < 200
+    for name in FIELD_CATALOG_REFS:
+        catalog = packet["references"][name]
+        if include_catalog:
+            assert catalog == (
+                EVALS.parent / "skills/property-research/references" / name
+            ).read_text(encoding="utf-8")
+        else:
+            assert "omitted" in catalog and len(catalog) < 200
 
 
 def test_unknown_case_does_not_emit_an_unfiltered_packet(monkeypatch, capsys):

@@ -33,7 +33,7 @@ Load supporting references only when needed:
   ([map guide](references/map.md#export)), zero requests.
 - Fallback when MCP tools are missing in Claude Code and `regrid` CLI is available, export/freshness files, tiles, county pull dates (CLI only), or a supplied saved `/verse` file (`freshness.py`, no request): [CLI guide](references/cli.md).
 - Ambiguous or mistyped address: suggestions in [tool guide](references/mcp-tools.md).
-- Field meaning: `python3 "<skill>/scripts/fields.py" explain FIELD` ([data file](references/fields.json): don't open it). Call `/schemas/*` only for missing fields.
+- Field meaning: `python3 "<skill>/scripts/fields.py" explain FIELD` (add `--schema zoning|building|address|enhanced_ownership|all` for addons; data files [parcel](references/fields.json), [zoning](references/zoning_fields.json), [building](references/building_fields.json), [address](references/address_fields.json), [ownership](references/enhanced_ownership_fields.json): don't open them). Call `/schemas/*` only for missing fields.
 - Zoning, enhanced ownership, matched buildings or addresses: [premium datasets](references/premium.md).
 - Offline validation/saving: `python3 "<skill>/scripts/workflow.py" validate` or `save` ([batch and resume](references/batch.md)).
 - Missing or mismatched live schema: [raw tool schemas](references/tools.json) and

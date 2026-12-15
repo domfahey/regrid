@@ -1,6 +1,6 @@
 # Parcel Schema Guidance
 
-Reviewed October 27, 2026 against the [schema landing page](https://support.regrid.com/docs/regrid-parcel-schemas) and its category references. This supplements the supplied July 9 table with interpretation and metadata; it does not establish live API compatibility or account entitlement.
+Reviewed December 14, 2026 against the [schema landing page](https://support.regrid.com/docs/regrid-parcel-schemas), all 15 category references, and the [query guide](https://support.regrid.com/docs/filter-parcels-query-by-field) (initial review October 27, 2026). This supplements the supplied July 9 table with interpretation and metadata; it does not establish live API compatibility or account entitlement.
 
 ## Inventory and Scope
 
@@ -51,9 +51,11 @@ The [landing page](https://support.regrid.com/docs/regrid-parcel-schemas) define
 | Interpret demographic growth | Metrics describe the Census blockgroup, not the individual parcel. Growth values are already percentages: `0.15` means 0.15%, not 15%. [Socioeconomics & Markets](https://support.regrid.com/docs/socioeconomics-markets) |
 | Check freshness | `ll_last_refresh` is the last date Regrid refreshed that parcel record (per-parcel; county-wide pull dates come from `/verse` / `regrid freshness`); `ll_updated_at` changes for any row edit. Neither proves every attribute was newly observed. [Source & Lineage](https://support.regrid.com/docs/source-lineage) |
 
-## Query and Coverage Follow-ups
+## Query, Addon Snapshots, and Coverage Follow-ups
 
-The [query guide](https://support.regrid.com/docs/filter-parcels-query-by-field) and category pages overlap but are not perfectly consistent. For example, the [building page](https://support.regrid.com/docs/buildings-structures) explicitly marks `struct` queryable, although it is absent from the guide's main field table; the guide includes a boolean example and restricts boolean-like fields to `eq`, `ne`, and `isnull`. Keep an explicit validation escape hatch for upstream additions and document evidence-based exceptions.
+The [query guide](https://support.regrid.com/docs/filter-parcels-query-by-field) and category pages overlap but are not perfectly consistent. For example, the [building page](https://support.regrid.com/docs/buildings-structures) explicitly marks `struct` queryable, although it is absent from the guide's main field table; the guide includes a boolean example and restricts boolean-like fields to `eq`, `ne`, and `isnull`. Conversely, the guide lists `census_school_district`, whereas the [related geographies page](https://support.regrid.com/docs/related-geographies) marks the three split columns (`census_elementary_school_district`, `census_secondary_school_district`, `census_unified_school_district`) non-queryable (`—`); those three columns remain `queryable: null` (unknown) in `src/regrid/data/parcel_fields.json` rather than guessing. Keep an explicit validation escape hatch (`--allow-unknown-fields`) for upstream additions and document evidence-based exceptions.
+
+Public US addon schema snapshots (`src/regrid/data/{zoning,building,address,enhanced_ownership}_fields.json`, observed `2026-12-14` from `/schemas/*`: 26 zoning, 19 building, 37 address, and 60 enhanced ownership fields) are bundled alongside `parcel_fields.json` for offline lookup via `regrid.catalog.load_addon_catalog`, `regrid fields --schema ...`, and `scripts/fields.py --schema ...`. Addon snapshots retain only the attributes returned by `/schemas/*` (`name`, `datatype`, `description`).
 
 A future coverage helper should request one state or county, locate columns by header name, retain the retrieval date, and distinguish zero fill from missing coverage. Avoid fetching the entire spreadsheet by default. This is a separate enhancement from parcel retrieval; the published fill rate does not establish the accuracy or availability of a particular parcel value. [Coverage access instructions](https://support.regrid.com/docs/regrid-parcel-schemas)
 

@@ -1,0 +1,193 @@
+{
+  "schema": "address",
+  "observed_date": "2026-12-14",
+  "country": "us",
+  "source": "Public Regrid API GET https://app.regrid.com/api/v2/schemas/address snapshot on 2026-12-14",
+  "fields": [
+    {
+      "name": "a_address",
+      "datatype": "text",
+      "description": "Address line 1 including secondary"
+    },
+    {
+      "name": "a_carte",
+      "datatype": "text",
+      "description": "Postal Carrier Route"
+    },
+    {
+      "name": "a_census_blockgroup",
+      "datatype": "text",
+      "description": "Census Blockgroup"
+    },
+    {
+      "name": "a_county",
+      "datatype": "text",
+      "description": "County Name"
+    },
+    {
+      "name": "a_crtype",
+      "datatype": "text",
+      "description": "Postal Carrier Route Type"
+    },
+    {
+      "name": "a_default_match",
+      "datatype": "text",
+      "description": "Matched to Default ZIP Code"
+    },
+    {
+      "name": "a_delvseqno",
+      "datatype": "text",
+      "description": "Delivery Sequence Number. Walk sequence number used by USPS carrier"
+    },
+    {
+      "name": "a_dpv_confirm",
+      "datatype": "text",
+      "description": "DPV Confirmation Flag"
+    },
+    {
+      "name": "a_dpv_footnotes",
+      "datatype": "text",
+      "description": "DPV Processing Footnotes"
+    },
+    {
+      "name": "a_dpv_type",
+      "datatype": "text",
+      "description": "Multifamily Indicator. Type of delivery (P = POB; S = single family; H = multifamily)."
+    },
+    {
+      "name": "a_error_code",
+      "datatype": "text",
+      "description": "DPV Error Codes"
+    },
+    {
+      "name": "a_geocodetype",
+      "datatype": "text",
+      "description": "Geocode Type"
+    },
+    {
+      "name": "a_geoid",
+      "datatype": "text",
+      "description": "Census County FIPS code"
+    },
+    {
+      "name": "a_id",
+      "datatype": "text",
+      "description": "Ageon Address ID"
+    },
+    {
+      "name": "a_lacsflag",
+      "datatype": "text",
+      "description": "LACS System Flag"
+    },
+    {
+      "name": "a_lat",
+      "datatype": "text",
+      "description": "Latitude"
+    },
+    {
+      "name": "a_lon",
+      "datatype": "text",
+      "description": "Longitude"
+    },
+    {
+      "name": "a_moddate",
+      "datatype": "text",
+      "description": "Last Modified Date"
+    },
+    {
+      "name": "a_nostats",
+      "datatype": "text",
+      "description": "USPS No Delivery Flag"
+    },
+    {
+      "name": "a_resbus",
+      "datatype": "text",
+      "description": "Use Indicator"
+    },
+    {
+      "name": "a_saddno",
+      "datatype": "text",
+      "description": "House Number"
+    },
+    {
+      "name": "a_saddpref",
+      "datatype": "text",
+      "description": "Street Predictional"
+    },
+    {
+      "name": "a_saddstr",
+      "datatype": "text",
+      "description": "Street Name"
+    },
+    {
+      "name": "a_saddstsuf",
+      "datatype": "text",
+      "description": "Street Post Directional"
+    },
+    {
+      "name": "a_saddsttyp",
+      "datatype": "text",
+      "description": "Street Suffix"
+    },
+    {
+      "name": "a_scity",
+      "datatype": "text",
+      "description": "City"
+    },
+    {
+      "name": "a_state2",
+      "datatype": "text",
+      "description": "State"
+    },
+    {
+      "name": "a_sunit",
+      "datatype": "text",
+      "description": "Secondary Description"
+    },
+    {
+      "name": "a_szip",
+      "datatype": "text",
+      "description": "ZIP Code Plus 4"
+    },
+    {
+      "name": "a_szip5",
+      "datatype": "text",
+      "description": "Postal ZIP Code"
+    },
+    {
+      "name": "a_usps_elotseq",
+      "datatype": "text",
+      "description": "USPS Enhanced Line of Travel"
+    },
+    {
+      "name": "a_usps_elotsort",
+      "datatype": "text",
+      "description": "USPS Enhanced Line of Travel Sort"
+    },
+    {
+      "name": "a_usps_vacancy",
+      "datatype": "text",
+      "description": "USPS Vacancy Flag"
+    },
+    {
+      "name": "ll_uuid",
+      "datatype": "text",
+      "description": "Regrid Parcel UUID"
+    },
+    {
+      "name": "a_dp_digits",
+      "datatype": "text",
+      "description": "USPS Delivery Point Barcode digits 10 and 11 (address)"
+    },
+    {
+      "name": "a_dp_check",
+      "datatype": "text",
+      "description": "USPS Delivery Point Barcode digit 12 (check digit)"
+    },
+    {
+      "name": "regrid_address_uuid",
+      "datatype": "text",
+      "description": "Regrid Address UUID"
+    }
+  ]
+}

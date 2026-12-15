@@ -93,8 +93,9 @@ the provider exceeds that page's limit, numeric IDs fail to ascend past the curs
 cannot advance when another page is needed. Record the actual returned counts in the
 [workflow ledger](batch.md#cli-and-suggestion-requests).
 
-Schemas: use `python3 "<skill>/scripts/fields.py" explain FIELD` first (offline). Call
-`/schemas/*` only when `fields.py` lacks the field, one request each, reserved as a diagnostic.
+Schemas: use `python3 "<skill>/scripts/fields.py" explain FIELD` first (offline; pass
+`--schema zoning|building|address|enhanced_ownership|all` for addon fields). Call `/schemas/*`
+only when `fields.py` lacks the field, one request each, reserved as a diagnostic.
 
 Detailed usage: `/usage/detailed` only for "how many lookups are left" questions;
 never per-token breakdowns (they can expose token fragments). `/usage` serves setup checks.
@@ -119,9 +120,9 @@ Never call `/report` (a POST that files a data issue), `/client_token/typeahead`
 
 **Field filter (`/parcels/query`).** Send 1-4 filters as `fields[<field>][<op>]`, e.g.
 `fields[owner][ilike]=smith` or `fields[geoid][eq]=48113`. Find queryable fields offline first:
-`python3 "<skill>/scripts/fields.py" search TEXT` / `explain FIELD` (it lists fields; it does
-not say which are queryable). Queryability comes from `regrid query --validate-fields`, which
-checks the SDK catalog, including operators:
+`python3 "<skill>/scripts/fields.py" search TEXT` / `explain FIELD` (reports `queryable`,
+`standardized`, and `preferred_alternatives` where populated). Full operator and operand
+validation comes from `regrid query --validate-fields`, which checks the SDK catalog:
 text fields take `eq`, `ne`, `isnull`, `in`, `nin`, `ilike`; numeric and date fields
 take `eq`, `ne`, `isnull`, `in`, `nin`, `between` (two values, e.g. `[2000,2999]`),
 `gt`, `gte`, `lt`, `lte`, `order` (`ASC` or `DESC`, not with paging);

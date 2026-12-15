@@ -23,6 +23,8 @@ OWNER = {
     "tier": "standard",
     "category": "Ownership",
     "description": "Owner name",
+    "queryable": True,
+    "standardized": "some",
 }
 # Derived from the catalog file with the documented rule (name, description or category contains
 # the term, case-insensitive), so catalog refreshes do not require editing a literal list.
@@ -63,48 +65,97 @@ def test_search_matches_description_case_insensitive():
     assert OWNER in fields.search(catalog, "ownership")
 
 
+def _expected_compact(entries: list[dict]) -> list[dict]:
+    out = []
+    for entry in sorted(entries, key=lambda item: item["name"]):
+        compact = {key: entry.get(key) for key in fields.BASE_KEYS}
+        for key in fields.OPTIONAL_KEYS:
+            value = entry.get(key)
+            if value is not None and value != []:
+                compact[key] = value
+        out.append(compact)
+    return out
+
+
 def test_compact_and_full_catalogs_agree():
     source = ROOT / "src/regrid/data/parcel_fields.json"
     assert fields.DEFAULT_CATALOG == source
-    entries = json.loads(source.read_text(encoding="utf-8"))["fields"]
-    expected = [
-        {key: entry[key] for key in ("name", "datatype", "tier", "category", "description")}
-        for entry in sorted(entries, key=lambda entry: entry["name"])
-    ]
-    assert fields.load_catalog(SKILL_FIELDS) == expected
-    assert fields.load_catalog(fields.DEFAULT_CATALOG) == expected
+    for schema_name in fields.SCHEMAS:
+        sdk_path = ROOT / "src/regrid/data" / fields.DATA_FILES[schema_name]
+        skill_path = SKILL / "references" / fields.REF_FILES[schema_name]
+        entries = json.loads(sdk_path.read_text(encoding="utf-8"))["fields"]
+        expected = _expected_compact(entries)
+        assert fields.load_catalog(skill_path) == expected, schema_name
+        assert fields.load_catalog(sdk_path) == expected, schema_name
+
+
+def test_optional_keys_and_legacy_catalog_compatibility(tmp_path):
+    catalog = fields.load_catalog(SKILL_FIELDS)
+    explained = fields.explain(catalog, ["ogc_fid", "census_unified_school_district"])["found"]
+    ogc_fid, school = explained
+    assert ogc_fid["queryable"] is False
+    assert ogc_fid["standardized"] == "yes"
+    assert ogc_fid["preferred_alternatives"] == ["ll_uuid"]
+    assert "queryable" not in school
+    assert school["standardized"] == "yes"
+    assert "preferred_alternatives" not in school
+
+    legacy = tmp_path / "legacy.json"
+    legacy_entry = {
+        "name": "owner",
+        "datatype": "text",
+        "tier": "standard",
+        "category": "Ownership",
+        "description": "Legacy owner record",
+    }
+    legacy.write_text(json.dumps({"fields": [legacy_entry]}), encoding="utf-8")
+    assert fields.load_catalog(legacy) == [legacy_entry]
 
 
 def test_skill_catalog_is_current():
     assert generator.main(["--check"]) == 0
 
 
+def _copy_all_data_catalogs(tmp_path: Path) -> None:
+    data_dir = tmp_path / "src/regrid/data"
+    data_dir.mkdir(parents=True)
+    for source_rel, _ in generator.CATALOGS:
+        (tmp_path / source_rel).write_bytes((ROOT / source_rel).read_bytes())
+
+
 def test_generator_detects_stale_and_writes(tmp_path, capsys):
-    (tmp_path / "src/regrid/data").mkdir(parents=True)
-    source = ROOT / "src/regrid/data/parcel_fields.json"
-    (tmp_path / "src/regrid/data/parcel_fields.json").write_bytes(source.read_bytes())
-    target = tmp_path / generator.TARGET
+    _copy_all_data_catalogs(tmp_path)
     assert generator.main(["--check"], root=tmp_path) == 1
-    assert (
-        "fields.json is stale; run python scripts/generate_skill_fields.py"
-        in capsys.readouterr().out
-    )
+    out = capsys.readouterr().out
+    assert "fields.json" in out and "zoning_fields.json" in out and "are stale" in out
     assert generator.main([], root=tmp_path) == 0
-    assert target.read_bytes() == SKILL_FIELDS.read_bytes()
+    for _, target_rel in generator.CATALOGS:
+        assert (tmp_path / target_rel).read_bytes() == (ROOT / target_rel).read_bytes()
     assert generator.main(["--check"], root=tmp_path) == 0
 
 
+def test_generator_aborts_before_writing_if_any_source_is_missing(tmp_path):
+    _copy_all_data_catalogs(tmp_path)
+    (tmp_path / "src/regrid/data/zoning_fields.json").unlink()
+    with pytest.raises(FileNotFoundError):
+        generator.main([], root=tmp_path)
+    assert not (tmp_path / generator.TARGET).exists()
+
+
 def test_generator_writes_lf_and_check_rejects_crlf(tmp_path, capsys):
-    (tmp_path / "src/regrid/data").mkdir(parents=True)
-    source = ROOT / "src/regrid/data/parcel_fields.json"
-    (tmp_path / "src/regrid/data/parcel_fields.json").write_bytes(source.read_bytes())
-    target = tmp_path / generator.TARGET
+    _copy_all_data_catalogs(tmp_path)
     assert generator.main([], root=tmp_path) == 0
-    lf_bytes = target.read_bytes()
-    assert b"\r\n" not in lf_bytes
-    target.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
-    assert generator.main(["--check"], root=tmp_path) == 1
-    assert "stale" in capsys.readouterr().out
+    for _, target_rel in generator.CATALOGS:
+        target = tmp_path / target_rel
+        lf_bytes = target.read_bytes()
+        assert b"\r\n" not in lf_bytes
+    for stale_rel in (generator.TARGET, generator.CATALOGS[1][1]):
+        target = tmp_path / stale_rel
+        lf_bytes = target.read_bytes()
+        target.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+        assert generator.main(["--check"], root=tmp_path) == 1
+        assert stale_rel.name in capsys.readouterr().out
+        target.write_bytes(lf_bytes)
 
 
 def test_load_catalog_rejects_bad_documents(tmp_path):
@@ -175,6 +226,187 @@ def test_fields_helper_runs_from_extracted_archive(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"found": [OWNER], "unknown": []}
+    for schema_name, field_name in (
+        ("zoning", "max_far"),
+        ("building", "ed_max_height"),
+        ("address", "regrid_address_uuid"),
+        ("enhanced_ownership", "eo_deedowner"),
+    ):
+        addon = subprocess.run(
+            [sys.executable, "-I", str(helper), "--schema", schema_name, "explain", field_name],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+        )
+        assert addon.returncode == 0, addon.stderr
+        assert [f["name"] for f in json.loads(addon.stdout)["found"]] == [field_name]
+    combined = subprocess.run(
+        [sys.executable, "-I", str(helper), "--schema", "all", "explain", "ll_uuid"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert combined.returncode == 0, combined.stderr
+    assert [f["schema"] for f in json.loads(combined.stdout)["found"]] == [
+        "address",
+        "enhanced_ownership",
+        "parcel",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("schema_name", "field_name", "search_term", "expected_count"),
+    [
+        ("zoning", "max_far", "setback", 26),
+        ("building", "ed_max_height", "elevation", 19),
+        ("address", "regrid_address_uuid", "usps", 37),
+        ("enhanced_ownership", "eo_deedowner", "deed", 60),
+    ],
+)
+def test_main_addon_schemas_before_and_after_subcommand(
+    capsys, schema_name, field_name, search_term, expected_count
+):
+    assert len(fields.load_schema(schema_name)) == expected_count
+    assert fields.main(["--schema", schema_name, "explain", field_name]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert [f["name"] for f in first["found"]] == [field_name]
+    assert "schema" not in first["found"][0]
+
+    assert fields.main(["explain", field_name, "--schema", schema_name]) == 0
+    assert json.loads(capsys.readouterr().out) == first
+
+    assert fields.main(["--schema", schema_name, "search", search_term]) == 0
+    hits = json.loads(capsys.readouterr().out)["matches"]
+    assert hits and all("schema" not in h for h in hits)
+    assert fields.main(["search", search_term, "--schema", schema_name]) == 0
+    assert json.loads(capsys.readouterr().out)["matches"] == hits
+
+
+def test_main_schema_all_tags_entries_and_retains_overlapping_names(capsys):
+    combined = fields.load_schema("all")
+    assert len(combined) == 169 + 26 + 19 + 37 + 60
+    assert (
+        fields.main(["--schema", "all", "explain", "ll_uuid", "max_far", "ll_uuid", "notafield"])
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["unknown"] == ["notafield"]
+    assert [(f["name"], f["schema"]) for f in payload["found"]] == [
+        ("ll_uuid", "address"),
+        ("ll_uuid", "enhanced_ownership"),
+        ("ll_uuid", "parcel"),
+        ("max_far", "zoning"),
+        ("ll_uuid", "address"),
+        ("ll_uuid", "enhanced_ownership"),
+        ("ll_uuid", "parcel"),
+    ]
+    assert fields.main(["search", "zoning_code_link", "--schema", "all"]) == 0
+    matches = json.loads(capsys.readouterr().out)["matches"]
+    assert [(m["name"], m["schema"]) for m in matches] == [
+        ("zoning_code_link", "parcel"),
+        ("zoning_code_link", "zoning"),
+    ]
+
+
+def test_schema_errors_and_catalog_conflict(tmp_path, capsys):
+    for bad_schema in ("bogus", ["parcel"]):
+        with pytest.raises(ValueError, match="Unknown schema"):
+            fields.default_catalog(schema=bad_schema)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="Unknown schema"):
+            fields.load_schema(bad_schema)  # type: ignore[arg-type]
+    for argv in (
+        ["--schema", "zoning", "explain", "max_far", "--catalog", str(SKILL_FIELDS)],
+        ["--catalog", str(SKILL_FIELDS), "explain", "max_far", "--schema", "zoning"],
+        ["--schema", "parcel", "--catalog", "", "explain", "owner"],
+    ):
+        assert fields.main(argv) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "fields: Cannot combine --catalog with --schema\n"
+    assert fields.main(["--catalog", "", "explain", "owner"]) == 1
+    assert capsys.readouterr().err == "fields: Catalog path cannot be empty\n"
+    assert fields.main(["--catalog", str(SKILL_FIELDS), "explain", "owner"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"found": [OWNER], "unknown": []}
+    with pytest.raises(SystemExit) as exc:
+        fields.main(["--schema", "bogus", "explain", "owner"])
+    assert exc.value.code == 2
+
+    # Per-schema default_catalog/load_schema with explicit `here`
+    here = tmp_path / "pkg" / "offline"
+    here.mkdir(parents=True)
+    data = here.parent / "data"
+    data.mkdir()
+    entry = {"name": "max_far", "datatype": "double precision", "description": "FAR"}
+    (data / "zoning_fields.json").write_text(json.dumps({"fields": [entry]}), encoding="utf-8")
+    assert fields.default_catalog(here, "zoning") == data / "zoning_fields.json"
+    assert fields.load_schema("zoning", here=here) == [
+        {
+            "name": "max_far",
+            "datatype": "double precision",
+            "tier": None,
+            "category": None,
+            "description": "FAR",
+        }
+    ]
+
+
+def test_custom_catalog_optional_keys_and_surrogate_rejection(tmp_path, capsys):
+    custom = tmp_path / "custom.json"
+    custom.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {
+                        "name": "a_field",
+                        "datatype": "text",
+                        "tier": "standard",
+                        "category": "Cat",
+                        "description": "Desc",
+                        "queryable": False,
+                        "standardized": "no",
+                        "preferred_alternatives": [],
+                    },
+                    {
+                        "name": "b_field",
+                        "datatype": "text",
+                        "tier": "standard",
+                        "category": "Cat",
+                        "description": "Desc",
+                        "queryable": None,
+                        "standardized": None,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = fields.load_catalog(custom)
+    assert loaded[0] == {
+        "name": "a_field",
+        "datatype": "text",
+        "tier": "standard",
+        "category": "Cat",
+        "description": "Desc",
+        "queryable": False,
+        "standardized": "no",
+    }
+    assert loaded[1] == {
+        "name": "b_field",
+        "datatype": "text",
+        "tier": "standard",
+        "category": "Cat",
+        "description": "Desc",
+    }
+
+    surrogate = tmp_path / "surrogate.json"
+    surrogate.write_text(
+        '{"fields": [{"name": "bad", "datatype": "text", "description": "\\ud800"}]}',
+        encoding="utf-8",
+    )
+    assert fields.main(["explain", "bad", "--catalog", str(surrogate)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("fields:") and len(captured.err.strip().splitlines()) == 1
 
 
 @pytest.mark.parametrize("name", [["x"], None, "", 5])

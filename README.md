@@ -87,8 +87,8 @@ uv add /absolute/path/to/regrid
 | `uv build` | Build wheel and allowlisted source archives into `dist/` |
 | `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
 | `make sync` (`.venv/bin/python scripts/sync_skill_helpers.py [--check]`) | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
-| `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py [--check]`) | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` (and skill `references/fields.json`) |
-| `.venv/bin/python scripts/generate_skill_fields.py [--check]` | Regenerate the skill's compact `references/fields.json` from the packaged field catalog |
+| `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py [--check]`) | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` and the skill's compact `references/fields.json` + addon `*_fields.json` catalogs |
+| `.venv/bin/python scripts/generate_skill_fields.py [--check]` | Regenerate the skill's compact `references/fields.json` and addon `*_fields.json` catalogs from `src/regrid/data/` |
 | `make eval-validate` (`.venv/bin/python plugins/regrid-research/evals/run.py validate --suite all`) | Validate plugin eval fixtures, schemas, and rubrics |
 
 Coverage includes every SDK and CLI module; XML output is written to ignored `coverage.xml`. E2E tests are separate from `make check`: they require `openssl` and permission to bind a localhost port, generate temporary TLS keys, and verify TLS using a temporary trusted certificate. They do not contact Regrid or incur API charges. Run `make check && make e2e` for the full offline suite. `make live` is a separate, explicitly invoked service check that can incur a parcel charge. Override `PYTHON` if using a virtual environment other than `.venv`.
@@ -115,6 +115,7 @@ Coverage includes every SDK and CLI module; XML output is written to ignored `co
 .venv/bin/regrid point --lat 32.7767 --lon -96.7970 --options '{"return_count":true}'   # count matches before pulling
 .venv/bin/regrid fields search owner          # offline field catalog, no request
 .venv/bin/regrid fields explain usedesc
+.venv/bin/regrid fields --schema zoning explain max_far   # offline addon schema catalog (zoning, building, address, enhanced_ownership, all)
 .venv/bin/regrid freshness --path /us/nj/camden   # county data dates from a cached /verse response (refetched after 30 days; --max-age-days N)
 .venv/bin/regrid export parcel.json --csv parcel.csv --geojson parcel.geojson   # offline export
 ```
@@ -256,10 +257,10 @@ Account tokens are held as `SecretStr` internally. Temporary-token response mode
 
 ## Parcel field catalog
 
-The versioned US catalog contains **169 fields** from the supplied July 9, 2026 schema. It records SQL datatypes, Standard/Premium tiers, documentation links, and known queryability and interpretation metadata. Field definitions are versioned `2026-07-09`; selected live metadata was reviewed on `2026-10-27`. Standardization distinguishes `yes`, `no`, `some`, and `not-applicable`. Unknown metadata is `None`, not a claim that a field is unavailable. Standard fields are also included in Premium. No coverage percentages or entitlements are inferred.
+The versioned US catalog contains **169 fields** from the supplied July 9, 2026 schema, accompanied by four offline US addon schema snapshots (`zoning`: 26 fields, `building`: 19 fields, `address`: 37 fields, `enhanced_ownership`: 60 fields; observed `2026-12-14` from `/schemas/*`). The parcel catalog records SQL datatypes, Standard/Premium tiers, category-specific documentation links, sources, standardization, preferred alternatives, and verified queryability. Field definitions are versioned `2026-07-09`; field metadata was verified across all 15 Regrid category pages and the query guide on `2026-12-14` (leaving `queryable` as `None` on the three `census_*_school_district` fields due to an upstream doc discrepancy). Standardization distinguishes `yes`, `no`, `some`, and `not-applicable`. Unknown metadata is `None`, not a claim that a field is unavailable. Standard fields are also included in Premium. No coverage percentages or entitlements are inferred.
 
 ```python
-from regrid.catalog import CATALOG_VERSION, PARCEL_FIELDS
+from regrid.catalog import CATALOG_VERSION, PARCEL_FIELDS, load_addon_catalog
 from regrid.models import ParcelProperties
 
 properties = ParcelProperties(fields={"parcelnumb": "00123", "ll_gisacre": 2.5})
@@ -268,13 +269,15 @@ fields = properties.typed_fields  # explicit validation, no API call
 if fields is not None:
     print(fields.parcelnumb, fields.ll_gisacre)
 print(PARCEL_FIELDS["ll_gisacre"].coverage_column)  # ll_gisacre_pct
+zoning = load_addon_catalog("zoning")
+print(zoning.observed_date, len(zoning.fields))
 ```
 
 `ParcelFields` is also importable from `regrid.parcel_fields`. Accessing `.typed_fields` validates known US fields strictly and raises sanitized `RegridDecodeError` if they are malformed. Dates use ISO `YYYY-MM-DD`; timestamps require a time zone. Date, timestamp, and UUID strings retain their original spelling; identifiers retain leading zeros. Unknown attributes and missing/null distinctions survive `.to_dict()`. Ordinary typed responses and raw dictionaries remain usable without this additional validation. The US catalog is not a Canadian field schema.
 
 Enable query checks explicitly with `client.query(filters, validate_fields=True)` or CLI `query --validate-fields`. Checks cover catalog queryability, documented operators, operand shapes/types, and incompatible ordering with pagination (`order` filters with `offset_id` paging or `--max-records` are rejected even without `validate_fields=True` / `--validate-fields`). `allow_unknown_fields=True` (CLI `--allow-unknown-fields`) permits fields with unknown queryability, including future additions; it does not bypass checks on known queryable fields or explicitly nonqueryable fields. Existing queries retain their prior behavior by default, including the four-field maximum. Catalog flags are local and never sent to Regrid.
 
-The catalog is packaged with the library, so imports and validation never fetch metadata. After editing `src/regrid/data/parcel_fields.json`, run `.venv/bin/python scripts/generate_parcel_fields.py`; `--check` verifies reproducibility and is exercised by the test suite. See [field interpretation and follow-ups](docs/parcel-schema-guidance.md) for standardized alternatives, area/value distinctions, and coverage-report guidance.
+The catalogs are packaged with the library, so imports and validation never fetch metadata. After editing `src/regrid/data/*_fields.json`, run `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py` and `.venv/bin/python scripts/generate_skill_fields.py`); `--check` verifies reproducibility and is exercised by the test suite. See [field interpretation and follow-ups](docs/parcel-schema-guidance.md) for standardized alternatives, area/value distinctions, and coverage-report guidance.
 
 ## Methods
 

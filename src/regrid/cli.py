@@ -109,10 +109,24 @@ def _run_export(args: dict[str, Any]) -> None:
     print(_dumps_indented(summary))
 
 
-def _run_fields(args: dict[str, Any]) -> None:
-    resource = files("regrid").joinpath("data/parcel_fields.json")
+def _load_packaged_schema(schema: str) -> list[dict[str, Any]]:
+    if schema == "all":
+        combined: list[dict[str, Any]] = []
+        for name in parcel_fields.SCHEMAS:
+            resource = files("regrid").joinpath(f"data/{parcel_fields.DATA_FILES[name]}")
+            with as_file(resource) as catalog_path:
+                combined.extend(parcel_fields.load_catalog(catalog_path, schema_tag=name))
+        return sorted(
+            combined,
+            key=lambda entry: (str(entry["name"]), str(entry.get("schema") or "")),
+        )
+    resource = files("regrid").joinpath(f"data/{parcel_fields.DATA_FILES[schema]}")
     with as_file(resource) as catalog_path:
-        catalog = parcel_fields.load_catalog(catalog_path)
+        return parcel_fields.load_catalog(catalog_path)
+
+
+def _run_fields(args: dict[str, Any]) -> None:
+    catalog = _load_packaged_schema(args["schema"])
     if args["action"] == "explain":
         result: dict[str, Any] = parcel_fields.explain(catalog, args["names"])
     else:
@@ -457,14 +471,34 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--replace", action="store_true", help="Overwrite existing outputs")
     field_catalog = commands.add_parser(
         "fields",
-        help="Explain or search US parcel field definitions (offline, no API call)",
-        description="Explain or search the packaged parcel field catalog without any API call.",
+        help="Explain or search US parcel and addon field definitions (offline, no API call)",
+        description=(
+            "Explain or search the packaged US parcel and addon field catalogs without any API call."
+        ),
+    )
+    field_catalog.add_argument(
+        "--schema",
+        choices=parcel_fields.SCHEMA_CHOICES,
+        default="parcel",
+        help="Bundled field schema to inspect (default: parcel)",
     )
     field_actions = field_catalog.add_subparsers(dest="action", required=True)
     field_explain = field_actions.add_parser("explain", help="Show definitions of named fields")
+    field_explain.add_argument(
+        "--schema",
+        choices=parcel_fields.SCHEMA_CHOICES,
+        default=argparse.SUPPRESS,
+        help="Bundled field schema to inspect (default: parcel)",
+    )
     field_explain.add_argument("names", nargs="+", metavar="NAME")
     field_search = field_actions.add_parser(
         "search", help="Find fields by name, description or category"
+    )
+    field_search.add_argument(
+        "--schema",
+        choices=parcel_fields.SCHEMA_CHOICES,
+        default=argparse.SUPPRESS,
+        help="Bundled field schema to inspect (default: parcel)",
     )
     field_search.add_argument("term")
     freshness = commands.add_parser(

@@ -46,7 +46,7 @@ and premium flags are not defaulted to false; pass
 unless the user requested them. This applies to `parcel` and `parcel-path` too, which
 accept those flags but not `limit`.
 
-Offline, no request: `regrid fields explain|search` (subcommands `explain`, `search`), `regrid map`, `regrid export`.
+Offline, no request: `regrid fields [--schema parcel|zoning|building|address|enhanced_ownership|all] explain|search` (subcommands `explain`, `search` also accept `--schema`), `regrid map`, `regrid export`.
 Also: `regrid address-map ADDRESS OUT.html [--neighbours]` (one lookup, plus one
 neighbours request when asked). Never run `report` or `client-token-typeahead`.
 
@@ -117,6 +117,10 @@ Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `que
   `address-map ... --replace` allows overwriting the output.
 - `map RESPONSE OUT.html` options: `map --feature N`, `map --all-candidates`,
   `map --retrieved-at ISO`, `map --neighbours FILE`, `map --replace`; see [map](map.md).
+- `fields [--schema parcel|zoning|building|address|enhanced_ownership|all] explain NAME...` and
+  `fields [--schema ...] search TERM`: offline US parcel and addon catalogs (default `parcel`;
+  `all` tags each entry with its `schema`). Parcel entries include `queryable`, `standardized`,
+  and `preferred_alternatives` where populated.
 - `tilejson [--format mvt|png]`, `tile Z X Y --output FILE [--format mvt|png] [--retina] [--replace]`,
   `grid Z X Y [--metadata RASTER_TILEJSON]`. `--retina` gives `@2x` raster tiles and requires `--format png`.
 - Never run: `report` (`--comment`, `--path`, `--ll-uuid`, `--details`, `--details-text`)

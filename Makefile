@@ -18,7 +18,7 @@ help:
 	@echo "doctor        Check local .env and token configuration without API calls"
 	@echo "check         Run lint, format-check, typecheck, and test"
 	@echo "sync          Copy src/regrid/offline/*.py helpers into the skill scripts"
-	@echo "generate      Regenerate parcel_fields.py and skill references/fields.json"
+	@echo "generate      Regenerate parcel_fields.py and skill references field catalogs"
 	@echo "plugin-build  Build Cowork, Claude Code, and standalone skill ZIPs into dist/"
 	@echo "eval-validate Validate plugin eval fixtures, schemas, and rubrics"
 
