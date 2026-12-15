@@ -153,8 +153,20 @@ def test_workflow_helper_is_shared_but_scratch_scripts_are_excluded(source, tmp_
 
 def test_archives_preserve_canonical_plugin_and_skill_files(packaged_archives):
     cowork, code, standalone = packaged_archives
-    for path in (".claude-plugin/plugin.json", "README.md", "skills/setup/SKILL.md"):
+    for path in (
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/icon.png",
+        "README.md",
+        "skills/setup/SKILL.md",
+    ):
         assert code[path] == cowork[path] == (PLUGIN / path).read_bytes()
+    assert ".claude-plugin/icon.png" not in standalone
+    icon_bytes = (PLUGIN / ".claude-plugin/icon.png").read_bytes()
+    assert icon_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    width = int.from_bytes(icon_bytes[16:20], "big")
+    height = int.from_bytes(icon_bytes[20:24], "big")
+    assert width == height and 512 <= width <= 2048
+    assert len(icon_bytes) < 2 * 1024 * 1024
 
     skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
     references = set(re.findall(r"\]\((references/[\w.-]+\.(?:md|json))\)", skill))
@@ -193,8 +205,8 @@ def test_query_endpoint_notes_required_filter():
 
 def test_command_ships_in_plugin_archives_only(packaged_archives):
     cowork, code, standalone = packaged_archives
-    command = "commands/address-map.md"
-    assert code[command] == cowork[command] == (PLUGIN / command).read_bytes()
+    for command in ("commands/address-map.md", "commands/owner-portfolio.md"):
+        assert code[command] == cowork[command] == (PLUGIN / command).read_bytes()
     assert not any(name.startswith("commands/") for name in standalone)
 
 
@@ -206,6 +218,29 @@ def test_command_is_bounded_and_links_map_guide():
     assert "limit=1" in text and "US" in text
     assert "map the single returned parcel" in text and "token" in text
     assert "--all-candidates" not in text
+
+
+def test_owner_portfolio_command_is_bounded_and_scoped():
+    text = (PLUGIN / "commands/owner-portfolio.md").read_text(encoding="utf-8")
+    assert text.startswith("---\n") and "argument-hint:" in text
+    assert "US" in text
+    assert "fields[owner][ilike]" in text
+    assert "return_count" in text
+    assert "return_parcels=true" in text
+    assert "offset_id=0" in text
+    assert "authorized_retry=True" in text
+    assert "return_geometry=false" in text
+    assert "return_stacked=false" in text
+    assert "--max-records" in text
+    assert "FeatureCollection" in text
+    assert "beneficial" in text
+    assert "ilike" in text and "substring" in text.lower()
+    assert 'map.py" export' in text
+    assert "<skill>/references/batch.md" in text
+    assert "<skill>/references/mcp-tools.md" in text
+    assert "<skill>/references/map.md" in text
+    assert "<skill>/references/cli.md" in text
+    assert "token" in text
 
 
 def test_host_results_never_claim_unrun_checks():
@@ -576,13 +611,22 @@ def test_one_script_path_convention():
 
 
 def test_command_uses_skill_prefixed_paths_and_states_hosts():
-    text = (PLUGIN / "commands/address-map.md").read_text(encoding="utf-8")
-    assert "`${CLAUDE_PLUGIN_ROOT}/skills/property-research`" in text
-    # Quotes belong at the call site only; a quoted definition would nest quotes there.
-    assert '"${CLAUDE_PLUGIN_ROOT}' not in text
-    assert "elsewhere it is the property-research skill folder" in " ".join(text.split())
-    assert 'python3 "<skill>/scripts/map.py" render' in text
-    assert not re.search(r"(?<!<skill>/)(?<![\w/.-])(scripts|references)/", text)
+    command_files = sorted((PLUGIN / "commands").glob("*.md"))
+    assert {path.name for path in command_files} == {"address-map.md", "owner-portfolio.md"}
+    expected_script_calls = {
+        "address-map.md": 'python3 "<skill>/scripts/map.py" render',
+        "owner-portfolio.md": 'python3 "<skill>/scripts/map.py" export',
+    }
+    for path in command_files:
+        text = path.read_text(encoding="utf-8")
+        assert "`${CLAUDE_PLUGIN_ROOT}/skills/property-research`" in text, path.name
+        # Quotes belong at the call site only; a quoted definition would nest quotes there.
+        assert '"${CLAUDE_PLUGIN_ROOT}' not in text, path.name
+        assert "elsewhere it is the property-research skill folder" in " ".join(text.split()), (
+            path.name
+        )
+        assert expected_script_calls[path.name] in text, path.name
+        assert not re.search(r"(?<!<skill>/)(?<![\w/.-])(scripts|references)/", text), path.name
     assert "Claude Code and Cowork only" in (SKILL_ROOT / "references/map.md").read_text(
         encoding="utf-8"
     )

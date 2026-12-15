@@ -18,10 +18,13 @@ its references. Setup is separate from research; choose only one connection.
 | `regrid-research-claude-code-0.9.11.zip` | Claude Code plugin with a native HTTP MCP server and environment placeholder |
 | `regrid-property-research-skill-0.9.11.zip` | Standalone research skill for an already configured Regrid connector |
 
-The two plugin packages also ship the `/regrid-research:address-map <US street
-address>` command: one address request (plus one optional neighbours request), the
-saved response rendered as a satellite map and summarised. The standalone skill
-archive has no commands.
+The two plugin packages built from this source tree also ship the
+`/regrid-research:address-map <US street address>` command (one address request plus
+one optional neighbours request, rendered as a satellite map and summarised) and, on
+unreleased `main` ahead of the next plugin release, `/regrid-research:owner-portfolio
+<owner name> in </us/st/county or GeoJSON scope>` (one count check, a user-approved
+record budget, bounded paging, and offline CSV export). The standalone skill archive
+has no commands.
 
 The two plugin packages have the same plugin name and skills; install one variant
 per host rather than enabling both. Earlier archive versions are superseded.
@@ -149,8 +152,9 @@ endpoints) and [`cli.md`](skills/property-research/references/cli.md) (CLI comma
 check them when this table and a reference differ.
 
 The plugin has two skills, `property-research` and `setup`, plus the
-`/regrid-research:address-map` command (Claude Code and Cowork archives only; the
-standalone skill archive has no commands), which drives `property-research`.
+`/regrid-research:address-map` and `/regrid-research:owner-portfolio` commands
+(Claude Code and Cowork archives only; the standalone skill archive has no commands),
+which drive `property-research`.
 
 **MCP tools.** Only `execute-request` makes API calls; the other six use no request
 allowance. `setup` inspects tool schemas, may make one documentation discovery call,
@@ -254,7 +258,8 @@ Build all three artifacts from the repository root:
 claude plugin validate ./plugins/regrid-research --strict
 ```
 
-The builder uses a file allowlist: the manifest, MCP config, README, `PRIVACY.md`, `LICENSE`,
+The builder uses a file allowlist: the manifest, plugin icon (`.claude-plugin/icon.png`),
+MCP config, README, `PRIVACY.md`, `LICENSE`,
 both skills' `SKILL.md`, their references (`*.md`, `*.json`), the bundled helpers
 `workflow.py`, `map.py`, `fields.py` and `freshness.py` under
 `property-research/scripts/`, and `commands/*.md` (Claude Code and Cowork archives

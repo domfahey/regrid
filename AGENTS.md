@@ -19,6 +19,7 @@ Processing API support unless the user explicitly asks.
 - `make typecheck`: run mypy on `src/`, `scripts/`, `plugins/regrid-research/evals/`, and `plugins/regrid-research/skills/property-research/scripts/`.
 - `make check`: run lint, formatting checks, type checking, and coverage-gated mocked tests.
 - `make e2e`: run CLI subprocess and local HTTPS tests; requires OpenSSL and localhost socket access.
+- `make browser-qa`: run opt-in Playwright headless-browser QA tests (`tests/test_map_browser.py`, `@pytest.mark.browser`, excluded from `make check` and non-e2e CI; requires optional `browser` dependency group and Chromium/Chrome; offline route-intercepted by default using `tests/fixtures/leaflet-1.9.4/`, or run `.venv/bin/python -m pytest -m browser --live-cdn`).
 - `uv build`: produce wheel and allowlisted source archives (`[tool.hatch.build.targets.sdist]` `only-include` in `pyproject.toml`, enforced by `tests/test_claude_plugins.py`).
 - `.venv/bin/regrid --help`: inspect CLI commands without calling Regrid.
 - `make sync` / `.venv/bin/python scripts/sync_skill_helpers.py [--check]`: copy `src/regrid/offline/*.py` into the skill's `scripts/`. Edit only the `src/regrid/offline/` source, never the skill copy; a test fails on drift.

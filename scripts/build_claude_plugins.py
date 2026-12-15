@@ -12,7 +12,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE = REPO_ROOT / "plugins" / "regrid-research"
 MCP_URL = "https://support.regrid.com/mcp"
 SKILLS = ("property-research", "setup")
-BASE_FILES = (".claude-plugin/plugin.json", ".mcp.json", "README.md", "PRIVACY.md")
+BASE_FILES = (
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/icon.png",
+    ".mcp.json",
+    "README.md",
+    "PRIVACY.md",
+)
 LICENSE_FILE = "LICENSE"  # read from the plugin source directory
 TOKEN_PATTERN = re.compile(rb"(?<![A-Za-z0-9_])rg_[A-Za-z0-9_-]{8,}")
 PRIVATE_KEY_PATTERN = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")

@@ -3,7 +3,7 @@ UV ?= uv
 PYTHON ?= .venv/bin/python
 ENV_FILE = $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint format format-check type typecheck test e2e live live-full doctor check sync generate plugin-build eval-validate
+.PHONY: help install lint format format-check type typecheck test e2e browser-qa live live-full doctor check sync generate plugin-build eval-validate
 
 help:
 	@echo "install       Install SDK, CLI, and development dependencies"
@@ -13,6 +13,7 @@ help:
 	@echo "typecheck     Check types across SDK, CLI, scripts, evals, and skill helpers (alias: type)"
 	@echo "test          Run mocked tests with a 95% overall and per-module line/branch coverage gate"
 	@echo "e2e           Run local HTTPS and CLI subprocess tests"
+	@echo "browser-qa    Run opt-in Playwright headless-browser QA tests for rendered HTML maps"
 	@echo "live          Explicit live Regrid smoke test (may incur one parcel charge)"
 	@echo "live-full     Explicit live check of every read-only endpoint (about 26 requests; may incur charges)"
 	@echo "doctor        Check local .env and token configuration without API calls"
@@ -41,11 +42,14 @@ typecheck:
 
 test:
 	$(PYTHON) -m coverage erase
-	$(PYTHON) -m pytest -m "not e2e" --cov=regrid --cov-branch --cov-report=term-missing --cov-report=xml
+	$(PYTHON) -m pytest -m "not e2e and not browser" --cov=regrid --cov-branch --cov-report=term-missing --cov-report=xml
 	$(PYTHON) scripts/check_module_coverage.py --source-dir src/regrid
 
 e2e:
 	$(PYTHON) -m pytest -m e2e
+
+browser-qa:
+	$(PYTHON) -m pytest -m browser
 
 live:
 	@$(UV) run --no-cache --no-sync $(ENV_FILE) $(PYTHON) -m regrid.live 2>/dev/null || { echo "Live check failed; check configuration with make doctor"; exit 1; }

@@ -4,7 +4,7 @@
 |---|---|
 | **Proposal ID** | 020 |
 | **Plan** | `plans/020-spike-headless-map-qa-and-p2-commands.md` |
-| **Status** | Draft (Phase A Spike / Decision Brief) |
+| **Status** | Implemented (2026-12-15: Decision 1 Approved, Decision 2 Built, Decision 3 Option C Deferred) |
 | **Scope** | `todos.md` P1 #1 (synthetic plain-browser map QA), P2 #3 (`owner-portfolio`), P2 #5 (`county-freshness`) |
 
 ---
@@ -13,9 +13,9 @@
 
 | Decision | Question | Recommendation | Maintainer Choice |
 |---|---|---|---|
-| **1. Headless Map QA** | Approve opt-in Playwright/Chromium harness (`@pytest.mark.browser` / `make browser-qa`), excluded from `make check`? | **Approve** (offline route-intercepted default + optional `--live-cdn`; keeps real-host checks separate) | **[ ] Approve / [ ] Defer** |
-| **2. `owner-portfolio`** | Build `/regrid-research:owner-portfolio` using `/parcels/query` `fields[owner][ilike]` + required scope (`path` or `geojson`), or Defer? | **Build** *if* county/polygon-scoped substring matching fits the workflow; otherwise **Defer** | **[ ] Build / [ ] Defer** |
-| **3. `county-freshness`** | Choose Option A (shared command with host branching), Option B (Claude Code-only packaging in `build_claude_plugins.py`), or Option C (Defer)? | **Option C (Defer)** (`SKILL.md` + `cli.md` already pass `freshness_mcp_only`; choose **Option B** if a slash command is wanted) | **[ ] Option A / [ ] Option B / [ ] Option C** |
+| **1. Headless Map QA** | Approve opt-in Playwright/Chromium harness (`@pytest.mark.browser` / `make browser-qa`), excluded from `make check`? | **Approve** (offline route-intercepted default + optional `--live-cdn`; keeps real-host checks separate) | **[x] Approve** |
+| **2. `owner-portfolio`** | Build `/regrid-research:owner-portfolio` using `/parcels/query` `fields[owner][ilike]` + required scope (`path` or `geojson`), or Defer? | **Build** *if* county/polygon-scoped substring matching fits the workflow; otherwise **Defer** | **[x] Build** |
+| **3. `county-freshness`** | Choose Option A (shared command with host branching), Option B (Claude Code-only packaging in `build_claude_plugins.py`), or Option C (Defer)? | **Option C (Defer)** (`SKILL.md` + `cli.md` already pass `freshness_mcp_only`; choose **Option B** if a slash command is wanted) | **[x] Option C (Defer)** |
 
 ---
 
@@ -71,7 +71,7 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
 
 ### Recommendation & `SKILL.md` Word Budget
 - **Recommendation**: **Build** `commands/owner-portfolio.md` *if* county/polygon-scoped substring matching reflects the intended workflow (all SDK/CLI/MCP/export primitives already exist, and the slash command enforces the `return_count` + budget gate before paging). **Defer** if cross-county entity resolution or exact owner normalization is expected.
-- **`SKILL.md` & test compliance**: **0 words added to `SKILL.md`** (`SKILL.md` remains **803 words**, 147 words below the 950-word cap at `tests/test_claude_plugins.py:370`). Keep `commands/owner-portfolio.md` self-contained using `<skill>` (`${CLAUDE_PLUGIN_ROOT}/skills/property-research` unquoted, `"<skill>/scripts/map.py"` quoted at call sites, no bare `scripts/` or `references/` paths per `tests/test_claude_plugins.py:546-573`) and linking `<skill>/references/batch.md`, `<skill>/references/mcp-tools.md`, and `<skill>/references/map.md`.
+- **`SKILL.md` & test compliance**: **0 words added to `SKILL.md`** (`SKILL.md` remains **813 words**, 137 words below the 950-word cap in `tests/test_claude_plugins.py`). Keep `commands/owner-portfolio.md` self-contained using `<skill>` (`${CLAUDE_PLUGIN_ROOT}/skills/property-research` unquoted, `"<skill>/scripts/map.py"` quoted at call sites, no bare `scripts/` or `references/` paths) and linking `<skill>/references/batch.md`, `<skill>/references/mcp-tools.md`, `<skill>/references/map.md`, and `<skill>/references/cli.md`.
 
 ---
 
@@ -88,7 +88,7 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
 | **UX / safety risk** | High friction in Cowork (users rarely have a raw `/verse` file and may expect live lookup). | Clean host fit; requires host-aware filtering in builder. | Lowest risk (`0.9.7` retest already passed `freshness_mcp_only` on Sonnet). |
 | **`build_claude_plugins.py`** | Unchanged. | Needs host filter (e.g., `COMMAND_HOSTS` allowlist or frontmatter) in `command_files()` / `build()`. | Unchanged. |
 | **`tests/test_claude_plugins.py`** | Add `county-freshness.md` path/MCP-ban checks. | Must relax `assert set(cowork) == set(code)` (`:65-68`) to compare `skills/` + base files while allowing `commands/` to differ; update `plugins/regrid-research/README.md:250`. | Unchanged. |
-| **`SKILL.md` word count** | +0 words (803 / 950). | +0 words (803 / 950). | +0 words (803 / 950). |
+| **`SKILL.md` word count** | +0 words (813 / 950). | +0 words (813 / 950). | +0 words (813 / 950). |
 
 ### Recommendation
 **Option C (Defer)** is recommended: `SKILL.md:34` and `cli.md:127-148` already handle `regrid freshness` and `freshness.py` cleanly without risking Cowork dead-end UX (Option A) or complicating `scripts/build_claude_plugins.py` and archive-parity assertions (Option B) for a single CLI-only wrapper. Revisit **Option B** only if additional Claude Code-only slash commands (e.g., tile helpers) are scheduled together.
