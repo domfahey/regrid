@@ -1,0 +1,102 @@
+{
+ "schema": "building",
+ "observed_date": "2026-12-14",
+ "country": "us",
+ "fields": [
+  {
+   "name": "ed_bld_uuid",
+   "datatype": "text",
+   "description": "Universally Unique ID of the building from the parcel split"
+  },
+  {
+   "name": "ed_bldg_footprint_sqft",
+   "datatype": "numeric",
+   "description": "Building footprint area in square feet"
+  },
+  {
+   "name": "ed_geoid",
+   "datatype": "text",
+   "description": "County FIPS code"
+  },
+  {
+   "name": "ed_gross_area",
+   "datatype": "numeric",
+   "description": "Estimated area of the building based on stories and square footage of the polygon"
+  },
+  {
+   "name": "ed_hag",
+   "datatype": "numeric",
+   "description": "Highest Adjacent Grade, highest observed ground elevation above sea level around the boundary of the building"
+  },
+  {
+   "name": "ed_lag",
+   "datatype": "numeric",
+   "description": "Lowest Adjacent Grade, lowest observed ground elevation above sea level around the boundary of the building"
+  },
+  {
+   "name": "ed_largest",
+   "datatype": "numeric",
+   "description": "An indicator of the largest building on a parcel"
+  },
+  {
+   "name": "ed_lat",
+   "datatype": "numeric",
+   "description": "Latitude of a point in the shape, typically the centriod"
+  },
+  {
+   "name": "ed_lon",
+   "datatype": "numeric",
+   "description": "Longitude of a point in the shape, typically the centriod"
+  },
+  {
+   "name": "ed_max_height",
+   "datatype": "numeric",
+   "description": "Maximum height of the structure in ft, excluding potential clutter like an antenna, overhanging tree, etc."
+  },
+  {
+   "name": "ed_max_object_height",
+   "datatype": "numeric",
+   "description": "Maximum height of the structure in ft, including potential clutter like an antenna, overhanging tree, etc"
+  },
+  {
+   "name": "ed_mean_elevation",
+   "datatype": "numeric",
+   "description": "Mean ground elevation in ft under the structure footprint"
+  },
+  {
+   "name": "ed_mean_height",
+   "datatype": "numeric",
+   "description": "Mean height of the structure in feet"
+  },
+  {
+   "name": "ed_mean_slope",
+   "datatype": "integer",
+   "description": "Mean roof slope"
+  },
+  {
+   "name": "ed_source",
+   "datatype": "text",
+   "description": "Source of the building footprint"
+  },
+  {
+   "name": "ed_source_date",
+   "datatype": "text",
+   "description": "Date of the building source imagery formatted as MM/DD/YYYY"
+  },
+  {
+   "name": "ed_stories",
+   "datatype": "integer",
+   "description": "Estimated number of stories based on building height"
+  },
+  {
+   "name": "ed_str_uuid",
+   "datatype": "text",
+   "description": "Universally Unique ID of the entire structure"
+  },
+  {
+   "name": "ed_volume",
+   "datatype": "numeric",
+   "description": "Volume of the building based on square footage and the mean height of the polygon in cubic feet"
+  }
+ ]
+}

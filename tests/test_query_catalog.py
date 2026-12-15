@@ -133,11 +133,12 @@ def test_unknown_escape_does_not_disable_four_field_maximum():
 
 
 def test_unknown_field_does_not_skip_validation_of_later_filters():
-    fields = {"future": {"eq": "x"}, "tax_id": {"eq": "001"}}
-    with RegridClient("test", transport=response_transport([])) as client:
-        with pytest.raises(ValueError, match="not queryable"):
-            client.query(fields, validate_fields=True, allow_unknown_fields=True)
-        assert client.request_count == 0
+    for non_queryable in ("tax_id", "usecode"):
+        fields = {"future": {"eq": "x"}, non_queryable: {"eq": "001"}}
+        with RegridClient("test", transport=response_transport([])) as client:
+            with pytest.raises(ValueError, match="not queryable"):
+                client.query(fields, validate_fields=True, allow_unknown_fields=True)
+            assert client.request_count == 0
 
 
 @pytest.mark.parametrize("allow_unknown", [False, True], ids=["strict", "unknown-queryability"])
@@ -147,9 +148,9 @@ def test_typed_client_and_cli_send_the_same_validated_filters(monkeypatch, capsy
     options = {}
     flags = ["--validate-fields"]
     if allow_unknown:
-        # usecode is in the snapshot, but its queryability is unknown.
-        fields["usecode"] = {"eq": "004"}
-        expected["fields[usecode][eq]"] = "004"
+        # census_unified_school_district is in the snapshot, with unknown queryability.
+        fields["census_unified_school_district"] = {"eq": "District 1"}
+        expected["fields[census_unified_school_district][eq]"] = "District 1"
         options["allow_unknown_fields"] = True
         flags.append("--allow-unknown-fields")
     payload = {"parcels": {"type": "FeatureCollection", "features": []}}

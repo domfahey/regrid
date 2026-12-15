@@ -299,6 +299,15 @@ def load_trigger_cases() -> list[dict]:
 
 
 FIELDS_NOTE = "Large data file read only by scripts/fields.py; content omitted from this packet."
+FIELD_CATALOG_FILES = frozenset(
+    {
+        "fields.json",
+        "zoning_fields.json",
+        "building_fields.json",
+        "address_fields.json",
+        "enhanced_ownership_fields.json",
+    }
+)
 
 
 def packet(
@@ -348,7 +357,7 @@ def packet(
                     continue
                 references[relative] = (
                     FIELDS_NOTE
-                    if relative == "fields.json" and not include_fields
+                    if relative in FIELD_CATALOG_FILES and not include_fields
                     else path.read_text(encoding="utf-8")
                 )
         result["references"] = references

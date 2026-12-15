@@ -68,10 +68,57 @@ class ParcelCatalog(BaseModel):
         return self
 
 
+AddonSchemaName = Literal["zoning", "building", "address", "enhanced_ownership"]
+ADDON_SCHEMAS: tuple[AddonSchemaName, ...] = (
+    "zoning",
+    "building",
+    "address",
+    "enhanced_ownership",
+)
+
+
+class AddonField(BaseModel):
+    """One immutable field from a public US addon schema snapshot."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    datatype: SQLDatatype
+    description: str = Field(min_length=1)
+
+
+class AddonCatalog(BaseModel):
+    """Snapshot metadata and ordered field entries for a US addon schema."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid", populate_by_name=True)
+
+    schema_name: AddonSchemaName = Field(alias="schema")
+    observed_date: str
+    country: Literal["us"]
+    source: str
+    fields: tuple[AddonField, ...]
+
+    @model_validator(mode="after")
+    def unique_names(self) -> AddonCatalog:
+        names = {field.name for field in self.fields}
+        if len(names) != len(self.fields):
+            raise ValueError("Duplicate addon field names")
+        return self
+
+
 def load_catalog() -> ParcelCatalog:
     """Load packaged data without a network request or working-directory dependency."""
     return ParcelCatalog.model_validate_json(
         files("regrid").joinpath("data/parcel_fields.json").read_text(encoding="utf-8")
+    )
+
+
+def load_addon_catalog(name: AddonSchemaName) -> AddonCatalog:
+    """Load a packaged US addon schema snapshot without any network request."""
+    if name not in ADDON_SCHEMAS:
+        raise ValueError(f"Unknown addon schema: {name}")
+    return AddonCatalog.model_validate_json(
+        files("regrid").joinpath(f"data/{name}_fields.json").read_text(encoding="utf-8")
     )
 
 

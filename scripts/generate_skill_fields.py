@@ -1,4 +1,4 @@
-"""Generate the skill's compact field catalog from src/regrid/data/parcel_fields.json.
+"""Generate the skill's compact field catalogs from src/regrid/data/*_fields.json.
 
 Usage: python scripts/generate_skill_fields.py [--check]
 """
@@ -9,36 +9,95 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path("src/regrid/data/parcel_fields.json")
 TARGET = Path("plugins/regrid-research/skills/property-research/references/fields.json")
-KEYS = ("name", "datatype", "tier", "category", "description")
+BASE_KEYS = ("name", "datatype", "tier", "category", "description")
+OPTIONAL_KEYS = ("queryable", "standardized", "preferred_alternatives")
+KEYS = (*BASE_KEYS, *OPTIONAL_KEYS)
+CATALOGS: tuple[tuple[Path, Path], ...] = (
+    (SOURCE, TARGET),
+    (
+        Path("src/regrid/data/zoning_fields.json"),
+        Path("plugins/regrid-research/skills/property-research/references/zoning_fields.json"),
+    ),
+    (
+        Path("src/regrid/data/building_fields.json"),
+        Path("plugins/regrid-research/skills/property-research/references/building_fields.json"),
+    ),
+    (
+        Path("src/regrid/data/address_fields.json"),
+        Path("plugins/regrid-research/skills/property-research/references/address_fields.json"),
+    ),
+    (
+        Path("src/regrid/data/enhanced_ownership_fields.json"),
+        Path(
+            "plugins/regrid-research/skills/property-research/references/"
+            "enhanced_ownership_fields.json"
+        ),
+    ),
+)
 
 
-def render(root: Path) -> str:
-    document = json.loads((root / SOURCE).read_text(encoding="utf-8"))
+def _compact_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    for key in BASE_KEYS:
+        if key in entry:
+            compact[key] = entry[key]
+    for key in OPTIONAL_KEYS:
+        value = entry.get(key)
+        if value is not None and value != []:
+            compact[key] = value
+    return compact
+
+
+def render(root: Path, source: Path = SOURCE) -> str:
+    document = json.loads((root / source).read_text(encoding="utf-8"))
     fields = sorted(
-        ({key: entry[key] for key in KEYS} for entry in document["fields"]), key=lambda e: e["name"]
+        (_compact_entry(entry) for entry in document["fields"]),
+        key=lambda e: str(e["name"]),
     )
-    compact = {"version": document["version"], "country": document["country"], "fields": fields}
+    if "schema" in document:
+        compact: dict[str, Any] = {
+            "schema": document["schema"],
+            "observed_date": document["observed_date"],
+            "country": document["country"],
+            "fields": fields,
+        }
+    else:
+        compact = {
+            "version": document["version"],
+            "country": document["country"],
+            "fields": fields,
+        }
     return json.dumps(compact, indent=1, ensure_ascii=False) + "\n"
 
 
 def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail if fields.json is stale")
+    parser.add_argument(
+        "--check", action="store_true", help="fail if any skill field catalog is stale"
+    )
     args = parser.parse_args(argv)
-    text = render(root)
-    target = root / TARGET
-    current = target.read_bytes() if target.exists() else None
-    if current == text.encode("utf-8"):
-        return 0
-    if args.check:
-        print("fields.json is stale; run python scripts/generate_skill_fields.py")
+    rendered = [(target_rel, render(root, source)) for source, target_rel in CATALOGS]
+    stale: list[str] = []
+    for target_rel, text in rendered:
+        target = root / target_rel
+        current = target.read_bytes() if target.is_file() else None
+        if current == text.encode("utf-8"):
+            continue
+        if args.check:
+            stale.append(target_rel.name)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8", newline="\n")
+    if stale:
+        verb = "is" if len(stale) == 1 else "are"
+        joined = ", ".join(stale)
+        print(f"{joined} {verb} stale; run python scripts/generate_skill_fields.py")
         return 1
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
     return 0
 
 

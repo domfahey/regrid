@@ -6,6 +6,16 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Added
+
+- **Offline US addon field catalogs (`src/regrid/data/{zoning,building,address,enhanced_ownership}_fields.json`, `regrid.catalog`)**: added bundled snapshots of Regrid's four public US addon schemas (`zoning`: 26 fields, `building`: 19 fields, `address`: 37 fields, `enhanced_ownership`: 60 fields; `observed_date: "2026-12-14"`), typed Pydantic models (`AddonField`, `AddonCatalog`, `ADDON_SCHEMAS`, `load_addon_catalog()`), and compact skill reference catalogs under `plugins/regrid-research/skills/property-research/references/`.
+- **Multi-schema offline field lookup (`regrid.offline.fields`, `regrid fields`, synced `scripts/fields.py`)**: added `--schema parcel|zoning|building|address|enhanced_ownership|all` (default `parcel`; `--schema all` tags each returned field with its `schema` and retains overlapping names such as `ll_uuid` and `zoning` across schemas) and rejected conflicting `--catalog` + `--schema` combinations.
+
+### Changed
+
+- **US parcel field catalog gap-fill (`src/regrid/data/parcel_fields.json`)**: verified all 169 US parcel fields on `2026-12-14` against all 15 Regrid category documentation pages and `/docs/filter-parcels-query-by-field`, filling all 109 missing categories and category-specific `documentation_url`s, all 104 missing `standardized` states, all 108 missing `source` values, 90 of 93 missing `queryable` flags (`34` queryable, `132` non-queryable; leaving the three `census_*_school_district` fields explicitly `null` due to an upstream doc discrepancy), and 5 additional documented `preferred_alternatives` (`usecode`, `usedesc`, `zoning`, `unmodified_owner`, `numunits`).
+- **Compact field catalog output (`regrid.offline.fields`, `scripts/generate_skill_fields.py`, `plugins/regrid-research/`)**: expanded `fields.py` and generated skill catalogs to include `queryable`, `standardized`, and `preferred_alternatives` where populated (preserving backwards compatibility with older custom catalog files lacking those keys), updated `evals/run.py:packet()` to omit addon `*_fields.json` data payloads when `include_fields=False`, and updated `SKILL.md`, `references/cli.md`, `references/mcp-tools.md`, `references/premium.md`, `docs/parcel-schema-guidance.md`, `README.md`, and `architecture.md`.
+
 ## [SDK 0.7.0][sdk-v0.7.0] and [Regrid Research 0.9.11][regrid-research-v0.9.11] - 2026-12-14
 
 Minor SDK/CLI release switching Parcel API v2 authentication to the `x-regrid-token` HTTP header (Proposal 019 Option A, PR #45) with strict printable-ASCII token validation, bundled with audit bug fixes across bounded pagination and `map.area_check()` (PR #46), changelog history reconciliation (PR #47), and Architecture Decision Records + `architecture.md` audit (PR #48). Verified at release:

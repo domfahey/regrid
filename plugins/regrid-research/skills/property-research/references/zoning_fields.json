@@ -1,0 +1,137 @@
+{
+ "schema": "zoning",
+ "observed_date": "2026-12-14",
+ "country": "us",
+ "fields": [
+  {
+   "name": "geoid",
+   "datatype": "text",
+   "description": "A 5 digit county id number, consisting of the 2 digit FIPS state code + the 3 digit FIPS county code."
+  },
+  {
+   "name": "max_building_height_ft",
+   "datatype": "double precision",
+   "description": "Maximum building height in feet that a building can be erected."
+  },
+  {
+   "name": "max_coverage_pct",
+   "datatype": "double precision",
+   "description": "Percent of the total lot that can be covered by buildings."
+  },
+  {
+   "name": "max_density_du_per_acre",
+   "datatype": "double precision",
+   "description": "Maximum dwelling units per acre."
+  },
+  {
+   "name": "max_far",
+   "datatype": "double precision",
+   "description": "Maximum floor area ratio: the ratio of the total gross floor area to the lot area."
+  },
+  {
+   "name": "max_impervious_coverage_pct",
+   "datatype": "double precision",
+   "description": "Percent of the total lot that can be covered by buildings and impervious surfaces."
+  },
+  {
+   "name": "min_front_setback_ft",
+   "datatype": "double precision",
+   "description": "Required distance in feet that a development must be set back from a front lot line."
+  },
+  {
+   "name": "min_landscaped_space_pct",
+   "datatype": "double precision",
+   "description": "Minimum percent of the total lot that must provide green space or landscaping."
+  },
+  {
+   "name": "min_lot_area_sq_ft",
+   "datatype": "double precision",
+   "description": "Minimum lot size in square feet that a lot must be for subdivision to be approved."
+  },
+  {
+   "name": "min_lot_width_ft",
+   "datatype": "double precision",
+   "description": "Minimum lot width in feet that a lot must be for a subdivision to be approved."
+  },
+  {
+   "name": "min_open_space_pct",
+   "datatype": "double precision",
+   "description": "Minimum percent of the total lot that must provide open space."
+  },
+  {
+   "name": "min_rear_setback_ft",
+   "datatype": "double precision",
+   "description": "Required distance in feet that a development must be set back from a rear lot line."
+  },
+  {
+   "name": "min_side_setback_ft",
+   "datatype": "double precision",
+   "description": "Required distance in feet that a development must be set back from a side lot line."
+  },
+  {
+   "name": "municipality_id",
+   "datatype": "integer",
+   "description": "Unique ID for the municipality in the zoning dataset."
+  },
+  {
+   "name": "municipality_name",
+   "datatype": "text",
+   "description": "Name of the municipality."
+  },
+  {
+   "name": "permitted_land_uses",
+   "datatype": "text",
+   "description": "A JSON object containing lists of use types."
+  },
+  {
+   "name": "permitted_land_uses_as_of_right",
+   "datatype": "text",
+   "description": "Flags if a type of activity or use is permitted by right according to the zoning district."
+  },
+  {
+   "name": "permitted_land_uses_conditional",
+   "datatype": "text",
+   "description": "Flags if a type of activity or use is permitted according to the zoning district by conditional use permit."
+  },
+  {
+   "name": "zoning",
+   "datatype": "text",
+   "description": "City, township, or county zoning classification."
+  },
+  {
+   "name": "zoning_code_link",
+   "datatype": "text",
+   "description": "Link to full zoning ordinance."
+  },
+  {
+   "name": "zoning_data_date",
+   "datatype": "date",
+   "description": "Date the zoning data was processed. Does not indicate the date the ordinance was passed or effective."
+  },
+  {
+   "name": "zoning_description",
+   "datatype": "text",
+   "description": "City, township, or county zoning name."
+  },
+  {
+   "name": "zoning_id",
+   "datatype": "integer",
+   "description": "Primary key ID of the area. Not stable between updates."
+  },
+  {
+   "name": "zoning_objective",
+   "datatype": "text",
+   "description": "A textual description of the intended character and objectives of a zone as per the zoning ordinance."
+  },
+  {
+   "name": "zoning_subtype",
+   "datatype": "text",
+   "description": "Specific type of zoning."
+  },
+  {
+   "name": "zoning_type",
+   "datatype": "text",
+   "description": "High-level type of zoning."
+  }
+ ]
+}

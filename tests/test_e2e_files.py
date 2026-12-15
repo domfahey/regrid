@@ -166,12 +166,30 @@ def test_fields_explain_and_search_offline():
     explain = run_cli_offline("fields", "explain", "owner", "parcelnumb")
     assert explain.returncode == 0, explain.stderr
     assert "requests made" not in explain.stderr.decode()
-    text = explain.stdout.decode()
-    assert "owner" in text and "parcelnumb" in text
+    data = json.loads(explain.stdout)
+    assert [f["name"] for f in data["found"]] == ["owner", "parcelnumb"]
+    assert data["found"][0]["queryable"] is True
+    assert data["found"][0]["standardized"] == "some"
+    assert data["found"][1]["preferred_alternatives"] == ["ll_uuid"]
     search = run_cli_offline("fields", "search", "owner")
     assert search.returncode == 0, search.stderr
     assert "owner" in search.stdout.decode()
     assert "requests made" not in search.stderr.decode()
+    zoning = run_cli_offline("fields", "--schema", "zoning", "explain", "max_far")
+    assert zoning.returncode == 0, zoning.stderr
+    assert "requests made" not in zoning.stderr.decode()
+    assert [f["name"] for f in json.loads(zoning.stdout)["found"]] == ["max_far"]
+    building = run_cli_offline("fields", "explain", "ed_max_height", "--schema", "building")
+    assert building.returncode == 0, building.stderr
+    assert [f["name"] for f in json.loads(building.stdout)["found"]] == ["ed_max_height"]
+    combined = run_cli_offline("fields", "--schema", "all", "explain", "ll_uuid")
+    assert combined.returncode == 0, combined.stderr
+    assert "requests made" not in combined.stderr.decode()
+    assert [f["schema"] for f in json.loads(combined.stdout)["found"]] == [
+        "address",
+        "enhanced_ownership",
+        "parcel",
+    ]
 
 
 @pytest.mark.parametrize(

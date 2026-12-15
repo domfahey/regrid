@@ -7,7 +7,9 @@ extra against the user's Regrid plan. Authorization for one dataset does not cov
 another, and it does not cover a broader search or extra candidates.
 
 Before sending a premium flag, confirm the selected endpoint supports it in the
-live schema. In the result row's `notes` field (an array of prose strings), record
+live schema. To inspect addon field definitions offline without an API request,
+run `python3 "<skill>/scripts/fields.py" --schema zoning|building|address|enhanced_ownership explain FIELD`.
+In the result row's `notes` field (an array of prose strings), record
 each premium flag actually sent with its value (for example "return_zoning=true,
 authorized by the user"), and state that the other premium flags were sent as
 `false`.

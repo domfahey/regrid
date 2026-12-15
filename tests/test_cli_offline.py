@@ -92,11 +92,67 @@ def test_regrid_fields_search_cli(capsys):
     assert [m["name"] for m in matches] == ASSESSMENT_HITS
 
 
+@pytest.mark.parametrize(
+    ("schema_name", "field_name", "search_term"),
+    [
+        ("parcel", "owner", "ownership"),
+        ("zoning", "max_far", "setback"),
+        ("building", "ed_max_height", "elevation"),
+        ("address", "regrid_address_uuid", "usps"),
+        ("enhanced_ownership", "eo_deedowner", "deed"),
+    ],
+)
+def test_regrid_fields_cli_schemas(capsys, schema_name, field_name, search_term):
+    assert cli.main(["fields", "--schema", schema_name, "explain", field_name]) == 0
+    first = capsys.readouterr()
+    assert first.err == ""
+    payload = json.loads(first.out)
+    assert [f["name"] for f in payload["found"]] == [field_name]
+    assert payload["unknown"] == []
+
+    assert cli.main(["fields", "explain", field_name, "--schema", schema_name]) == 0
+    assert json.loads(capsys.readouterr().out) == payload
+
+    assert cli.main(["fields", "--schema", schema_name, "search", search_term]) == 0
+    hits = json.loads(capsys.readouterr().out)["matches"]
+    assert hits and all("schema" not in h for h in hits)
+
+
+def test_regrid_fields_cli_schema_all_and_invalid_schema(capsys):
+    assert cli.main(["fields", "--schema", "all", "explain", "ll_uuid"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    found = json.loads(captured.out)["found"]
+    assert [(f["name"], f["schema"]) for f in found] == [
+        ("ll_uuid", "address"),
+        ("ll_uuid", "enhanced_ownership"),
+        ("ll_uuid", "parcel"),
+    ]
+    assert cli.main(["fields", "search", "zoning_code_link", "--schema", "all"]) == 0
+    matches = json.loads(capsys.readouterr().out)["matches"]
+    assert [(m["name"], m["schema"]) for m in matches] == [
+        ("zoning_code_link", "parcel"),
+        ("zoning_code_link", "zoning"),
+    ]
+    assert cli.main(["fields", "--schema", "unknown", "explain", "owner"]) == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+
 def test_regrid_fields_cli_supports_zipimport_resource(tmp_path, monkeypatch, capsys):
     archive = tmp_path / "regrid.zip"
     archived = {**OWNER, "description": "Archived owner record"}
+    zoning_entry = {
+        "name": "max_far",
+        "datatype": "double precision",
+        "tier": None,
+        "category": None,
+        "description": "Archived FAR",
+    }
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("data/parcel_fields.json", json.dumps({"fields": [archived]}))
+        zf.writestr("data/zoning_fields.json", json.dumps({"fields": [zoning_entry]}))
+        for name in ("building", "address", "enhanced_ownership"):
+            zf.writestr(f"data/{name}_fields.json", json.dumps({"fields": []}))
     monkeypatch.setattr(cli, "files", lambda _pkg: zipfile.Path(archive))
     assert cli.main(["fields", "explain", "owner", "parcelnumb"]) == 0
     captured = capsys.readouterr()
@@ -104,6 +160,20 @@ def test_regrid_fields_cli_supports_zipimport_resource(tmp_path, monkeypatch, ca
     assert json.loads(captured.out) == {"found": [archived], "unknown": ["parcelnumb"]}
     assert cli.main(["fields", "search", "archived"]) == 0
     assert json.loads(capsys.readouterr().out) == {"matches": [archived]}
+    assert cli.main(["fields", "--schema", "zoning", "explain", "max_far"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"found": [zoning_entry], "unknown": []}
+    assert cli.main(["fields", "--schema", "all", "search", "archived"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "matches": [{"schema": "zoning", **zoning_entry}, {"schema": "parcel", **archived}]
+    }
+
+    incomplete = tmp_path / "incomplete.zip"
+    with zipfile.ZipFile(incomplete, "w") as zf:
+        zf.writestr("data/parcel_fields.json", json.dumps({"fields": [archived]}))
+    monkeypatch.setattr(cli, "files", lambda _pkg: zipfile.Path(incomplete))
+    assert cli.main(["fields", "--schema", "zoning", "explain", "max_far"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err.startswith("regrid: ")
 
 
 def test_export_replace_changes_only_requested_output(tmp_path, capsys):

@@ -158,7 +158,13 @@ def test_archives_preserve_canonical_plugin_and_skill_files(packaged_archives):
 
     skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
     references = set(re.findall(r"\]\((references/[\w.-]+\.(?:md|json))\)", skill))
-    assert "references/fields.json" in references
+    assert {
+        "references/fields.json",
+        "references/zoning_fields.json",
+        "references/building_fields.json",
+        "references/address_fields.json",
+        "references/enhanced_ownership_fields.json",
+    } <= references
     helpers = {"scripts/workflow.py", "scripts/map.py", "scripts/fields.py", "scripts/freshness.py"}
     for relative in sorted({"SKILL.md", *helpers, *references}):
         expected = (SKILL_ROOT / relative).read_bytes()
@@ -549,7 +555,7 @@ def test_skill_md_defines_skill_path_and_hides_fields_json():
     skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
     assert "`<skill>`" in skill and "contains `SKILL.md`" in skill
     assert 'python3 "<skill>/scripts/fields.py" explain' in skill
-    assert "don't open it" in skill and "](references/fields.json)" in skill
+    assert "don't open them" in skill and "](references/fields.json)" in skill
 
 
 def test_one_script_path_convention():

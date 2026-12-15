@@ -40,7 +40,7 @@ To support richer offline inspection without bloating the compact skill catalog 
   - `address_fields.json` (36 fields — note: 36 returned live on 2026-11-25/26, reconciling the 37 count in `todos.md:43`)
   - `enhanced_ownership_fields.json` (60 fields)
 - **CLI & Helper UX**:
-  - `regrid fields --schema zoning explain zone_code`
+  - `regrid fields --schema zoning explain max_far`
   - `fields.py --schema address search street`
   - `--schema all` aggregates across parcel and all 4 addon schemas.
 
@@ -53,4 +53,4 @@ To support richer offline inspection without bloating the compact skill catalog 
 
 ---
 
-*Phase A design spike complete. Awaiting maintainer authorization for Phase B implementation and live schema snapshot execution.*
+*Phase B implemented on 2026-12-14 using DEC-01–DEC-04: all 169 US parcel fields verified against the 15 Regrid category pages and query guide (`0` null categories/standardized/sources, `3` explicitly null `queryable` `census_*_school_district` fields); live public `/schemas/*` snapshots saved with `observed_date: "2026-12-14"` (`zoning`: 26, `building`: 19, `address`: 37, `enhanced_ownership`: 60); `--schema` and expanded `KEYS` added to `fields.py` and `regrid fields`.*

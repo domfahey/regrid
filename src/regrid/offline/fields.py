@@ -1,7 +1,8 @@
-"""Offline parcel field catalog: explain and search field definitions.
+"""Offline US parcel and addon field catalog: explain and search field definitions.
 
 Uses only the standard library, makes no network requests, and never reads credentials.
-Accepts the compact skill catalog (references/fields.json) or the full parcel_fields.json.
+Accepts compact skill catalogs (references/fields.json, references/*_fields.json)
+or packaged SDK catalogs (data/*_fields.json).
 """
 
 from __future__ import annotations
@@ -14,6 +15,21 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 _MAX_JSON_DEPTH = 1_000
+
+SCHEMAS: tuple[str, ...] = ("parcel", "zoning", "building", "address", "enhanced_ownership")
+SCHEMA_CHOICES: tuple[str, ...] = (*SCHEMAS, "all")
+REF_FILES: dict[str, str] = {
+    "parcel": "fields.json",
+    "zoning": "zoning_fields.json",
+    "building": "building_fields.json",
+    "address": "address_fields.json",
+    "enhanced_ownership": "enhanced_ownership_fields.json",
+}
+DATA_FILES: dict[str, str] = {name: f"{name}_fields.json" for name in SCHEMAS}
+
+BASE_KEYS: tuple[str, ...] = ("name", "datatype", "tier", "category", "description")
+OPTIONAL_KEYS: tuple[str, ...] = ("queryable", "standardized", "preferred_alternatives")
+KEYS: tuple[str, ...] = (*BASE_KEYS, *OPTIONAL_KEYS)
 
 
 def _check_json_depth(value: Any) -> None:
@@ -30,14 +46,19 @@ def _check_json_depth(value: Any) -> None:
                 stack.append((item, next_depth))
 
 
-def default_catalog(here: Path | None = None) -> Path:
-    """The skill's ../references/fields.json, else the SDK's packaged ../data/parcel_fields.json."""
+def default_catalog(here: Path | None = None, schema: str = "parcel") -> Path:
+    """The skill's ../references/<file>, else the SDK's packaged ../data/<file>."""
+    if not isinstance(schema, str) or schema not in REF_FILES:
+        raise ValueError(f"Unknown schema: {schema}")
     base = (Path(__file__).resolve().parent if here is None else here).parent
-    for candidate in (base / "references" / "fields.json", base / "data" / "parcel_fields.json"):
+    ref_name = REF_FILES[schema]
+    data_name = DATA_FILES[schema]
+    for candidate in (base / "references" / ref_name, base / "data" / data_name):
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "No field catalog found (expected ../references/fields.json or ../data/parcel_fields.json)"
+        f"No field catalog found for schema '{schema}' "
+        f"(expected ../references/{ref_name} or ../data/{data_name})"
     )
 
 
@@ -58,30 +79,69 @@ def __dir__() -> list[str]:
     return sorted({*globals(), "DEFAULT_CATALOG"})
 
 
-KEYS = ("name", "datatype", "tier", "category", "description")
+def _compact_entry(entry: dict[str, Any], *, schema_tag: str | None = None) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    if schema_tag is not None:
+        compact["schema"] = schema_tag
+    for key in BASE_KEYS:
+        compact[key] = entry.get(key)
+    for key in OPTIONAL_KEYS:
+        value = entry.get(key)
+        if value is not None and value != []:
+            compact[key] = value
+    return compact
 
 
-def load_catalog(path: Path) -> list[dict]:
-    """Load field definitions, reduced to the compact keys and sorted by name."""
+def load_catalog(path: Path, *, schema_tag: str | None = None) -> list[dict[str, Any]]:
+    """Load field definitions, reduced to compact keys (plus populated optional keys) and sorted."""
     document = json.loads(Path(path).read_text(encoding="utf-8"))
     entries = document.get("fields") if isinstance(document, dict) else None
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise ValueError("Unrecognized field catalog format")
     if not all(isinstance(e.get("name"), str) and e["name"] for e in entries):
         raise ValueError("Each field catalog entry needs a non-empty string name")
-    compact = [{key: entry.get(key) for key in KEYS} for entry in entries]
+    compact = [_compact_entry(entry, schema_tag=schema_tag) for entry in entries]
     return sorted(compact, key=lambda entry: str(entry["name"]))
 
 
-def explain(catalog: list[dict], names: list[str]) -> dict:
+def load_schema(schema: str = "parcel", *, here: Path | None = None) -> list[dict[str, Any]]:
+    """Load one bundled schema catalog, or combine all schemas tagged with their schema name."""
+    if schema == "all":
+        combined: list[dict[str, Any]] = []
+        for name in SCHEMAS:
+            path = default_catalog(here, name)
+            combined.extend(load_catalog(path, schema_tag=name))
+        return sorted(
+            combined,
+            key=lambda entry: (str(entry["name"]), str(entry.get("schema") or "")),
+        )
+    if not isinstance(schema, str) or schema not in REF_FILES:
+        raise ValueError(f"Unknown schema: {schema}")
+    path = (
+        default_catalog()
+        if (here is None and schema == "parcel")
+        else default_catalog(here, schema)
+    )
+    return load_catalog(path)
+
+
+def explain(catalog: list[dict[str, Any]], names: list[str]) -> dict[str, Any]:
     """Return the definitions of ``names`` and the names absent from the catalog."""
-    by_name = {entry["name"]: entry for entry in catalog}
-    found = [by_name[name] for name in names if name in by_name]
-    unknown = [name for name in names if name not in by_name]
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for entry in catalog:
+        by_name.setdefault(entry["name"], []).append(entry)
+    found: list[dict[str, Any]] = []
+    unknown: list[str] = []
+    for name in names:
+        matches = by_name.get(name)
+        if matches:
+            found.extend(matches)
+        else:
+            unknown.append(name)
     return {"found": found, "unknown": unknown}
 
 
-def search(catalog: list[dict], term: str) -> list[dict]:
+def search(catalog: list[dict[str, Any]], term: str) -> list[dict[str, Any]]:
     """Return fields whose name, description or category contains ``term``."""
     needle = term.lower()
     hits = [
@@ -92,13 +152,36 @@ def search(catalog: list[dict], term: str) -> list[dict]:
             for key in ("name", "description", "category")
         )
     ]
-    return sorted(hits, key=lambda entry: str(entry["name"]))
+    return sorted(hits, key=lambda entry: (str(entry["name"]), str(entry.get("schema") or "")))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Explain or search Regrid parcel fields offline.")
+    parser = argparse.ArgumentParser(
+        description="Explain or search Regrid US parcel and addon fields offline."
+    )
+    parser.add_argument(
+        "--schema",
+        choices=SCHEMA_CHOICES,
+        default=None,
+        help="Bundled field schema to inspect (default: parcel)",
+    )
+    parser.add_argument(
+        "--catalog",
+        default=None,
+        help="Catalog JSON file (default: bundled catalog)",
+    )
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--catalog", help="Catalog JSON file (default: bundled catalog)")
+    common.add_argument(
+        "--schema",
+        choices=SCHEMA_CHOICES,
+        default=argparse.SUPPRESS,
+        help="Bundled field schema to inspect (default: parcel)",
+    )
+    common.add_argument(
+        "--catalog",
+        default=argparse.SUPPRESS,
+        help="Catalog JSON file (default: bundled catalog)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     explain_parser = commands.add_parser(
         "explain", parents=[common], help="Show definitions of named fields"
@@ -110,19 +193,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     search_parser.add_argument("term")
     args = parser.parse_args(argv)
     try:
-        if args.catalog == "":
-            raise ValueError("Catalog path cannot be empty")
-        catalog = load_catalog(default_catalog() if args.catalog is None else Path(args.catalog))
+        if args.catalog is not None and args.schema is not None:
+            raise ValueError("Cannot combine --catalog with --schema")
+        if args.catalog is not None:
+            if args.catalog == "":
+                raise ValueError("Catalog path cannot be empty")
+            catalog = load_catalog(Path(args.catalog))
+        else:
+            catalog = load_schema(args.schema or "parcel")
     except (OSError, ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1
     try:
         _check_json_depth(catalog)
         if args.command == "explain":
-            result: dict = explain(catalog, args.names)
+            result: dict[str, Any] = explain(catalog, args.names)
         else:
             result = {"matches": search(catalog, args.term)}
         text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
+        text.encode("utf-8")
     except (ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1
