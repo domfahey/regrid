@@ -28,32 +28,20 @@ features/polish (`P2`–`P3`).
    (both passed on `2026-11-29`). Confirm whether the account's tile allowance or entitlement
    changed before re-running.
 
-### P2 — Optional feature additions & spike Phase B decisions (proposals ready)
+### P2 — Optional feature additions
 
-3. [ ] **`owner-portfolio` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`):
-   count matching parcels first, then page results to CSV within an agreed budget.
-   *Constraint:* `/parcels/owner` supports neither `return_count` nor `offset_id` paging, so
-   this command must use `/parcels/query` with `fields[owner][ilike]` (queryable in
-   `parcel_fields.json`) plus a geographic scope (`path` or `geojson`). Confirm whether
-   substring matching via `/parcels/query` (`owner` is partially standardized) matches the
-   intended workflow before building.
-4. [ ] **`county-freshness` command** (**decision** — see `docs/proposals/020-headless-map-qa-and-p2-commands.md`, recommends deferring):
-   wrap county freshness lookup as a plugin command.
-   *Constraint:* `/verse` is CLI-only (`regrid freshness`) and forbidden over MCP, while
-   `plugins/regrid-research/commands/` ships in both Claude Code and Cowork archives. Decide
-   between Option A (shared command with host branching), Option B (Claude Code-only packaging
-   in `build_claude_plugins.py`), or Option C (defer — `SKILL.md` + `cli.md` already pass
-   `freshness_mcp_only`).
+*No open P2 items.*
 
 ### P3 — Optional directory polish
 
-5. [ ] **Plugin icon (`ICON_MISSING` warning)** *(only if submitting to Claude's plugin directory)*:
-   add a square PNG (512–2048 px, <2 MB) at `plugins/regrid-research/.claude-plugin/icon.png`
-   to clear the non-blocking `ICON_MISSING` warning from `claude plugin validate --strict`.
+*No open P3 items.*
 
 ## Recently completed
 
-- [x] **Offline addon field catalogs & parcel metadata gap-fill (Plan 018 Phase B, DEC-01–DEC-04)** (2026-12-14, 4 public unauthenticated `/schemas/*` fetches, 0 parcel charges):
+- [x] **Proposal 020 Phase B (headless map QA harness, `/regrid-research:owner-portfolio`, `county-freshness` deferred) & plugin directory icon** (2026-12-15):
+  added opt-in Playwright headless-browser QA (`[dependency-groups] browser`, `@pytest.mark.browser`, `tests/test_map_browser.py`, `make browser-qa`, and SRI-verified vendored Leaflet `1.9.4` fixtures under `tests/fixtures/leaflet-1.9.4/`, excluded from `make check` and non-e2e CI), built `/regrid-research:owner-portfolio` (`plugins/regrid-research/commands/owner-portfolio.md`, keeping `SKILL.md` at `813` words), deferred `county-freshness` per Proposal 020 Option C, added a 512x512 PNG plugin icon at `plugins/regrid-research/.claude-plugin/icon.png` clearing the `ICON_MISSING` validator warning, updated Plan 018/019/020 rows in `plans/README.md`, and deleted the superseded local `resolve-pr2` branch.
+
+- [x] **Offline addon field catalogs & parcel metadata gap-fill (Plan 018 Phase B, DEC-01–DEC-04)** (2026-12-14, PR #50, `abf4b60`, 4 public unauthenticated `/schemas/*` fetches, 0 parcel charges):
   verified all 169 US parcel fields in `src/regrid/data/parcel_fields.json` against all 15 Regrid category pages and `/docs/filter-parcels-query-by-field` (`0` null categories/standardized/sources, `3` explicitly null `queryable` `census_*_school_district` fields, `18` `preferred_alternatives`), snapshotted `zoning_fields.json` (26 fields), `building_fields.json` (19 fields), `address_fields.json` (37 fields), and `enhanced_ownership_fields.json` (60 fields) with `observed_date: "2026-12-14"`, added `load_addon_catalog()` in `regrid.catalog`, extended `generate_skill_fields.py` for all 5 compact skill references, and added `--schema parcel|zoning|building|address|enhanced_ownership|all` plus populated `queryable`/`standardized`/`preferred_alternatives` output to `regrid.offline.fields` and `regrid fields`.
 
 - [x] **Released SDK `0.7.0` (`sdk-v0.7.0`) and Regrid Research `0.9.11` (`regrid-research-v0.9.11`)** (2026-12-14, PR #44–#49):
@@ -169,5 +157,8 @@ features/polish (`P2`–`P3`).
 
 - `/report` (files a data issue with Regrid) and `/client_token/typeahead` (creates a
   temporary token) in the plugin research skill.
+- `/regrid-research:county-freshness` slash command (Proposal 020 Option C: `/verse` is
+  CLI-only via `regrid freshness`, and `SKILL.md` + `references/cli.md` already route it
+  cleanly without shipping a Cowork dead-end command).
 - Regrid tile overlays inside the map page (would expose a token in the page).
 - Canadian routes beyond existing SDK support, Regrid Global, and the Batch API.

@@ -1,1 +1,2 @@
 * text=auto eol=lf
+tests/fixtures/leaflet-1.9.4/** -text

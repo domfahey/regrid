@@ -83,6 +83,7 @@ uv add /absolute/path/to/regrid
 | `make live` | Explicit bounded live Regrid smoke test; requires token; uses the default test address |
 | `make live-full` | Explicit live check of every read-only endpoint (about 26 requests, hard cap 30); requires token |
 | `make e2e` | Run subprocess and real local HTTPS tests |
+| `make browser-qa` | Run opt-in Playwright headless-browser QA tests for rendered HTML maps (`uv sync --group dev --group browser`; use `.venv/bin/python -m pytest -m browser --live-cdn` to check live `unpkg.com`/Esri) |
 | `make check` | Run lint, format-check, typecheck, and the coverage-gated mocked suite |
 | `uv build` | Build wheel and allowlisted source archives into `dist/` |
 | `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
@@ -389,6 +390,10 @@ Regrid Research 0.6.0 to 0.9.11 add:
 - **County freshness:** pull dates via the CLI (`regrid freshness`).
 - **Guidance:** premium datasets, address suggestions, refresh by Regrid path, count before pulling, and paging.
 - **CLI path:** `references/cli.md` lets Claude Code run lookups through the `regrid` CLI under the same request budget.
+
+Pending on `main` (unreleased; see [changelog.md](changelog.md)):
+- **Addon field catalogs:** `references/{zoning,building,address,enhanced_ownership}_fields.json` and `scripts/fields.py --schema ...`.
+- **Owner portfolios:** `/regrid-research:owner-portfolio` command (scoped `/parcels/query` `fields[owner][ilike]` count → budget approval → bounded paging → offline CSV export) and `.claude-plugin/icon.png` in plugin archives.
 
 Regrid Research 0.5.0 includes versioned handoffs, separate lookup/match statuses,
 shared budgets, evidence reuse, and explicitly requested checkpoints. It adds
