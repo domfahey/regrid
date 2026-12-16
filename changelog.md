@@ -2,9 +2,21 @@
 
 User-visible changes are grouped by release using the categories from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbering follows [Semantic Versioning](https://semver.org/); the current `0.x` API remains under development.
 
-The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.7.0` (`sdk-v0.7.0`) and Regrid Research `0.9.11` (`regrid-research-v0.9.11`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
+The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.8.0` (`sdk-v0.8.0`) and Regrid Research `0.9.12` (`regrid-research-v0.9.12`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
 
 ## Unreleased
+
+## [SDK 0.8.0][sdk-v0.8.0] and [Regrid Research 0.9.12][regrid-research-v0.9.12] - 2026-12-15
+
+Minor SDK/CLI release bundling offline US addon field catalogs (`zoning`, `building`, `address`, `enhanced_ownership`), full 169-field US parcel metadata gap-fill, and multi-schema `regrid fields --schema` lookup (Plan 018 Phase B, PR #50), paired with Regrid Research `0.9.12` adding `/regrid-research:owner-portfolio`, opt-in Playwright headless-browser map QA (`make browser-qa`), and `.claude-plugin/icon.png` (Proposal 020 Phase B, PR #51). Verified at release:
+- authorized `make doctor` and `make live` on `2026-12-15` against SDK `0.8.0` using `x-regrid-token` header auth (`169` schema definitions, `0` type differences, geometry present, observed record delta `1`)
+- authorized 4-request read-only Tileserver probe on `2026-12-15` (0 parcel charges): `tilejson` (`mvt`) returned HTTP 200 (`1` template) while `tile` (`.mvt`, zoom 16) and `grid` (UTFGrid, zoom 16) still returned `HTTP 403` on `tiles.regrid.com` (re-confirming the ongoing account entitlement/quota limit first observed `2026-12-13`)
+- `make check` (`2,291` mocked tests, `99.37%` combined coverage, all 21 module gates `>= 95.00%`), `make e2e` (`62` passed), `make browser-qa` (`5/5` passed offline using SRI-verified Leaflet `1.9.4` fixtures and `5/5` passed with `--live-cdn` against live `unpkg.com` and Esri World_Imagery), `make eval-validate` (`27` fixtures/rubrics), and `claude plugin validate --strict` (`0` warnings)
+
+Unverified at release:
+- fresh `make live-full` against `0.8.0` (`tile`/`grid` still returned `HTTP 403` on `2026-12-15`; prior `2026-12-13` `0.6.1` run passed 22/24 active checks across 26 requests; prior `2026-11-29` `0.6.0` run passed all 24 active checks)
+- fresh Claude Code, Claude apps, and Cowork host UI/map checks against `0.9.12` (HTML `render()` output is unchanged since `0.9.10` and `make browser-qa` verified plain-browser rendering on `2026-12-15`; last verified Claude Code host check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`; `claude_apps` and `cowork` remain `not_run`)
+- Enterprise typeahead (`/parcels/typeahead`) and fresh offline model evaluations against `0.9.12` (last real Claude CLI model evals were recorded for `0.9.7`/`0.9.8` on `2026-11-24`)
 
 ### Added
 
@@ -497,3 +509,5 @@ Describe user-facing changes rather than copying commit logs. Add repository com
 [regrid-research-v0.9.10]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.10
 [sdk-v0.7.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.7.0
 [regrid-research-v0.9.11]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.11
+[sdk-v0.8.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.8.0
+[regrid-research-v0.9.12]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.12
