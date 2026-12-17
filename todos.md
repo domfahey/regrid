@@ -8,7 +8,7 @@ billable or credentialed call.
 Ranked highest to lowest priority across verification gaps (`P0`–`P1`) and optional
 features/polish (`P2`–`P3`).
 
-## Open (Regrid Research 0.9.11 / SDK 0.7.0)
+## Open (Regrid Research 0.9.12 / SDK 0.8.0)
 
 *No open P0 items.*
 
@@ -19,14 +19,16 @@ features/polish (`P2`–`P3`).
    Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
    (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
    record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.11.json` (last verified `claude_code`
-   and plain-browser check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`, with
-   HTML `render()` unchanged in `0.9.11`; `claude_apps` and `cowork` remain `not_run`).
-2. [ ] **Confirm Tileserver entitlement / tile quota after `2026-12-13` `HTTP 403` on `tile` and `grid`** *(account check; **authorization** before re-running `make live-full`)*:
-   during the `2026-12-13` `make live-full` run on SDK `0.6.1`, `tilejson` returned HTTP 200
-   while `tile` (`.mvt`) and `grid` (UTFGrid) returned `HTTP 403` with unchanged client code
-   (both passed on `2026-11-29`). Confirm whether the account's tile allowance or entitlement
-   changed before re-running.
+   `plugins/regrid-research/evals/results/map-hosts-0.9.12.json` (plain-browser QA passed
+   5/5 offline + 5/5 `--live-cdn` on `2026-12-15` via `make browser-qa`; last verified
+   `claude_code` host check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`, with
+   HTML `render()` unchanged in `0.9.12`; `claude_apps` and `cowork` remain `not_run`).
+2. [ ] **Confirm Tileserver entitlement / tile quota after `2026-12-13` and `2026-12-15` `HTTP 403` on `tile` and `grid`** *(account check; **authorization** before re-running `make live-full`)*:
+   during both the `2026-12-13` `make live-full` run (SDK `0.6.1`) and the `2026-12-15`
+   4-request Tileserver probe (SDK `0.8.0`, 0 parcel charges), `tilejson` returned HTTP 200
+   while `tile` (`.mvt`, zoom 16) and `grid` (UTFGrid, zoom 16) returned `HTTP 403` with
+   unchanged client code (both passed on `2026-11-29`). Confirm whether the account's tile
+   allowance or entitlement changed before re-running `make live-full`.
 
 ### P2 — Optional feature additions
 
@@ -37,6 +39,17 @@ features/polish (`P2`–`P3`).
 *No open P3 items.*
 
 ## Recently completed
+
+- [x] **Released SDK `0.8.0` (`sdk-v0.8.0`) and Regrid Research `0.9.12` (`regrid-research-v0.9.12`)** (2026-12-15, PR #50–#52):
+  published wheel + 33-file allowlisted sdist and 3 deterministic plugin/skill ZIPs with
+  authorized `make doctor` and `make live` passing end-to-end on `x-regrid-token` header
+  auth (`169` schema definitions, `0` type differences, geometry present, delta `1`),
+  authorized 4-request Tileserver probe re-confirming `tilejson` HTTP 200 and `tile`/`grid`
+  `HTTP 403` on `tiles.regrid.com` (0 parcel charges), `make check` (`2291 passed`,
+  `99.37%` coverage, `>= 95.00%` across all 21 `src/regrid` modules), `make e2e`
+  (`62 passed`), `make browser-qa` (`5/5` offline + `5/5` `--live-cdn`),
+  `evals/run.py validate --suite all` (`27` fixtures/rubrics), and
+  `claude plugin validate --strict` (`0` warnings).
 
 - [x] **Proposal 020 Phase B (headless map QA harness, `/regrid-research:owner-portfolio`, `county-freshness` deferred) & plugin directory icon** (2026-12-15):
   added opt-in Playwright headless-browser QA (`[dependency-groups] browser`, `@pytest.mark.browser`, `tests/test_map_browser.py`, `make browser-qa`, and SRI-verified vendored Leaflet `1.9.4` fixtures under `tests/fixtures/leaflet-1.9.4/`, excluded from `make check` and non-e2e CI), built `/regrid-research:owner-portfolio` (`plugins/regrid-research/commands/owner-portfolio.md`, keeping `SKILL.md` at `813` words), deferred `county-freshness` per Proposal 020 Option C, added a 512x512 PNG plugin icon at `plugins/regrid-research/.claude-plugin/icon.png` clearing the `ICON_MISSING` validator warning, updated Plan 018/019/020 rows in `plans/README.md`, and deleted the superseded local `resolve-pr2` branch.

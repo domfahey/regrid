@@ -1,9 +1,0 @@
-{
-  "plugin_version": "0.9.11",
-  "hosts": {
-    "claude_code": "not_run",
-    "claude_apps": "not_run",
-    "cowork": "not_run"
-  },
-  "notes": "No fresh host or plain-browser check run yet for 0.9.11. HTML render() output is unchanged since 0.9.10 (only direct area_check() degenerate-member pruning and CSV reference wording changed). Last verified plain-browser and Claude Code host checks were recorded on 2026-12-13 in map-hosts-0.9.10.json (claude_code verified; claude_apps and cowork remain not_run)."
-}
