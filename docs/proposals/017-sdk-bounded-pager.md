@@ -8,7 +8,7 @@
 | Topic | Options Considered | Decision | Rationale |
 | --- | --- | --- | --- |
 | Public API shape | A) `regrid.paging.paged_search` / `paged_search_typed` module functions<br>B) `RegridClient.paginate_*` methods | **A (`regrid.paging`)** | Keeps `RegridClient` and `TypedRegridClient` endpoint methods strictly single-request; avoids growing client method surfaces and mirrors `regrid.grids` / `regrid.catalog` separation. |
-| Return shape | A) Merged `dict` (`pages`, `complete`) / `ParcelSearchResponse`<br>B) New wrapper dataclass | **A (merged dict / `ParcelSearchResponse`)** | Preserves 100% compatibility with existing CLI JSON envelopes, `response_pages`/`response_complete` collision handling, and `ParcelResponse` (`extra="allow"`). |
+| Return shape | A) Merged `dict` (`pages`, `complete`) / `ParcelResponse`<br>B) New wrapper dataclass | **A (merged dict / `ParcelResponse`)** | Preserves 100% compatibility with existing CLI JSON envelopes, `response_pages`/`response_complete` collision handling, and `ParcelResponse` (`extra="allow"`). |
 | Mid-stream partial recovery | A) `progress: dict` updated per page + credential-free `PagingError` / `RegridError`<br>B) Custom exception wrapping raw HTTP errors | **A (`progress` dict + `PagingError`)** | Zero risk of wrapping raw `httpx.HTTPError` or leaking `REGRID_TOKEN`; cleanly powers both CLI partial stdout dumps and SDK recovery. |
 | Operational notes | A) Optional `on_note: Callable[[str], None] \| None = None`<br>B) Unconditional stderr printing | **A (`on_note`, silent default)** | SDK callers stay silent by default while `cli.py` injects `regrid: ...` stderr printing. |
 | `TypedRegridClient` parity | Expose read-only `request_count`, `base_url`, `tiles_base_url`, `timeout` | **Expose all 4 as `@property`** | Matches `RegridClient` inspection surface; `default_limit` and `max_limit` remain on `.raw` unless promoted later. |
@@ -19,7 +19,18 @@
 
 ```python
 class PagingError(ValueError):
-    """Fixed, credential-free paging usage or page-shape error."""
+    """Fixed, credential-free paging usage or page-shape error (optional `code` via `PAGING_ERR_*`)."""
+
+    code: str | None
+
+    def __init__(self, message: str, *, code: str | None = None) -> None: ...
+
+
+def partial_paged_result(
+    progress: Mapping[str, Any],
+    *,
+    on_note: Callable[[str], None] | None = None,
+) -> dict[str, Any]: ...
 
 
 def paged_search(
@@ -45,12 +56,12 @@ def paged_search_typed(
     options: Mapping[str, Any] | None = None,
     progress: dict[str, Any] | None = None,
     on_note: Callable[[str], None] | None = None,
-) -> ParcelSearchResponse: ...
+) -> ParcelResponse: ...
 ```
 
 - Single-request methods (`RegridClient.point()`, `area()`, `query()`, and their `TypedRegridClient` counterparts) NEVER auto-paginate.
 - `max_records` and `limit` are mandatory keyword-only integers (`type(v) is int and v >= 1`, rejecting `bool`).
-- `paged_search_typed` delegates to `paged_search(client.raw, ...)` and validates via `parse_parcel_response`, converting `ValidationError` outside the `except` block into sanitized `RegridDecodeError("Regrid response failed schema validation")`.
+- `paged_search_typed` calls `_paged_search(client.raw, ..., typed=True)`, validating each raw page via `_validate(ParcelResponse, ...)` before merging or updating `progress`, and re-validates the final merged `ParcelResponse` (converting `ValidationError` and `RecursionError` outside the `except` block into sanitized `RegridDecodeError("Regrid response failed schema validation")`).
 
 ### `TypedRegridClient` Property Parity (`src/regrid/typed.py`)
 
@@ -79,9 +90,9 @@ During execution:
 
 ## 4. CLI Delegation Map (`src/regrid/cli.py`)
 
-- `cli._PagingError` aliases `regrid.paging.PagingError`; `cli._paged_search` delegates to `regrid.paging.paged_search` with `on_note=lambda msg: print(f"regrid: {msg}", file=sys.stderr)`.
-- `cli.py` maps SDK `PagingError` messages via `_CLI_PAGING_MESSAGES` to preserve exact existing `--max-records` stderr strings and exit status `1`.
-- On mid-stream `RegridError` or `PagingError`, `cli.py` uses `regrid.paging._paged_result(progress["merged"], progress["features"], progress["pages"], False, on_note=...)` to print the partial JSON envelope before reporting the sanitized error and `regrid: requests made: N`.
+- `cli.py` imports `PagingError`, `paged_search`, and `partial_paged_result` directly from `regrid.paging`; `cli._paged_search` delegates to `paged_search(..., on_note=_cli_paging_note)` printing `regrid: <msg>` to stderr.
+- `cli.py` maps SDK `PagingError.code` values (`PAGING_ERR_*`) via `_CLI_PAGING_MESSAGES` to preserve exact existing `--max-records` stderr strings and exit status `1`.
+- On mid-stream `RegridError` or `PagingError`, `cli.py` calls public `partial_paged_result(progress, on_note=_cli_paging_note)` to print the partial JSON envelope before reporting the sanitized error and `regrid: requests made: N`.
 
 ## 5. Coverage & Compatibility Assessment
 

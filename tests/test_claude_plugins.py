@@ -226,6 +226,8 @@ def test_owner_portfolio_command_is_bounded_and_scoped():
     assert "US" in text
     assert "fields[owner][ilike]" in text
     assert "return_count" in text
+    assert "free count" not in text.lower()
+    assert "1.1" in text and "upgrade_workflow" in text
     assert "return_parcels=true" in text
     assert "offset_id=0" in text
     assert "authorized_retry=True" in text

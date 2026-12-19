@@ -14,7 +14,7 @@ a structured handoff, requested checkpoint, or contract validation. The
 [synthetic example](result-example.json) is optional when an example is needed.
 The contract is portable; it does not require another skill or a saved file.
 Legacy version `1.0` remains supported; explicitly use version `1.1` for tagged
-owner, point, area, or filter queries and reconciliation records.
+owner, point, area, or filter queries, diagnostic attempts, and reconciliation records.
 
 ## Envelope and identity
 

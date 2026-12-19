@@ -100,8 +100,9 @@ only when `fields.py` lacks the field, one request each, reserved as a diagnosti
 Detailed usage: `/usage/detailed` only for "how many lookups are left" questions;
 never per-token breakdowns (they can expose token fragments). `/usage` serves setup checks.
 
-Only point, area, and query list `return_count`, `return_geometry`, and
-`offset_id` pagination; address, APN, owner, and Regrid ID do not. For APNs,
+Among parcel routes, only GET point, area, and query list `return_count`,
+`return_geometry`, and `offset_id` (POST point omits `offset_id` and `return_geometry`);
+address, APN, owner, Regrid ID, and `/parcels/path` list none of them. For APNs,
 pass the value exactly as supplied even though the spec types `parcelnumb`
 as integer; HAR values are strings, so leading zeros and punctuation survive.
 
@@ -180,16 +181,16 @@ parameters, and `{"geojson": <geometry>}` as the body (the shape the SDK sends):
 A `/parcels/point` POST example has the same shape, with `lat`/`lon` omitted and the
 Point or MultiPoint GeoJSON in the body, plus return_stacked=false and the same four
 false premium flags. POST point takes no `offset_id` or `return_geometry`; POST area
-accepts `limit`, `radius`, `return_count`, `offset_id`, `return_geometry` and the
-premium flags. Every other POST (`/report`, Batch creation) stays forbidden, as do
-`/client_token/typeahead` and all DELETEs. Both POST point and POST area accept
-`return_parcels=true` (verified live), and GET searches set it explicitly.
+accepts the same query options as GET area (with `geojson` in the JSON body). Every other
+POST (`/report`, Batch creation) stays forbidden, as do `/client_token/typeahead` and all
+DELETEs. Both POST point and POST area accept `return_parcels=true` (verified live), and
+GET searches set it explicitly.
 
 ### Response options
 
 Pass only what the endpoint supports ([endpoints.json](endpoints.json) lists the GET
-operations; POST point and area accept the narrower set above);
-all four are off unless asked.
+operations; POST area shares GET area's options, while POST point omits `offset_id` and
+`return_geometry`); all four are off unless asked.
 
 - `return_field_labels=true`: adds readable labels (`field_labels`) beside `fields`.
 - `return_custom=true`: adds county-specific fields.
@@ -285,7 +286,9 @@ Dated observations, not instructions; the live schema takes precedence.
   outer connection's `x-regrid-token` header, using the pre-suffix title. The response had
   `usage` and no MCP error; no parcels were retrieved. This verifies direct MCP header
   forwarding, not Claude/Cowork import or credential storage.
-- The address example above is schema-verified but has not been executed through MCP.
+- The literal `12 Mountwell Ave` example above has not been executed; a live
+  `GET /parcels/address` call through Claude Code's native HTTP MCP server succeeded on
+  December 13, 2026.
 - November 20, 2026: a live SDK check verified POST point accepts `return_parcels=true`.
 - November 24, 2026 at `https://support.regrid.com/mcp`: direct Streamable HTTP MCP check
   (Regrid Support `2.3.1`, protocol `2025-03-26`, `x-regrid-token` header) confirmed

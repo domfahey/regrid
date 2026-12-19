@@ -11,7 +11,7 @@
 
 Use the [result schema](result.schema.json) envelope for batches, handoffs, or
 checkpoints (see [composition](composition.md) for fields): `1.0` remains supported;
-select `1.1` for tagged search queries or reconciliation. The ledger tracks this
+select `1.1` for tagged search queries, diagnostic attempts, or reconciliation. The ledger tracks this
 workflow's requests conservatively and is not a billing cap; account usage counters
 reflect other clients and lag, so they cannot replace it.
 

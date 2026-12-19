@@ -22,6 +22,9 @@ make check
 `make check` runs lint, formatting checks, type checking, and mocked tests with
 at least 95% combined line/branch coverage overall and per module. No credentials are needed.
 Run `make e2e` for local HTTPS tests; OpenSSL and localhost sockets are required.
+For HTML map rendering changes, also run the opt-in headless-browser QA suite via
+`uv sync --group dev --group browser` and `make browser-qa` (add `--live-cdn` via
+`.venv/bin/python -m pytest -m browser --live-cdn` to check live Leaflet/Esri loads).
 Do not run `make live` or `make live-full` as ordinary tests: they require your own account and may
 consume paid records. Never attach tokens, `.env`, private records, or unredacted
 HTTP logs to issues or pull requests. Use synthetic fixtures.
@@ -33,10 +36,13 @@ Use Conventional Commit subjects such as `fix: preserve omitted fields`.
 
 ## Plugin changes
 
-Canonical skills live under `plugins/regrid-research/skills/`. Edit offline helpers
-under `src/regrid/offline/` and sync them with `make sync`
+Canonical skills live under `plugins/regrid-research/skills/` and slash commands live
+under `plugins/regrid-research/commands/` (shipped in the Claude Code and Cowork archives
+only). Edit offline helpers under `src/regrid/offline/` and sync them with `make sync`
 (`.venv/bin/python scripts/sync_skill_helpers.py`) rather than editing the skill
-copies directly. Build archives with `make plugin-build`
+copies directly. Edit US parcel/addon field catalogs under `src/regrid/data/*_fields.json`
+and regenerate `src/regrid/parcel_fields.py` plus the compact skill `references/*_fields.json`
+catalogs with `make generate`. Build archives with `make plugin-build`
 (`.venv/bin/python scripts/build_claude_plugins.py`); generated archives stay in
 ignored `dist/`. Validate eval fixtures with `make eval-validate`. See the
 plugin's [evaluation guide](plugins/regrid-research/evals/README.md).
