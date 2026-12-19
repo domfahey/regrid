@@ -77,7 +77,7 @@ HTTPX request/debug logging can still include Tileserver query URLs or headers, 
 
 ## Testing and Extension
 
-The [contract inventory](docs/api-coverage.md) maps all 33 supplied operations to exact SDK and CLI wire assertions. Mocked tests exercise endpoint serialization, country differences, model validation, CLI output, and errors. `make check` enforces lint, formatting, typing, and 95% combined line/branch coverage overall and per module. Separate `make e2e` tests use a local HTTPS server, temporary trusted certificates, and subprocess CLI calls; they require socket access and never contact Regrid.
+The [contract inventory](docs/api-coverage.md) maps all 33 supplied operations to exact SDK and CLI wire assertions. Mocked tests exercise endpoint serialization, country differences, model validation, CLI output, and errors. `make check` enforces lint, formatting, typing, and 95% combined line/branch coverage overall and per module. Separate `make e2e` tests use a local HTTPS server, temporary trusted certificates, and subprocess CLI calls; they require socket access and never contact Regrid. Opt-in `make browser-qa` tests (`tests/test_map_browser.py`, `@pytest.mark.browser`) verify rendered map HTML/JS/DOM/XSS behavior in headless Chromium/Chrome against SRI-verified vendored Leaflet `1.9.4` fixtures (or live CDN via `--live-cdn`).
 
 For a new endpoint, add its route and exact options, extend request validation, provide an appropriate typed response and facade method, then expose the CLI command. Add mocked request/response tests (`tests/test_api_contract.py`), an E2E test (`tests/test_e2e*.py`, enforced by `tests/test_e2e_inventory.py`), CLI and method docs (`README.md` `## Methods` and `plugins/regrid-research/skills/property-research/references/cli.md`, enforced by `tests/test_cli_docs.py`), [docs/api-coverage.md](docs/api-coverage.md), and `changelog.md`. Preserve raw access for upstream responses that are not yet modeled.
 
@@ -87,8 +87,8 @@ The parcel and addon field catalogs are bundled package data (`src/regrid/data/p
 
 ## Plugin and Offline Helper Boundary
 
-Canonical Claude skills, slash commands (`commands/`), contracts, and evaluation fixtures live in `plugins/regrid-research/`. Standard-library offline helpers in `src/regrid/offline/` (`map.py`, `fields.py`, `freshness.py`) are synced byte-identically into `plugins/regrid-research/skills/property-research/scripts/` via `make sync` (`scripts/sync_skill_helpers.py`, enforced by `tests/test_skill_helper_sync.py`), while `workflow.py` is skill-only for checkpoint/handoff ledgers. `make plugin-build` (`scripts/build_claude_plugins.py`) builds deterministic Cowork, Claude Code, and standalone skill ZIPs in `dist/` from this single source tree (shipping `commands/` only in the two plugin archives).
+Canonical Claude skills, slash commands (`commands/`), contracts, and evaluation fixtures live in `plugins/regrid-research/`. Standard-library offline helpers in `src/regrid/offline/` (`map.py`, `fields.py`, `freshness.py`) are synced byte-identically into `plugins/regrid-research/skills/property-research/scripts/` via `make sync` (`scripts/sync_skill_helpers.py`, enforced by `tests/test_skill_helper_sync.py`), while `workflow.py` is skill-only for checkpoint/handoff ledgers. `make plugin-build` (`scripts/build_claude_plugins.py`) builds deterministic Cowork, Claude Code, and standalone skill ZIPs in `dist/` from this single source tree (shipping `commands/` and `.claude-plugin/icon.png` only in the two plugin archives).
 
 ## Architecture Decision Records
 
-Settled architectural decisions and their trade-offs are recorded in [docs/adr/](docs/adr/README.md). Open design spikes and unapproved proposals live in `docs/proposals/`.
+Settled architectural decisions and their trade-offs are recorded in [docs/adr/](docs/adr/README.md). Design spikes and proposals (open or historical) live in `docs/proposals/`.

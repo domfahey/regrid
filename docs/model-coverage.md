@@ -16,7 +16,7 @@ The typed client validates the response structures and field types defined by th
 | Public field schemas | `SchemaResponse`, `SchemaField` | Typed wrapped and direct field maps through `field_definitions`; `schema_` and raw extras remain available |
 | Usage | `UsageResponse` and nested cycle/history/token models | All supplied ordinary usage fields |
 | Detailed usage | `DetailedUsageResponse` and nested rows/history models | Country/service grouping, parcel/addon counts, dates, and area |
-| US and Canadian source metadata | `VerseResponse`, `VerseFeature`, `VerseProperties` | All supplied property names, including `admin2_slug`, `admin2_center`, and `shapefile_size_flag` |
+| US and Canadian source metadata | `VerseResponse`, `VerseCollection`, `VerseFeature`, `VerseProperties` | All supplied property names, including `admin2_slug`, `admin2_center`, and `shapefile_size_flag` |
 | Temporary client token | `ClientTokenResponse` | Secret token and expiration; explicit export reveals token intentionally |
 | Data issue report | `ReportResponse` | Message and report ID |
 | TileJSON | `TileJSON` | Tile URLs and common metadata; unknown TileJSON extensions retained |

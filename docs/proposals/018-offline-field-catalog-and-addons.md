@@ -1,4 +1,13 @@
-# Phase A Design Proposal: Complete Offline US Field Catalog and Addon Schemas (Plan 018)
+# Proposal 018: Complete Offline US Field Catalog and Addon Schemas (Plan 018)
+
+| Field | Value |
+|---|---|
+| **Proposal ID** | 018 |
+| **Plan** | `plans/018-spike-complete-offline-us-field-catalog.md` |
+| **Status** | Implemented (2026-12-14, Plan 018 Phase B, PR #50, `abf4b60`) |
+| **Scope** | Offline US parcel metadata gap-fill, 4 public addon schema snapshots, and `--schema` lookup |
+
+*Sections 1–4 record the original `2026-11-29` Phase A design snapshot and pre-implementation estimates; see the Phase B completion note at the bottom for final delivered counts.*
 
 **Maintainer Decision Table**:
 
@@ -53,4 +62,4 @@ To support richer offline inspection without bloating the compact skill catalog 
 
 ---
 
-*Phase B implemented on 2026-12-14 using DEC-01–DEC-04: all 169 US parcel fields verified against the 15 Regrid category pages and query guide (`0` null categories/standardized/sources, `3` explicitly null `queryable` `census_*_school_district` fields); live public `/schemas/*` snapshots saved with `observed_date: "2026-12-14"` (`zoning`: 26, `building`: 19, `address`: 37, `enhanced_ownership`: 60); `--schema` and expanded `KEYS` added to `fields.py` and `regrid fields`.*
+*Phase B implemented on 2026-12-14 (PR #50, `abf4b60`) using DEC-01–DEC-04: all 169 US parcel fields verified against the 15 Regrid category pages and query guide (`0` null categories/standardized/sources, `3` explicitly null `queryable` `census_*_school_district` fields, `18` `preferred_alternatives`); live public `/schemas/*` snapshots saved with `observed_date: "2026-12-14"` (`zoning`: 26, `building`: 19, `address`: 37 [reconciling the Phase A 36 estimate], `enhanced_ownership`: 60); compact `references/fields.json` is `39.7 KB`, `SKILL.md` is `813` words (< 950 cap), and `--schema` plus expanded `KEYS` were added to `fields.py` and `regrid fields`.*

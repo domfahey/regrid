@@ -34,8 +34,8 @@ agent evaluation result.
 spreadsheet preservation, report reuse, interrupted-batch resumption, a shared
 budget across stages, conflicting source observations, and absent optional skills.
 `--suite all` combines research, composition and feature, and `validate --suite all`
-also checks `composability-regressions.json`, `composability-rubric.json`, and
-`discovery-rubric.json`. The packet includes the current canonical skill and
+also checks `trigger-cases.json`, `composability-regressions.json`,
+`composability-rubric.json`, `discovery-cases.json`, and `discovery-rubric.json`. The packet includes the current canonical skill and
 its references, including the result schema and batch procedure, so the agent can
 produce a self-contained handoff. `--without-skill` omits those materials; a fair
 baseline requiring schema-valid output must supply the same schema separately.
@@ -207,7 +207,7 @@ helper execution and Cowork acceptance remain separate gates.
 
 Each attempted trial writes `prompt.json`, `trace.jsonl`, `stderr.txt`, and
 `record.json` under `<model>-<case>-<variant>/`; `summary.json` includes all
-24 planned trials, including skipped ones. Exit 0 means every CLI trial completed,
+planned trials (24 by default, or the subset selected by `--model`/`--case`), including skipped ones. Exit 0 means every CLI trial completed,
 not that semantic grading passed. Exit 1 means at least one trial did not complete;
 configuration/output-directory errors exit 2. Existing output directories are
 never overwritten.
@@ -308,11 +308,12 @@ validation. The historical skill report excluded HTTPS E2E tests; the later
 `make check`, all four local HTTPS tests, plugin packaging, and package builds on
 Python 3.10 and 3.12. Local HTTPS tests also passed before publication.
 
-The [0.4.0 acceptance report](https://github.com/domfahey/regrid/blob/main/plugins/regrid-research/evals/results/authoring-0.4.0-report.json) records
-the current external blockers: Claude CLI OAuth has expired and cannot refresh;
+The [0.4.0 acceptance report](https://github.com/domfahey/regrid/blob/main/plugins/regrid-research/evals/results/authoring-0.4.0-report.json) recorded
+the external blockers at 0.4.0: Claude CLI OAuth had expired and could not refresh;
 Claude Desktop inspection failed with `cgWindowNotFound`. No new Claude model
-trial, baseline comparison, Cowork import, or authenticated Cowork lookup is
-claimed. After local `claude auth login`, use the discovery runner documented in
+trial, baseline comparison, Cowork import, or authenticated Cowork lookup was
+claimed at 0.4.0 (later authenticated Claude CLI evaluations on 0.9.7/0.9.8 are
+recorded above). After local `claude auth login`, use the discovery runner documented in
 the discovery runner section above, then grade each retained trace.
 
 Historical 0.3.0 verification: `make check` passed 671 tests, including 24 workflow-helper regressions
@@ -348,9 +349,8 @@ and are not shipped in the plugin ZIPs; see `results/forward-report.json` and
 `results/final-report.json` for those reports. The packaged live tool reference distinguishes executed calls
 from the schema-checked address example.
 
-Version 0.4.0 adds metadata-first filesystem discovery trials, without-skill
-baselines, distractor skills, model/CLI identifiers, and read traces. See the
-discovery runner section above. Checkpoint diagnostics now
-identify structural paths without exposing values; `workflow.py save INPUT DEST`
-validates before writing and requires `--replace` to overwrite. Python 3.10+
-and the standard library are sufficient.
+Historical 0.4.0 additions: version 0.4.0 added metadata-first filesystem discovery
+trials, without-skill baselines, distractor skills, model/CLI identifiers, and read
+traces (see the discovery runner section above), plus structural checkpoint diagnostics
+and `workflow.py save INPUT DEST` validation with `--replace`. The current shipped
+helper requires Python 3.11+ and the standard library.

@@ -14,7 +14,7 @@ Reference saved October 27, 2026 from the Regrid OpenAPI specification and two g
 
 Base URL: `https://app.regrid.com/api/v2`
 
-Authentication: `token` query parameter. Public schema endpoints explicitly disable authentication. Keep the main token server-side and redact it from logs and URLs shown to users.
+Authentication: Parcel API v2 accepts the `x-regrid-token` HTTP header or `token` query parameter; this SDK sends `x-regrid-token` in the HTTP header for Parcel API v2 and retains the `token` query parameter only for Tileserver v1. Public schema endpoints explicitly disable authentication. Keep the main token server-side and redact it from logs, headers, and URLs shown to users.
 
 | Endpoint | Purpose and notable parameters |
 | --- | --- |
@@ -110,7 +110,7 @@ Recommended application controls derived from the guide:
 These upstream OpenAPI quirks from the supplied contract are handled in the SDK and documented in [docs/api-coverage.md](docs/api-coverage.md):
 
 - APNs are preserved as application strings despite the specification's integer type, retaining leading zeros, alphanumeric identifiers, and numeric precision.
-- `return_parcels` is sent explicitly when set because its documented and schema defaults conflict.
+- `return_parcels` is sent explicitly by default (`True`) on endpoints that support it unless overridden, because its documented and schema defaults conflict.
 - Several polygon examples omit the closing coordinate; valid rings repeat the first coordinate and contain at least four positions.
 - Example query strings are embedded in several OpenAPI path keys; the SDK normalizes these to the actual endpoint path with separate query parameters.
 - Some request schemas constrain arrays more narrowly than endpoint descriptions, and some examples have inconsistent types.

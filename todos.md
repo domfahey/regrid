@@ -125,7 +125,7 @@ features/polish (`P2`–`P3`).
   returned 36 definitions).
 
 - [x] **P0 eval follow-up fixes & targeted Claude CLI retests** (2026-11-24, authorized,
-  `live_calls=0`, Claude CLI `2.1.331`, retest model cost `$1.5228`):
+  `live_calls=0`, Claude CLI `2.1.331`, retest model cost `$1.5227`):
   clarified `ll_last_refresh` as per-parcel in `parcel_fields.json` / `fields.json` /
   `cli.md` / `mcp-tools.md`, aligned `trigger_13` (Toronto) to `none`, added structured
   handoff and checkpoint-audit cues to `SKILL.md` frontmatter, raised
@@ -158,12 +158,12 @@ features/polish (`P2`–`P3`).
   `https://support.regrid.com/mcp` with `x-regrid-token` verified `tools/list` (`tools.json`
   parity), `list-specs`, authenticated `GET /usage`, and `POST /parcels/area` with
   `return_parcels=true` (`limit=1`, returning `area` + 1 parcel feature with geometry and
-  fields). Claude Code / Cowork host UI import remains tracked in P1 #2.
+  fields). Remaining GUI host checks (`claude_apps` and `cowork`) are tracked in P1 #1 (`claude_code` was later verified on `0.9.9` and `0.9.10`).
 
 ## Watch
 
 - Keep `property-research/SKILL.md` under its 950-word cap (`tests/test_claude_plugins.py`;
-  currently **813 words**, 137 words of headroom); move verbose guidance into references when
+  currently **814 words**, 136 words of headroom); move verbose guidance into references when
   adding features.
 
 ## Not doing (left out on purpose)

@@ -10,7 +10,7 @@ Use the property-research skill and its Regrid MCP tools (`<skill>/references/mc
 
 Require BOTH an owner search string AND a US geographic scope (`path`, e.g. `/us/nj/camden`, or `geojson`); stop and ask if either is missing. Never issue an unscoped `/parcels/query` and never use `/parcels/owner` (which lacks `return_count` and `offset_id` paging).
 
-1. **Free count (1 request, 0 records):** Reserve 1 `kind="diagnostic"` (`record_limit=0`) attempt in `<skill>/references/batch.md` ledger.
+1. **Count check (1 request, 0 records):** Reserve 1 `kind="diagnostic"` (`record_limit=0`) attempt in a `1.1` `<skill>/references/batch.md` ledger (upgrade any `1.0` ledger via `upgrade_workflow`).
    - **Over MCP (`<skill>/references/mcp-tools.md`):** Query `/parcels/query` with `fields[owner][ilike]`, the US scope (`path` or `geojson`), `return_count=true`, `limit=1`, `return_parcels=true`, `return_geometry=false`, `return_stacked=false`, and all four premium flags (`return_zoning`, `return_matched_buildings`, `return_matched_addresses`, `return_enhanced_ownership`) set to `false`.
    - **CLI fallback in Claude Code (`<skill>/references/cli.md`):** Run without `--max-records`:
      `regrid query --fields '{"owner":{"ilike":"OWNER"}}' --options '{"path":"/us/...","return_count":true,"limit":1,"return_geometry":false,"return_stacked":false,"return_zoning":false,"return_matched_buildings":false,"return_matched_addresses":false,"return_enhanced_ownership":false}' --validate-fields`

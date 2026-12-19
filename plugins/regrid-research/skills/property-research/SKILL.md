@@ -65,7 +65,7 @@ sources.
    read-only; make no issue reports or external writes.
 3. For one property, set `limit=1` and `return_parcels=true`, and disable stacked and
    premium flags when supported and not requested. Request geometry only for maps or
-   GeoJSON exports (`return_geometry=true` on point, area, and query searches); other
+   GeoJSON exports (`return_geometry=true` on GET point, area, and query searches); other
    lookups include it by default (`null` when absent; [map guide](references/map.md)).
    Never paste geometry into chat; pass only supported options.
 4. Separate execution from identity: `lookup_status` is `success`, `error`, or

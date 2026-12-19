@@ -77,7 +77,7 @@ uv add /absolute/path/to/regrid
 | `make lint` | Run Ruff lint checks |
 | `make format` | Format source and tests |
 | `make format-check` | Verify formatting without editing files |
-| `make typecheck` or `make type` | Run mypy on the SDK and CLI |
+| `make typecheck` or `make type` | Run mypy on `src/`, `scripts/`, plugin evals, and bundled skill helpers |
 | `make test` | Run mocked tests and require at least 95% combined line and branch coverage overall and per module |
 | `make doctor` | Check `.env` presence and a nonblank, non-placeholder effective token locally; no API calls |
 | `make live` | Explicit bounded live Regrid smoke test; requires token; uses the default test address |
@@ -88,8 +88,8 @@ uv add /absolute/path/to/regrid
 | `uv build` | Build wheel and allowlisted source archives into `dist/` |
 | `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
 | `make sync` (`.venv/bin/python scripts/sync_skill_helpers.py [--check]`) | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
-| `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py [--check]`) | Regenerate `src/regrid/parcel_fields.py` from `src/regrid/data/parcel_fields.json` and the skill's compact `references/fields.json` + addon `*_fields.json` catalogs |
-| `.venv/bin/python scripts/generate_skill_fields.py [--check]` | Regenerate the skill's compact `references/fields.json` and addon `*_fields.json` catalogs from `src/regrid/data/` |
+| `make generate` | Regenerate `src/regrid/parcel_fields.py` and the skill's compact `references/fields.json` + addon `*_fields.json` catalogs from `src/regrid/data/` |
+| `.venv/bin/python scripts/generate_{parcel,skill}_fields.py [--check]` | Run or drift-check the parcel-fields and skill-catalog generators individually |
 | `make eval-validate` (`.venv/bin/python plugins/regrid-research/evals/run.py validate --suite all`) | Validate plugin eval fixtures, schemas, and rubrics |
 
 Coverage includes every SDK and CLI module; XML output is written to ignored `coverage.xml`. E2E tests are separate from `make check`: they require `openssl` and permission to bind a localhost port, generate temporary TLS keys, and verify TLS using a temporary trusted certificate. They do not contact Regrid or incur API charges. Run `make check && make e2e` for the full offline suite. `make live` is a separate, explicitly invoked service check that can incur a parcel charge. Override `PYTHON` if using a virtual environment other than `.venv`.
@@ -133,7 +133,7 @@ Every API command prints `regrid: requests made: N` on stderr. It is the last li
 
 **Maps and exports.** `regrid map RESPONSE OUTPUT [--feature N] [--all-candidates] [--retrieved-at ISO] [--neighbours FILE] [--replace]` renders offline. The output must differ from both input files. `regrid address-map ADDRESS OUTPUT [--path SCOPE] [--save-response FILE] [--retrieved-at ISO] [--neighbours] [--replace]` makes one address request and saves the response next to the page by default. With `--neighbours`, a mappable subject with usable coordinates permits one extra request for up to 25 parcels within 100 m.
 
-Maps and exports use `properties.fields.path` when `properties.path` lacks a usable string. A nonempty path outside `/us/` in either location disqualifies a parcel. Each polygon must have positive area after subtracting holes, including each member of a MultiPolygon. Extra vertices along a straight edge do not change its measured area. The page embeds only checked geometry types and coordinates and loads Leaflet and Esri imagery in the browser. `regrid export RESPONSE` preserves original GeoJSON geometry and IDs, writes core columns to CSV and GeoJSON properties, and adds remaining fields with `--all-fields`. Existing output files require `--replace`.
+Maps and exports use `properties.fields.path` when `properties.path` lacks a usable string. A nonempty path outside `/us/` in either location disqualifies a parcel. Each polygon must have positive area after subtracting holes, including each member of a MultiPolygon. Extra vertices along a straight edge do not change its measured area. The page embeds only checked geometry types and coordinates and loads Leaflet and Esri imagery in the browser. `regrid export RESPONSE` preserves original GeoJSON geometry and exports Regrid IDs (`ll_uuid`) as given, writes core columns to CSV and GeoJSON properties, and adds remaining fields with `--all-fields`. Existing output files require `--replace`.
 
 **County dates.** `regrid freshness` reuses its `/verse` cache for 30 days by default (`--max-age-days N`) and only for the same `--base-url`. A stale cache or `--refresh` triggers one request. The cache accepts wrapped responses and bare GeoJSON features or collections with null optional fields. A response without usable US county data fails without replacing a good cache. A valid listing can be cached even if it lacks the requested county.
 

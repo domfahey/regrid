@@ -18,13 +18,13 @@
 
 ---
 
-## 2. Endpoint Split Analysis & Token-Header Safety
+## 2. Endpoint Split Analysis & Token-Header Safety *(Phase A pre-implementation analysis, 2026-11-29)*
 
 ### A. Endpoint Classification
-`RegridClient._send()` (`src/regrid/client.py:113`) currently injects `params["token"] = self._token.get_secret_value()` into every non-public request. Based on `client.py:177`, OpenAPI specifications (`plugins/regrid-research/skills/property-research/references/endpoints.json:4-14`), and service architecture, requests split into three distinct buckets:
+Prior to Phase B, `RegridClient._send()` (`src/regrid/client.py`) injected `params["token"] = self._token.get_secret_value()` into every non-public request. Based on `client.py`, OpenAPI specifications (`plugins/regrid-research/skills/property-research/references/endpoints.json:4-14`), and service architecture, requests split into three distinct buckets:
 
 1. **Public Endpoints (`public=True`)**:
-   - Paths: `/schemas/*` (`path.startswith("/schemas/")` at `src/regrid/client.py:177`).
+   - Paths: `/schemas/*` (`path.startswith("/schemas/")` in `src/regrid/client.py`).
    - Behavior: No credentials sent (query param or header). No change needed.
 2. **Parcel API v2 Endpoints (`https://app.regrid.com/api/v2/*`)**:
    - Paths: `/parcels/*`, `/client_token/*`, `/verse`, `/usage`, `/report`, etc.
@@ -74,16 +74,16 @@ with httpx.Client(follow_redirects=False, timeout=30) as client:
 |---|---|---|
 | **Security Impact** | Immediate removal of query-string tokens from Parcel API v2 requests. | Deferred security benefit until users opt in. |
 | **Backward Compatibility** | Transparent to SDK users; mock transports checking `request.url.params["token"]` need updates. | Fully backwards compatible; introduces new client parameter. |
-| **Complexity** | Low SDK surface area change; conditional auth based on base URL (`app` vs `tiles`). | Higher API surface complexity (`auth_mode` parameter) to be deprecated later. |
+| **Complexity** | Low SDK surface area change; explicit `auth_in="query"` on Tileserver methods (Phase B avoided fragile base-URL matching). | Higher API surface complexity (`auth_mode` parameter) to be deprecated later. |
 | **Recommendation** | **Recommended (Option A)**, provided live probes confirm header acceptance on both hosts. | Only recommended if downstream mock test breakage is deemed high risk. |
 
 ---
 
 ## 5. Downstream Blast Radius & Phase B Checklist
 
-### Blast Radius
-1. **Contract Tests (`tests/test_api_contract.py`)**: ~35 test assertions expecting `token=` in query strings will need updating to assert `x-regrid-token` header presence and absence of query token.
-2. **Mock Transports (`tests/test_client.py`, `tests/test_grids.py`)**: Test doubles asserting request parameters must inspect `request.headers.get("x-regrid-token")`.
+### Blast Radius *(Phase A pre-implementation estimate)*
+1. **Contract Tests (`tests/test_api_contract.py`)**: ~35 test assertions expecting `token=` in query strings updated to assert `x-regrid-token` header presence and absence of query token.
+2. **Mock Transports (`tests/test_client.py`, `tests/test_grids.py`)**: Parcel API v2 test doubles updated to inspect `request.headers.get("x-regrid-token")` (Tileserver/UTFGrid tests in `tests/test_grids.py` stayed on query `token=` under Phase B Option A).
 3. **Documentation (`README.md`, `architecture.md`, `SECURITY.md`)**: Update warnings regarding query-string token logging for Parcel API v2 requests.
 
 ### Phase B Checklist (Completed 2026-12-13)

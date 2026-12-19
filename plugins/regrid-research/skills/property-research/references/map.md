@@ -15,8 +15,8 @@ Claude Code and Cowork only; other hosts follow the steps below directly.
 ## Steps
 
 1. Request the boundary with the lookup itself; never spend another request on it.
-   On point, area, and query endpoints pass `return_geometry=true` (never `false`).
-   Address, APN, owner, and Regrid ID lookups have no such flag.
+   On GET point, area, and query endpoints pass `return_geometry=true` (never `false`).
+   Address, APN, owner, Regrid ID, `/parcels/path`, and POST point lookups have no such flag.
 2. Save the decoded `execute-request` JSON verbatim to `RESPONSE.json`. Do not
    reformat, re-indent, or trim coordinates; the helper checks the boundary against
    the recorded area.
