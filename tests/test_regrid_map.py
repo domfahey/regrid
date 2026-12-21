@@ -2276,14 +2276,20 @@ def test_merge_responses_path_guards_and_errors(tmp_path, monkeypatch):
         parcel_map._sibling_identity({"id": deep_dumps})
     with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
         parcel_map._sibling_identity({"deep": deep_dumps})
-    with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
-        parcel_map._encode_merged_json({"deep": deep_dumps})
+    with monkeypatch.context() as scoped:
+        # Indented json.dumps allocates O(depth^2) spaces before hitting Python 3.14's C limit.
+        def _boom_dumps(*_args, **_kwargs):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        scoped.setattr(parcel_map.json, "dumps", _boom_dumps)
+        with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+            parcel_map._encode_merged_json({"deep": []})
 
 
 def test_merge_responses_real_deep_json_file_raises_map_error(tmp_path):
-    # Real JSON file at depth ~993 passes _check_json_depth (< 1000) and hits RecursionError
-    # during indented JSON serialization (or json.loads on Python 3.11) without monkeypatching.
-    for depth in (993, DEEP_LOADS_DEPTH):
+    # Real JSON files at or above _MAX_JSON_DEPTH (1000) and DEEP_LOADS_DEPTH are rejected
+    # across all supported Python versions without monkeypatching.
+    for depth in (parcel_map._MAX_JSON_DEPTH, DEEP_LOADS_DEPTH):
         nested = "[" * depth + "]" * depth
         deep_file = tmp_path / f"deep_{depth}.json"
         deep_file.write_text(
@@ -2295,6 +2301,25 @@ def test_merge_responses_real_deep_json_file_raises_map_error(tmp_path):
         with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
             parcel_map.merge_responses([deep_file], out)
         assert not out.exists()
+
+    # Depth 993 (< _MAX_JSON_DEPTH) hits RecursionError during indented dumps on Python 3.11-3.12
+    # and succeeds on Python 3.13+; either way, it must never leak a raw RecursionError.
+    boundary_nested = "[" * 993 + "]" * 993
+    boundary_file = tmp_path / "deep_993.json"
+    boundary_file.write_text(
+        '{"parcels": {"type": "FeatureCollection", "features": '
+        f'[{{"type": "Feature", "id": 1, "properties": {{"deep": {boundary_nested}}}}}]}}}}',
+        encoding="utf-8",
+    )
+    boundary_out = tmp_path / "out_993.json"
+    try:
+        summary = parcel_map.merge_responses([boundary_file], boundary_out)
+    except MapError as exc:
+        assert str(exc) == "Response or input is nested too deeply"
+        assert not boundary_out.exists()
+    else:
+        assert summary["features"] == 1
+        assert boundary_out.exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privilege on Windows")
