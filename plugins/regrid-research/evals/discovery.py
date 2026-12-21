@@ -4,11 +4,41 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
+import sys
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from _skill_files import (
+        SKILL_HELPERS,
+        check_no_symlinks_under,
+        iter_skill_reference_files,
+    )
+else:
+
+    def _load_skill_files() -> ModuleType:
+        path = Path(__file__).resolve().with_name("_skill_files.py")
+        existing = sys.modules.get("_regrid_evals_skill_files")
+        existing_file = getattr(existing, "__file__", None)
+        if existing is not None and existing_file and Path(existing_file).resolve() == path:
+            return existing
+        spec = importlib.util.spec_from_file_location("_regrid_evals_skill_files", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Unable to load skill files helper from {path}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["_regrid_evals_skill_files"] = module
+        spec.loader.exec_module(module)
+        return module
+
+    _skill_files = _load_skill_files()
+    SKILL_HELPERS = _skill_files.SKILL_HELPERS
+    check_no_symlinks_under = _skill_files.check_no_symlinks_under
+    iter_skill_reference_files = _skill_files.iter_skill_reference_files
 
 ROOT = Path(__file__).resolve().parent
 SKILL = ROOT.parent / "skills/property-research"
@@ -18,32 +48,23 @@ SKILL = ROOT.parent / "skills/property-research"
 # (SKILL.md, references/*.md|json, and the four helper scripts); tests enforce this.
 def skill_allowlist(skill_root: Path = SKILL) -> tuple[str, ...]:
     """Derive staged property-research files, mirroring scripts/build_claude_plugins.py."""
-    if skill_root.is_symlink():
-        raise ValueError("Skill source symlinks are not permitted")
+    check_no_symlinks_under(
+        skill_root, "SKILL.md", message_prefix="Skill source symlinks are not permitted"
+    )
     files = ["SKILL.md"]
-    references = skill_root / "references"
-    if references.is_symlink():
-        raise ValueError("Skill source symlinks are not permitted")
-    if references.exists():
-        for path in sorted(references.rglob("*")):
-            if path.is_symlink():
-                raise ValueError("Skill source symlinks are not permitted")
-            if path.is_file() and path.suffix in {".md", ".json"}:
-                parts = path.relative_to(references).parts
-                if any(
-                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
-                    for part in parts
-                ):
-                    continue
-                files.append(path.relative_to(skill_root).as_posix())
-    scripts = skill_root / "scripts"
-    if scripts.is_symlink():
-        raise ValueError("Skill source symlinks are not permitted")
-    for helper in ("workflow.py", "map.py", "fields.py", "freshness.py"):
-        files.append(f"scripts/{helper}")
-    for relative in files:
-        if (skill_root / relative).is_symlink():
-            raise ValueError("Skill source symlinks are not permitted")
+    for path in iter_skill_reference_files(
+        skill_root, error_message="Skill source symlinks are not permitted"
+    ):
+        files.append(path.relative_to(skill_root).as_posix())
+    check_no_symlinks_under(
+        skill_root, "scripts", message_prefix="Skill source symlinks are not permitted"
+    )
+    for helper in SKILL_HELPERS:
+        relative = f"scripts/{helper}"
+        check_no_symlinks_under(
+            skill_root, relative, message_prefix="Skill source symlinks are not permitted"
+        )
+        files.append(relative)
     return tuple(files)
 
 
@@ -60,7 +81,7 @@ def read_json(path: Path) -> Any:
 
 def metadata(path: Path) -> dict[str, str]:
     text = path.read_text(encoding="utf-8")
-    if not (text.startswith("---\n") or text.startswith("---\r\n")):
+    if not text.startswith(("---\n", "---\r\n")):
         raise ValueError("Missing YAML frontmatter")
     parts = text.split("---", 2)
     if len(parts) < 3:
@@ -90,9 +111,9 @@ def stage(
     # Check all sources before creating any workspace; never follow symlinks.
     allowlist = skill_allowlist(SKILL)
     for relative in allowlist:
-        source = SKILL / relative
-        if source.is_symlink() or any(p.is_symlink() for p in source.parents):
-            raise ValueError("Skill source symlinks are not permitted")
+        source = check_no_symlinks_under(
+            SKILL, relative, message_prefix="Skill source symlinks are not permitted"
+        )
         if not source.is_file():
             raise ValueError(f"Missing allowlisted source: {relative}")
     output.mkdir(parents=True)
@@ -231,7 +252,7 @@ def compare(skill: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
         return {
             key: value
             for key, value in record.get("files", {}).items()
-            if key.startswith("data/") or key.startswith("support/")
+            if key.startswith(("data/", "support/"))
         }
 
     skill_inputs, baseline_inputs = shared_inputs(skill), shared_inputs(baseline)

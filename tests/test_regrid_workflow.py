@@ -1311,3 +1311,227 @@ def test_complete_attempt_rejects_unhashable_state_and_huge_int():
         workflow.ValidationError, match=r"^\$: Handoff must contain finite JSON values$"
     ):
         workflow.complete_attempt(doc, "attempt-000002", "success", 1)
+
+
+def test_clone_json_mutation_isolation_across_containers_and_workflow_ops():
+    class SubDict(dict):
+        pass
+
+    class SubList(list):
+        pass
+
+    class SubTuple(tuple):
+        pass
+
+    shared = {"k": [1, 2]}
+    original = {
+        "empty_dict": {},
+        "empty_list": [],
+        "empty_tuple": (),
+        "nested_dict": {"inner": [1, {"deep": "v"}]},
+        "nested_tuple": ("head", [10, {"flag": True}], (("inner_t", [20]), ())),
+        "shared_a": shared,
+        "shared_b": shared,
+        "sub_dict": SubDict(a=[3]),
+        "sub_list": SubList([{"b": 4}]),
+        "sub_tuple": SubTuple(([5],)),
+        "fallback_set": {1, 2},
+    }
+    snapshot = deepcopy(original)
+
+    cloned = workflow._clone_json(original)
+    assert cloned == snapshot
+    assert cloned is not original
+    assert cloned["empty_dict"] is not original["empty_dict"]
+    assert cloned["empty_list"] is not original["empty_list"]
+    assert type(cloned["nested_tuple"]) is tuple
+    assert type(cloned["nested_tuple"][2]) is tuple
+    assert type(cloned["nested_tuple"][2][0]) is tuple
+    assert cloned["shared_a"] is not cloned["shared_b"]
+
+    # Mutate every mutable container in the clone; original must remain untouched.
+    cloned["empty_dict"]["x"] = 1
+    cloned["empty_list"].append("x")
+    cloned["nested_dict"]["inner"][1]["deep"] = "changed"
+    cloned["nested_tuple"][1].append(99)
+    cloned["nested_tuple"][1][1]["flag"] = False
+    cloned["nested_tuple"][2][0][1].append(999)
+    cloned["shared_a"]["k"].append(3)
+    cloned["sub_dict"]["a"].append(4)
+    cloned["sub_list"][0]["b"] = 99
+    cloned["sub_tuple"][0].append(6)
+    cloned["fallback_set"].add(3)
+    assert original == snapshot
+    assert cloned["shared_b"] == {"k": [1, 2]}
+
+    # Root-level list, tuple, and scalar cloning.
+    root_tuple = ({"a": [1]}, ("b", [2]))
+    cloned_tuple = workflow._clone_json(root_tuple)
+    assert type(cloned_tuple) is tuple and type(cloned_tuple[1]) is tuple
+    cloned_tuple[0]["a"].append(9)
+    cloned_tuple[1][1].append(8)
+    assert root_tuple == ({"a": [1]}, ("b", [2]))
+    assert workflow._clone_json([]) == []
+    assert workflow._clone_json({}) == {}
+    assert workflow._clone_json(()) == ()
+    assert workflow._clone_json("plain") == "plain"
+
+    # Workflow operations isolate returned docs from caller-held input docs.
+    req = {"address": "12 Example Ave, Example NJ 08033", "parcel_id": None, "scope": None}
+    doc = workflow.new_workflow("iso", [req], 2, 2, schema_version="1.1")
+    req["address"] = "MUTATED"
+    assert doc["results"][0]["requested"]["address"] == "12 Example Ave, Example NJ 08033"
+
+    reserved = workflow.reserve_attempt(doc, ["input-000001"], 1)
+    settled = workflow.complete_attempt(reserved, "attempt-000001", "success", 1)
+    row = success(settled["results"][0])
+    updated = workflow.set_result(settled, row)
+    row["candidates"][0]["facts"]["recorded_owner"] = "MUTATED"
+    updated["results"][0]["candidates"][0]["facts"]["extra"] = [1]
+    assert settled["results"][0]["candidates"] == []
+    assert updated["results"][0]["candidates"][0]["facts"]["recorded_owner"] == "Example LLC"
+    assert reserved["attempts"][0]["state"] == "pending"
+    assert doc["attempts"] == []
+
+
+def test_clone_json_and_validation_preserve_scalar_subtypes_and_nesting_depth():
+    from enum import IntEnum
+
+    class Code(IntEnum):
+        ONE = 1
+
+    class SubFloat(float):
+        pass
+
+    class SubInt(int):
+        pass
+
+    class SubStr(str):
+        pass
+
+    payload = {
+        "bool_true": True,
+        "bool_false": False,
+        "int_one": 1,
+        "int_zero": 0,
+        "enum_val": Code.ONE,
+        "float_sub": SubFloat(2.5),
+        "int_sub": SubInt(7),
+        "str_sub": SubStr("ok"),
+        "utf8": "Café 東京",
+        "nested_tuple": (True, 1, Code.ONE, SubFloat(3.5), [False, 0]),
+    }
+    workflow._check_json_value(payload)
+    cloned = workflow._clone_json(payload)
+    assert type(cloned["bool_true"]) is bool and cloned["bool_true"] is True
+    assert type(cloned["bool_false"]) is bool and cloned["bool_false"] is False
+    assert type(cloned["int_one"]) is int and cloned["int_one"] == 1
+    assert type(cloned["int_zero"]) is int and cloned["int_zero"] == 0
+    assert type(cloned["enum_val"]) is Code and cloned["enum_val"] is Code.ONE
+    assert type(cloned["float_sub"]) is SubFloat and cloned["float_sub"] == 2.5
+    assert type(cloned["int_sub"]) is SubInt and cloned["int_sub"] == 7
+    assert type(cloned["str_sub"]) is SubStr and cloned["str_sub"] == "ok"
+    assert cloned["utf8"] == "Café 東京"
+    assert type(cloned["nested_tuple"]) is tuple
+    assert type(cloned["nested_tuple"][0]) is bool
+    assert type(cloned["nested_tuple"][1]) is int
+    assert type(cloned["nested_tuple"][2]) is Code
+    assert type(cloned["nested_tuple"][3]) is SubFloat
+    cloned["nested_tuple"][4].append(2)
+    assert payload["nested_tuple"][4] == [False, 0]
+
+    # Subclass invalid values are rejected with the exact finite-JSON error.
+    finite_msg = r"^\$: Handoff must contain finite JSON values$"
+    for bad in (
+        {"x": SubFloat("nan")},
+        {"x": SubFloat("inf")},
+        {"x": SubInt(10**5000)},
+        {"x": SubStr("\ud800")},
+        {SubStr("\ud800"): "x"},
+        [SubFloat("-inf")],
+        [SubStr("\ud800")],
+    ):
+        with pytest.raises(workflow.ValidationError, match=finite_msg):
+            workflow._check_json_value(bad)
+
+    # Exact nesting-depth boundary checks (including empty containers at the limit).
+    nesting_msg = r"^\$: Handoff nesting exceeds checkpoint limit$"
+    workflow._check_json_value({"a": []}, max_depth=2)
+    workflow._check_json_value({"a": {}}, max_depth=2)
+    workflow._check_json_value({"a": ()}, max_depth=2)
+    for over_limit in ({"a": [[]]}, {"a": [{}]}, {"a": [()]}, [[[]]]):
+        with pytest.raises(workflow.ValidationError, match=nesting_msg):
+            workflow._check_json_value(over_limit, max_depth=2)
+
+    # Iterative _clone_json handles deep nesting beyond Python's default recursion limit.
+    deep_list = _nested_list(1500)
+    cloned_deep_list = workflow._clone_json(deep_list)
+    assert cloned_deep_list is not deep_list
+    deep_tuple = _nested_tuple(1500)
+    cloned_deep_tuple = workflow._clone_json(deep_tuple)
+    assert type(cloned_deep_tuple) is tuple
+
+
+def test_batch_loop_100_completes_cleanly_and_accurately(tmp_path):
+    import subprocess
+    import sys
+
+    n = 100
+    requests = [request(f"{i} Example Ave, Example NJ 08033") for i in range(n)]
+    doc = workflow.new_workflow("batch-loop-100", requests, n + 1, n, schema_version="1.1")
+    doc = workflow.reserve_attempt(doc, [], 0, kind="diagnostic")
+    doc = workflow.complete_attempt(doc, "attempt-000001", "success", 0)
+
+    mid_snapshot = None
+    for i in range(n):
+        input_id = f"input-{i + 1:06}"
+        attempt_id = f"attempt-{i + 2:06}"
+        doc = workflow.reserve_attempt(doc, [input_id], 1)
+        doc = workflow.complete_attempt(doc, attempt_id, "success", 1)
+        row = success(doc["results"][i])
+        row["candidates"][0]["parcel_id"] = f"TEST-{i + 1}"
+        row["candidates"][0]["provenance"]["evidence_id"] = f"e-{i + 1}"
+        row["candidates"][0]["facts"] = {
+            "recorded_owner": f"Owner Café {i + 1}",
+            "active": i % 2 == 0,
+            "units": i % 2,
+            "acres": round(0.25 + i * 0.01, 2),
+        }
+        doc = workflow.set_result(doc, row)
+        if i == 49:
+            mid_snapshot = doc
+
+    workflow.validate(doc)
+    assert len(doc["results"]) == n
+    assert len(doc["attempts"]) == n + 1
+    assert doc["attempts"][0]["kind"] == "diagnostic"
+    assert doc["budget"] == {
+        "max_requests": n + 1,
+        "max_records": n,
+        "attempted_requests": n + 1,
+        "returned_records": n,
+        "uncertain_records": 0,
+    }
+    assert workflow.pending_input_ids(doc) == []
+    assert mid_snapshot is not None
+    assert mid_snapshot["budget"]["returned_records"] == 50
+    assert mid_snapshot["results"][99]["lookup_status"] == "not_attempted"
+
+    for i, row in enumerate(doc["results"]):
+        assert row["input_id"] == f"input-{i + 1:06}"
+        assert row["lookup_status"] == "success"
+        assert row["match_status"] == "confirmed"
+        facts = row["candidates"][0]["facts"]
+        assert type(facts["active"]) is bool and facts["active"] is (i % 2 == 0)
+        assert type(facts["units"]) is int and facts["units"] == i % 2
+
+    # Standalone stdlib-only check under python3 -I.
+    checkpoint = tmp_path / "batch-100.json"
+    workflow.save_checkpoint(doc, checkpoint, requested=True)
+    proc = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "validate", str(checkpoint)],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert proc.stdout.strip() == "Valid handoff/checkpoint"

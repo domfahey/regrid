@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
+from typing import Protocol, cast
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -24,13 +27,50 @@ TOKEN_PATTERN = re.compile(rb"(?<![A-Za-z0-9_])rg_[A-Za-z0-9_-]{8,}")
 PRIVATE_KEY_PATTERN = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
 
 
+class _SkillFilesModule(Protocol):
+    SKILL_HELPERS: tuple[str, ...]
+
+    def is_excluded_part(self, part: str) -> bool: ...
+
+    def check_no_symlinks_under(
+        self,
+        root: Path,
+        relative: str | Path,
+        *,
+        message_prefix: str = ...,
+    ) -> Path: ...
+
+    def iter_skill_reference_files(
+        self,
+        skill_root: Path,
+        *,
+        error_message: str = ...,
+    ) -> list[Path]: ...
+
+
+def _load_skill_files() -> _SkillFilesModule:
+    path = (REPO_ROOT / "plugins" / "regrid-research" / "evals" / "_skill_files.py").resolve()
+    existing = sys.modules.get("_regrid_evals_skill_files")
+    existing_file = getattr(existing, "__file__", None)
+    if existing is not None and existing_file and Path(existing_file).resolve() == path:
+        return cast(_SkillFilesModule, existing)
+    spec = importlib.util.spec_from_file_location("_regrid_evals_skill_files", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load skill files helper from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["_regrid_evals_skill_files"] = module
+    spec.loader.exec_module(module)
+    return cast(_SkillFilesModule, module)
+
+
+_SKILL_FILES = _load_skill_files()
+
+
 def read_public_file(root: Path, relative: str) -> bytes:
     """Read an allowlisted file only after rejecting symlinks in every component."""
-    path = root
-    for component in Path(relative).parts:
-        path = path / component
-        if path.is_symlink():
-            raise ValueError(f"Symlink not allowed in package: {relative}")
+    path = _SKILL_FILES.check_no_symlinks_under(
+        root, relative, message_prefix="Symlink not allowed in package"
+    )
     data = path.read_bytes()
     if TOKEN_PATTERN.search(data) or PRIVATE_KEY_PATTERN.search(data):
         raise ValueError(f"Possible credential in package file: {relative}")
@@ -40,42 +80,29 @@ def read_public_file(root: Path, relative: str) -> bytes:
 def skill_files(root: Path, name: str) -> dict[str, bytes]:
     prefix = f"skills/{name}"
     result = {f"{prefix}/SKILL.md": read_public_file(root, f"{prefix}/SKILL.md")}
-    references = root / prefix / "references"
-    if references.is_symlink():
-        raise ValueError(f"Symlink not allowed in package: {prefix}/references")
-    if references.exists():
-        for path in sorted(references.rglob("*")):
-            relative = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                raise ValueError(f"Symlink not allowed in package: {relative}")
-            if path.is_file() and path.suffix in {".md", ".json"}:
-                parts = path.relative_to(references).parts
-                if any(
-                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
-                    for part in parts
-                ):
-                    continue
-                result[relative] = read_public_file(root, relative)
+    for path in _SKILL_FILES.iter_skill_reference_files(
+        root / prefix, error_message="Symlink not allowed in package"
+    ):
+        relative = path.relative_to(root).as_posix()
+        result[relative] = read_public_file(root, relative)
     if name == "property-research":
-        for helper in ("workflow.py", "map.py", "fields.py", "freshness.py"):
+        for helper in _SKILL_FILES.SKILL_HELPERS:
             relative = f"{prefix}/scripts/{helper}"
             result[relative] = read_public_file(root, relative)
     return result
 
 
 def command_files(root: Path) -> dict[str, bytes]:
-    directory = root / "commands"
-    if directory.is_symlink():
-        raise ValueError("Symlink not allowed in package: commands")
+    directory = _SKILL_FILES.check_no_symlinks_under(
+        root, "commands", message_prefix="Symlink not allowed in package"
+    )
     if not directory.exists():
         return {}
     result: dict[str, bytes] = {}
     for path in sorted(directory.glob("*.md")):
         if path.is_symlink():
             raise ValueError(f"Symlink not allowed in package: commands/{path.name}")
-        if not path.is_file():
-            continue
-        if path.name.startswith(".") or path.name.lower().startswith(("credentials", "secrets")):
+        if not path.is_file() or _SKILL_FILES.is_excluded_part(path.name):
             continue
         result[f"commands/{path.name}"] = read_public_file(root, f"commands/{path.name}")
     return result
@@ -105,7 +132,7 @@ def build(source: Path, output: Path) -> list[Path]:
     common = {name: read_public_file(source, name) for name in BASE_FILES}
     manifest = json.loads(common[".claude-plugin/plugin.json"])
     version = manifest["version"]
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Plugin version must be three numeric components")
     license_bytes = read_public_file(source, LICENSE_FILE)
     skills_only = dict(common)

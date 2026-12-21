@@ -2,7 +2,7 @@ import errno
 import json
 import os
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -327,7 +327,7 @@ def test_freshness_keeps_result_when_cache_cannot_be_serialized(tmp_path, monkey
 
 
 def _aged(days):
-    when = datetime.now(timezone.utc) - timedelta(days=days)
+    when = datetime.now(UTC) - timedelta(days=days)
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 

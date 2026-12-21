@@ -48,6 +48,7 @@ class ClientSettings(_StrictModel):
         if (
             url.scheme != "https"
             or not url.host
+            or (url.port is not None and not 1 <= url.port <= 65535)
             or url.query
             or url.fragment
             or url.username

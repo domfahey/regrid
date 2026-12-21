@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path("src/regrid/data/parcel_fields.json")
 TARGET = Path("plugins/regrid-research/skills/property-research/references/fields.json")
 BASE_KEYS = ("name", "datatype", "tier", "category", "description")
-OPTIONAL_KEYS = ("queryable", "standardized", "preferred_alternatives")
+OPTIONAL_KEYS = ("queryable", "standardized", "preferred_alternatives", "units", "aliases")
 KEYS = (*BASE_KEYS, *OPTIONAL_KEYS)
 CATALOGS: tuple[tuple[Path, Path], ...] = (
     (SOURCE, TARGET),

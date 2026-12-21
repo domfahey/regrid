@@ -77,15 +77,16 @@ uv add /absolute/path/to/regrid
 | `make lint` | Run Ruff lint checks |
 | `make format` | Format source and tests |
 | `make format-check` | Verify formatting without editing files |
-| `make typecheck` or `make type` | Run mypy on `src/`, `scripts/`, plugin evals, and bundled skill helpers |
+| `make typecheck` or `make type` | Run `mypy --strict` on `src/`, `scripts/`, plugin evals, and bundled skill helpers |
 | `make test` | Run mocked tests and require at least 95% combined line and branch coverage overall and per module |
 | `make doctor` | Check `.env` presence and a nonblank, non-placeholder effective token locally; no API calls |
 | `make live` | Explicit bounded live Regrid smoke test; requires token; uses the default test address |
 | `make live-full` | Explicit live check of every read-only endpoint (about 26 requests, hard cap 30); requires token |
+| `make schema-check` | Zero-token live check of all 5 public US `/schemas/*` catalogs against bundled snapshots |
 | `make e2e` | Run subprocess and real local HTTPS tests |
 | `make browser-qa` | Run opt-in Playwright headless-browser QA tests for rendered HTML maps (`uv sync --group dev --group browser`; use `.venv/bin/python -m pytest -m browser --live-cdn` to check live `unpkg.com`/Esri) |
 | `make check` | Run lint, format-check, typecheck, and the coverage-gated mocked suite |
-| `uv build` | Build wheel and allowlisted source archives into `dist/` |
+| `uv build` | Build wheel and allowlisted source archives into `dist/` (verify with `.venv/bin/python scripts/verify_dist.py`) |
 | `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
 | `make sync` (`.venv/bin/python scripts/sync_skill_helpers.py [--check]`) | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
 | `make generate` | Regenerate `src/regrid/parcel_fields.py` and the skill's compact `references/fields.json` + addon `*_fields.json` catalogs from `src/regrid/data/` |
@@ -103,6 +104,7 @@ Coverage includes every SDK and CLI module; XML output is written to ignored `co
 .venv/bin/regrid apn "0012340000" --options '{"path":"/us/tx/dallas"}'
 .venv/bin/regrid point --lat 32.7767 --lon -96.7970 --options '{"radius":10,"limit":5}'
 .venv/bin/regrid query --validate-fields --fields '{"geoid":{"eq":"48113"}}' --options '{"limit":5}'
+.venv/bin/regrid validate-query --validate-fields --paging --fields '{"geoid":{"eq":"48113"}}' --options '{"limit":5}'   # offline query/paging validation, no request
 .venv/bin/regrid area --method POST --geojson @area.geojson --options '{"limit":5}'
 .venv/bin/regrid parcel-path /us/nj/camden/haddonfield/123 --options '{"return_parcels":true}'   # refresh a saved result by path
 .venv/bin/regrid usage --detailed
@@ -114,16 +116,17 @@ Coverage includes every SDK and CLI module; XML output is written to ignored `co
 .venv/bin/regrid address-map "123 Main St, Dallas, TX" parcel.html --neighbours   # opt-in: one extra request, up to 25 records
 .venv/bin/regrid point --lat 32.7767 --lon -96.7970 --options '{"limit":100}' --max-records 300   # bounded paging
 .venv/bin/regrid point --lat 32.7767 --lon -96.7970 --options '{"return_count":true}'   # count matches before pulling
-.venv/bin/regrid fields search owner          # offline field catalog, no request
+.venv/bin/regrid fields search owner          # offline field catalog (matches names, descriptions, categories, aliases; shows grounded units)
 .venv/bin/regrid fields explain usedesc
 .venv/bin/regrid fields --schema zoning explain max_far   # offline addon schema catalog (zoning, building, address, enhanced_ownership, all)
 .venv/bin/regrid freshness --path /us/nj/camden   # county data dates from a cached /verse response (refetched after 30 days; --max-age-days N)
 .venv/bin/regrid export parcel.json --csv parcel.csv --geojson parcel.geojson   # offline export
+.venv/bin/regrid merge page1.json page2.json --output merged.json [--replace]   # offline multi-page response merge
 ```
 
 Every API command prints `regrid: requests made: N` on stderr. It is the last line except for `address-map` and `freshness`, which can print final notes or errors afterward. SDK callers can read `RegridClient.request_count`.
 
-**Bounded searches.** Use `--max-records N` on `point` (GET), `area` or `query` with a positive integer `limit` in `--options`. The CLI manages the exclusive `offset_id` cursor, starting at 0 for ascending ID order. Without an initial cursor, point and area can return the first page in spatial order. The CLI rejects a supplied cursor, a truthy `return_count` or `return_parcels=false` when paging.
+**Bounded searches.** Use `--max-records N` on `point` (GET), `area` or `query` with a positive integer `limit` in `--options`. The CLI manages the exclusive `offset_id` cursor, starting at 0 for ascending ID order. Without an initial cursor, point and area can return the first page in spatial order. The CLI rejects a supplied cursor, `return_count=true` or `return_parcels=false` when paging.
 
 - The cap is `ceil(N / limit)` requests. Every returned parcel row counts toward N, including duplicates. With N = 5 and a limit of 2, three full pages request 2, 2 and 1 rows.
 - The result adds `pages` and `complete` to the merged response. Numeric parcel IDs such as `42` and `"42"` count as the same ID, and the first representation survives. The CLI merges sibling lists and FeatureCollections, retains keys first seen on later pages (including metadata and nulls), and emits a paging note for incompatible collection shapes. It removes siblings associated only with parcels trimmed beyond N when their UUIDs identify them.
@@ -133,13 +136,13 @@ Every API command prints `regrid: requests made: N` on stderr. It is the last li
 
 **Maps and exports.** `regrid map RESPONSE OUTPUT [--feature N] [--all-candidates] [--retrieved-at ISO] [--neighbours FILE] [--replace]` renders offline. The output must differ from both input files. `regrid address-map ADDRESS OUTPUT [--path SCOPE] [--save-response FILE] [--retrieved-at ISO] [--neighbours] [--replace]` makes one address request and saves the response next to the page by default. With `--neighbours`, a mappable subject with usable coordinates permits one extra request for up to 25 parcels within 100 m.
 
-Maps and exports use `properties.fields.path` when `properties.path` lacks a usable string. A nonempty path outside `/us/` in either location disqualifies a parcel. Each polygon must have positive area after subtracting holes, including each member of a MultiPolygon. Extra vertices along a straight edge do not change its measured area. The page embeds only checked geometry types and coordinates and loads Leaflet and Esri imagery in the browser. `regrid export RESPONSE` preserves original GeoJSON geometry and exports Regrid IDs (`ll_uuid`) as given, writes core columns to CSV and GeoJSON properties, and adds remaining fields with `--all-fields`. Existing output files require `--replace`.
+Maps and exports use `properties.fields.path` when `properties.path` lacks a usable string. A nonempty path outside `/us/` in either location disqualifies a parcel. Each polygon must have positive area after subtracting holes, including each member of a MultiPolygon. Extra vertices along a straight edge do not change its measured area. The page embeds only checked geometry types and coordinates and loads Leaflet and Esri imagery in the browser. `regrid export RESPONSE` preserves original GeoJSON geometry and exports Regrid IDs (`ll_uuid`) as given, writes core columns to CSV and GeoJSON properties, and adds remaining fields with `--all-fields`. `regrid merge INPUT [INPUT ...] --output OUTPUT [--replace]` merges saved multi-page parcel responses offline into one deduplicated JSON file. Existing output files require `--replace`.
 
 **County dates.** `regrid freshness` reuses its `/verse` cache for 30 days by default (`--max-age-days N`) and only for the same `--base-url`. A stale cache or `--refresh` triggers one request. The cache accepts wrapped responses and bare GeoJSON features or collections with null optional fields. A response without usable US county data fails without replacing a good cache. A valid listing can be cached even if it lacks the requested county.
 
 An explicit `--cache FILE` works on filesystems without hard links. If the CLI finds a symlink, an unrelated file or a change during its final cache validation, it skips replacement, warns on stderr and still reports the fetched dates. Use a dedicated cache path to avoid concurrent edits.
 
-Every API endpoint method has a CLI command: `point`, `area`, `address`, `apn`, `owner`, `query`, `parcel`, `parcel-path`, `typeahead`, `client-token-typeahead`, `schema`, `verse`, `usage`, `report`, `tilejson`, `tile`, and `grid`. Workflow commands build on them: `address-map` and `freshness` make API requests, while `map`, `export` and `fields` run offline with no token or client. The offline helpers live in the standard-library-only `regrid.offline` package (`map`, `fields`, `freshness`), which is also the source of the plugin's bundled scripts. Use `<command> --help` for arguments. `python -m regrid` is equivalent to the installed command.
+Every API endpoint method has a CLI command: `point`, `area`, `address`, `apn`, `owner`, `query`, `parcel`, `parcel-path`, `typeahead`, `client-token-typeahead`, `schema`, `verse`, `usage`, `report`, `tilejson`, `tile`, and `grid`. Workflow commands build on them: `address-map` and `freshness` make API requests, while `map`, `export`, `fields`, `merge`, and `validate-query` run offline with no token or client. The offline helpers live in the standard-library-only `regrid.offline` package (`map`, `fields`, `freshness`), which is also the source of the plugin's bundled scripts. Use `<command> --help` for arguments. `python -m regrid` is equivalent to the installed command.
 
 Use `--country ca` where Canadian endpoints are supported. `--options` accepts an object or `@file` containing JSON for supported SDK keyword parameters. `--fields` and `--geojson` also accept JSON or `@file`. Report details accept structured `--details` or plain `--details-text`; `report` submits an external data issue. The `client-token-typeahead` command intentionally prints the newly generated temporary token in its JSON response, so handle that output as a credential.
 
@@ -258,7 +261,7 @@ Account tokens are held as `SecretStr` internally. Temporary-token response mode
 
 ## Parcel field catalog
 
-The versioned US catalog contains **169 fields** from the supplied July 9, 2026 schema, accompanied by four offline US addon schema snapshots (`zoning`: 26 fields, `building`: 19 fields, `address`: 37 fields, `enhanced_ownership`: 60 fields; observed `2026-12-14` from `/schemas/*`). The parcel catalog records SQL datatypes, Standard/Premium tiers, category-specific documentation links, sources, standardization, preferred alternatives, and verified queryability. Field definitions are versioned `2026-07-09`; field metadata was verified across all 15 Regrid category pages and the query guide on `2026-12-14` (leaving `queryable` as `None` on the three `census_*_school_district` fields due to an upstream doc discrepancy). Standardization distinguishes `yes`, `no`, `some`, and `not-applicable`. Unknown metadata is `None`, not a claim that a field is unavailable. Standard fields are also included in Premium. No coverage percentages or entitlements are inferred.
+The versioned US catalog contains **169 fields** from the supplied July 9, 2026 schema, accompanied by four offline US addon schema snapshots (`zoning`: 26 fields, `building`: 19 fields, `address`: 37 fields, `enhanced_ownership`: 60 fields; observed `2026-12-14` from `/schemas/*`). The parcel catalog records SQL datatypes, Standard/Premium tiers, category-specific documentation links, sources, standardization, preferred alternatives, verified queryability, grounded `units` (26 fields; `None` where unspecified), and human-readable `aliases` (48 fields, matched only during local `regrid fields search` / `fields.py search` lookup and never rewritten into API field names). Field definitions are versioned `2026-07-09`; field metadata was verified across all 15 Regrid category pages and the query guide on `2026-12-14` (leaving `queryable` as `None` on the three `census_*_school_district` fields due to an upstream doc discrepancy). Standardization distinguishes `yes`, `no`, `some`, and `not-applicable`. Unknown metadata is `None`, not a claim that a field is unavailable. Standard fields are also included in Premium. No coverage percentages or entitlements are inferred.
 
 ```python
 from regrid.catalog import CATALOG_VERSION, PARCEL_FIELDS, load_addon_catalog
@@ -276,7 +279,7 @@ print(zoning.observed_date, len(zoning.fields))
 
 `ParcelFields` is also importable from `regrid.parcel_fields`. Accessing `.typed_fields` validates known US fields strictly and raises sanitized `RegridDecodeError` if they are malformed. Dates use ISO `YYYY-MM-DD`; timestamps require a time zone. Date, timestamp, and UUID strings retain their original spelling; identifiers retain leading zeros. Unknown attributes and missing/null distinctions survive `.to_dict()`. Ordinary typed responses and raw dictionaries remain usable without this additional validation. The US catalog is not a Canadian field schema.
 
-Enable query checks explicitly with `client.query(filters, validate_fields=True)` or CLI `query --validate-fields`. Checks cover catalog queryability, documented operators, operand shapes/types, and incompatible ordering with pagination (`order` filters with `offset_id` paging or `--max-records` are rejected even without `validate_fields=True` / `--validate-fields`). `allow_unknown_fields=True` (CLI `--allow-unknown-fields`) permits fields with unknown queryability, including future additions; it does not bypass checks on known queryable fields or explicitly nonqueryable fields. Existing queries retain their prior behavior by default, including the four-field maximum. Catalog flags are local and never sent to Regrid.
+Enable query checks explicitly with `client.query(filters, validate_fields=True)` or CLI `query --validate-fields` (or run `regrid validate-query` / `regrid.endpoints.validate_query_offline()` to validate query filters and paging options offline with no token or client). Checks cover catalog queryability, documented operators, operand shapes/types, and incompatible ordering with pagination (`order` filters with `offset_id` paging or `--max-records` are rejected even without `validate_fields=True` / `--validate-fields`). `allow_unknown_fields=True` (CLI `--allow-unknown-fields`) permits fields with unknown queryability, including future additions; it does not bypass checks on known queryable fields or explicitly nonqueryable fields. Existing queries retain their prior behavior by default, including the four-field maximum. Catalog flags are local and never sent to Regrid.
 
 The catalogs are packaged with the library, so imports and validation never fetch metadata. After editing `src/regrid/data/*_fields.json`, run `make generate` (`.venv/bin/python scripts/generate_parcel_fields.py` and `.venv/bin/python scripts/generate_skill_fields.py`); `--check` verifies reproducibility and is exercised by the test suite. See [field interpretation and follow-ups](docs/parcel-schema-guidance.md) for standardized alternatives, area/value distinctions, and coverage-report guidance.
 

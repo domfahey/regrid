@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from regrid import RegridClient
-from regrid.endpoints import QueryPagingError
+from regrid.endpoints import QueryPagingError, validate_query_offline
 
 UUID = "12345678-1234-5678-1234-567812345678"
 POINT = {"type": "Point", "coordinates": [-105.2, 40.5]}
@@ -619,4 +619,68 @@ def test_report_details_dict_rejects_lone_surrogate(recording_client):
         client.report(details=bad_details)
     assert excinfo.value.__context__ is None
     assert excinfo.value.__cause__ is None
+    assert requests == []
+
+
+def test_validate_query_offline_happy_path_and_paging_error():
+    assert (
+        validate_query_offline(
+            {"geoid": {"eq": "48113"}},
+            validate_fields=True,
+            paging=True,
+            limit=5,
+            max_limit=10,
+        )
+        is None
+    )
+    assert (
+        validate_query_offline(
+            {"custom_unknown": {"eq": "1"}},
+            validate_fields=True,
+            allow_unknown_fields=True,
+        )
+        is None
+    )
+    assert validate_query_offline({"yearbuilt": {"order": "ASC"}}, validate_fields=True) is None
+    assert validate_query_offline({"geoid": {"eq": "48113"}}, limit=None, max_limit=10) is None
+
+    with pytest.raises(QueryPagingError) as excinfo:
+        validate_query_offline(
+            {"yearbuilt": {"order": "ASC"}},
+            paging=True,
+            validate_fields=True,
+        )
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    ("fields", "kwargs", "match"),
+    [
+        ({}, {}, "^Invalid Regrid request parameters$"),
+        ({"nope_field": {"eq": "x"}}, {"validate_fields": True}, "Field is not queryable"),
+        ({"geoid": {"eq": "48113"}}, {"bogus_option": 1}, "^Invalid Regrid request parameters$"),
+        ({"geoid": {"eq": "48113"}}, {"country": "uk"}, "^Invalid Regrid request parameters$"),
+        (
+            {"postcode": {"eq": "R0B 0J0"}},
+            {"country": "ca", "validate_fields": True},
+            "^The field catalog currently covers US queries only$",
+        ),
+        ({"geoid": {"eq": "48113"}}, {"paging": "false"}, "paging must be a boolean"),
+        ({"geoid": {"eq": "48113"}}, {"limit": 50, "max_limit": 10}, "exceeds configured maximum"),
+        ({"geoid": {"eq": "48113"}}, {"max_limit": 0}, "^Invalid Regrid request parameters$"),
+        ({"geoid": {"eq": "48113"}}, {"max_limit": 1001}, "^Invalid Regrid request parameters$"),
+        ({"geoid": {"eq": "48113"}}, {"max_limit": True}, "^Invalid Regrid request parameters$"),
+    ],
+)
+def test_validate_query_offline_rejects_invalid_inputs(fields, kwargs, match):
+    with pytest.raises(ValueError, match=match) as excinfo:
+        validate_query_offline(fields, **kwargs)
+    assert not isinstance(excinfo.value, QueryPagingError)
+
+
+def test_client_validate_query_rejects_max_limit_as_invalid_option(recording_client):
+    client, requests = recording_client
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
+        client.validate_query({"geoid": {"eq": "48113"}}, max_limit=5)
     assert requests == []

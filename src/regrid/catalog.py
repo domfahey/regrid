@@ -7,7 +7,7 @@ from importlib.resources import files
 from types import MappingProxyType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SQLDatatype = Literal[
     "serial primary key",
@@ -38,6 +38,22 @@ class ParcelField(BaseModel):
     standardized: Literal["yes", "no", "some", "not-applicable"] | None = None
     category: str | None = None
     preferred_alternatives: tuple[str, ...] = ()
+    units: str | None = None
+    aliases: tuple[str, ...] = ()
+
+    @field_validator("units")
+    @classmethod
+    def nonempty_units(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("units must not be empty or blank")
+        return value
+
+    @field_validator("aliases")
+    @classmethod
+    def nonempty_aliases(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not alias.strip() for alias in value):
+            raise ValueError("aliases must not contain empty or blank strings")
+        return value
 
     @property
     def coverage_column(self) -> str:
@@ -90,7 +106,13 @@ class AddonField(BaseModel):
 class AddonCatalog(BaseModel):
     """Snapshot metadata and ordered field entries for a US addon schema."""
 
-    model_config = ConfigDict(strict=True, frozen=True, extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(
+        strict=True,
+        frozen=True,
+        extra="forbid",
+        validate_by_name=True,
+        validate_by_alias=True,
+    )
 
     schema_name: AddonSchemaName = Field(alias="schema")
     observed_date: str

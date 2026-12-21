@@ -221,7 +221,7 @@ def _cert_paths() -> tuple[Path, Path]:
             "/CN=127.0.0.1",
             "-addext",
             "subjectAltName=IP:127.0.0.1",
-        ],  # fmt: skip
+        ],
         check=True,
         capture_output=True,
     )

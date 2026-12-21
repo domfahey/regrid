@@ -439,3 +439,117 @@ def test_map_offline_neighbours_file(tmp_path):
     assert b"requests made" not in result.stderr
     assert json.loads(result.stdout)["neighbours"] == 1
     assert "77 Neighbour Rd" in out.read_text()
+
+
+def test_validate_query_offline(tmp_path):
+    valid = run_cli_offline(
+        "validate-query",
+        "--fields",
+        '{"geoid":{"eq":"48113"}}',
+        "--options",
+        '{"limit":5}',
+    )
+    assert valid.returncode == 0, valid.stderr
+    assert b"requests made" not in valid.stderr
+    assert json.loads(valid.stdout) == {
+        "valid": True,
+        "country": "us",
+        "paging": False,
+        "validate_fields": False,
+    }
+
+    fields_file = tmp_path / "fields.json"
+    fields_file.write_text('{"geoid":{"eq":"48113"}}', encoding="utf-8")
+    checked = run_cli_offline(
+        "validate-query",
+        "--fields",
+        f"@{fields_file}",
+        "--validate-fields",
+        "--paging",
+    )
+    assert checked.returncode == 0, checked.stderr
+    assert json.loads(checked.stdout) == {
+        "valid": True,
+        "country": "us",
+        "paging": True,
+        "validate_fields": True,
+    }
+
+    bad_paging = run_cli_offline(
+        "validate-query",
+        "--fields",
+        '{"yearbuilt":{"order":"ASC"}}',
+        "--paging",
+    )
+    assert bad_paging.returncode == 1
+    assert b"offset_id paging" in bad_paging.stderr
+    assert b"requests made" not in bad_paging.stderr
+
+    unknown = run_cli_offline(
+        "validate-query",
+        "--fields",
+        '{"nope_field":{"eq":"x"}}',
+        "--validate-fields",
+    )
+    assert unknown.returncode == 1 and b"requests made" not in unknown.stderr
+    allowed = run_cli_offline(
+        "validate-query",
+        "--fields",
+        '{"nope_field":{"eq":"x"}}',
+        "--validate-fields",
+        "--allow-unknown-fields",
+    )
+    assert allowed.returncode == 0, allowed.stderr
+
+
+def test_merge_offline(tmp_path):
+    p1 = tmp_path / "page1.json"
+    p1.write_text(
+        json.dumps(
+            {
+                "parcels": {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {**good_feature(parcelnumb="001"), "id": 1},
+                        {**good_feature(parcelnumb="002"), "id": 2},
+                    ],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    p2 = tmp_path / "page2.json"
+    p2.write_text(
+        json.dumps(
+            {
+                "parcels": {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {**good_feature(parcelnumb="002"), "id": 2},
+                        {**good_feature(parcelnumb="003"), "id": 3},
+                    ],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "merged.json"
+    result = run_cli_offline("merge", str(p1), str(p2), "--output", str(out))
+    assert result.returncode == 0, result.stderr
+    assert b"requests made" not in result.stderr
+    assert json.loads(result.stdout) == {
+        "output": str(out),
+        "inputs": 2,
+        "features": 3,
+        "duplicates_dropped": 1,
+    }
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    assert [f["id"] for f in merged["parcels"]["features"]] == [1, 2, 3]
+
+    refused = run_cli_offline("merge", str(p1), "--output", str(out))
+    assert refused.returncode == 1
+    assert b"--replace" in refused.stderr and b"requests made" not in refused.stderr
+
+    replaced = run_cli_offline("merge", str(p1), "--output", str(out), "--replace")
+    assert replaced.returncode == 0, replaced.stderr
+    assert json.loads(replaced.stdout)["features"] == 2

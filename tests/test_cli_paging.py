@@ -1000,3 +1000,79 @@ def test_cli_trims_only_on_overrun_and_reports_incomplete(monkeypatch, capsys, o
     assert err.splitlines()[-1] == "regrid: requests made: 2"
     assert ("paging stopped: page exceeded requested limit" in err) is overrun
     assert trim_calls == ([(4, 1)] if overrun else [])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["point", "--lat", "999", "--lon", "0", "--max-records", "10", "--options", '{"limit":5}'],
+        ["point", "--max-records", "10", "--options", '{"limit":5}'],
+        [
+            "point",
+            "--geojson",
+            '{"type":"Point"}',
+            "--max-records",
+            "10",
+            "--options",
+            '{"limit":5}',
+        ],
+        ["area", "--geojson", '{"bad":1}', "--max-records", "10", "--options", '{"limit":5}'],
+        [
+            "area",
+            "--method",
+            "POST",
+            "--geojson",
+            '{"type":""}',
+            "--max-records",
+            "10",
+            "--options",
+            '{"limit":5}',
+        ],
+        [
+            "area",
+            "--geojson",
+            '{"type":"Point","coordinates":[1,2]}',
+            "--max-records",
+            "10",
+            "--options",
+            '{"limit":5,"radius":-1}',
+        ],
+    ],
+    ids=[
+        "bad-lat",
+        "missing-point",
+        "bad-point-geojson",
+        "bad-area-get",
+        "bad-area-post",
+        "bad-area-radius",
+    ],
+)
+def test_invalid_point_and_area_args_with_max_records_fail_before_budget_note(
+    monkeypatch, capsys, argv
+):
+    seen = install(monkeypatch, [feats(1, 2)])
+    assert cli.main(argv) == 1
+    captured = capsys.readouterr()
+    assert seen == [] and captured.out == ""
+    assert "up to " not in captured.err
+    assert captured.err == "regrid: Invalid Regrid request parameters\nregrid: requests made: 0\n"
+
+
+@pytest.mark.parametrize("command", ["point", "area", "query"])
+@pytest.mark.parametrize("bad_value", ['"false"', '"true"', "1"])
+def test_non_boolean_truthy_return_count_with_max_records_fails_validation(
+    monkeypatch, capsys, command, bad_value
+):
+    seen = install(monkeypatch, [feats(1, 2)])
+    base = {
+        "point": POINT,
+        "area": ["area", "--geojson", '{"type":"Point","coordinates":[1,2]}'],
+        "query": ["query", "--fields", '{"geoid":{"eq":"48113"}}'],
+    }[command]
+    opts = f'{{"return_count":{bad_value},"limit":5}}'
+    assert cli.main([*base, "--max-records", "10", "--options", opts]) == 1
+    captured = capsys.readouterr()
+    assert seen == [] and captured.out == ""
+    assert "up to " not in captured.err
+    assert "conflicts with return_count" not in captured.err
+    assert captured.err == "regrid: Invalid Regrid request parameters\nregrid: requests made: 0\n"

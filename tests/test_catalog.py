@@ -12,15 +12,17 @@ from regrid.catalog import (
     PARCEL_FIELDS,
     AddonCatalog,
     ParcelCatalog,
+    ParcelField,
     load_addon_catalog,
     load_catalog,
 )
+from regrid.query_catalog import validate_catalog_filters
 
 
 def test_catalog_matches_supplied_snapshot_and_preserves_identifier_types():
     assert CATALOG_VERSION == "2026-07-09"
     assert len(PARCEL_FIELDS) == 169
-    assert list(PARCEL_FIELDS)[0] == "ogc_fid"
+    assert next(iter(PARCEL_FIELDS)) == "ogc_fid"
     assert list(PARCEL_FIELDS)[-1] == "lowest_parcel_elevation"
     for name in ("geoid", "parcelnumb", "tax_id", "szip", "lat", "lon", "cdl_raw"):
         assert PARCEL_FIELDS[name].datatype == "text"
@@ -159,3 +161,118 @@ def test_catalog_reports_invalid_field_metadata(catalog_data, key, value):
     with pytest.raises(ValidationError) as caught:
         ParcelCatalog.model_validate_json(json.dumps(catalog_data))
     assert caught.value.errors()[0]["loc"] == ("fields", 0, key)
+
+
+def test_addon_catalog_validates_by_alias_and_by_field_name():
+    raw = json.loads(
+        files("regrid").joinpath("data/zoning_fields.json").read_text(encoding="utf-8")
+    )
+    via_alias_json = AddonCatalog.model_validate_json(json.dumps(raw))
+    via_alias_dict = AddonCatalog.model_validate(
+        {
+            "schema": raw["schema"],
+            "observed_date": raw["observed_date"],
+            "country": raw["country"],
+            "source": raw["source"],
+            "fields": tuple(raw["fields"]),
+        }
+    )
+    via_name_dict = AddonCatalog.model_validate(
+        {
+            "schema_name": raw["schema"],
+            "observed_date": raw["observed_date"],
+            "country": raw["country"],
+            "source": raw["source"],
+            "fields": tuple(raw["fields"]),
+        }
+    )
+    via_name_ctor = AddonCatalog(
+        schema_name=raw["schema"],
+        observed_date=raw["observed_date"],
+        country=raw["country"],
+        source=raw["source"],
+        fields=via_alias_json.fields,
+    )
+    assert via_alias_json == via_alias_dict == via_name_dict == via_name_ctor
+    assert via_name_ctor.schema_name == "zoning"
+
+
+def test_parcel_catalog_units_and_aliases_are_grounded_and_local_only():
+    expected_units = {
+        "improvval": "USD",
+        "landval": "USD",
+        "parval": "USD",
+        "agval": "USD",
+        "saleprice": "USD",
+        "taxamt": "USD",
+        "median_household_income": "USD",
+        "deeded_acres": "acres",
+        "gisacre": "acres",
+        "ll_gisacre": "acres",
+        "recrdareano": "sq ft",
+        "area_building": "sq ft",
+        "sqft": "sq ft",
+        "ll_gissqft": "sq ft",
+        "ll_bldg_footprint_sqft": "sq ft",
+        "lat": "degrees",
+        "lon": "degrees",
+        "cdl_majority_percent": "percent",
+        "population_growth_past_5_years": "percent",
+        "population_growth_next_5_years": "percent",
+        "housing_growth_past_5_years": "percent",
+        "housing_growth_next_5_years": "percent",
+        "household_income_growth_next_5_years": "percent",
+        "population_density": "people per sq mi",
+        "highest_parcel_elevation": "meters",
+        "lowest_parcel_elevation": "meters",
+    }
+    for name, unit in expected_units.items():
+        assert PARCEL_FIELDS[name].units == unit
+    for unitless in (
+        "owner",
+        "parcelnumb",
+        "yearbuilt",
+        "transmission_line_distance",
+        "roughness_rating",
+        "housing_affordability_index",
+    ):
+        assert PARCEL_FIELDS[unitless].units is None
+    assert "market value" in PARCEL_FIELDS["parval"].aliases
+    assert "assessed value" in PARCEL_FIELDS["parval"].aliases
+    assert "acreage" in PARCEL_FIELDS["ll_gisacre"].aliases
+    assert "apn" in PARCEL_FIELDS["parcelnumb"].aliases
+    assert "property owner" in PARCEL_FIELDS["owner"].aliases
+    assert isinstance(PARCEL_FIELDS["parval"].aliases, tuple)
+
+    # Aliases are strictly for local catalog search and never rewritten into API field names.
+    for alias in ("apn", "market value", "acreage", "property owner"):
+        with pytest.raises(ValueError, match="Field is not queryable in the local catalog"):
+            validate_catalog_filters(
+                {alias: {"eq": "1"}}, country="us", allow_unknown=False, paging=False
+            )
+
+
+@pytest.mark.parametrize("bad_alias", ["", " ", "   \t\n"])
+def test_parcel_field_rejects_empty_or_blank_aliases(catalog_data, bad_alias):
+    catalog_data["fields"][0]["aliases"] = ["valid alias", bad_alias]
+    with pytest.raises(ValidationError, match="aliases must not contain empty or blank strings"):
+        ParcelCatalog.model_validate_json(json.dumps(catalog_data))
+
+
+@pytest.mark.parametrize("bad_units", ["", " ", "  \t "])
+def test_parcel_field_rejects_empty_or_blank_units(catalog_data, bad_units):
+    catalog_data["fields"][0]["units"] = bad_units
+    with pytest.raises(ValidationError, match="units must not be empty or blank"):
+        ParcelCatalog.model_validate_json(json.dumps(catalog_data))
+
+
+def test_parcel_field_defaults_units_and_aliases_when_omitted():
+    field = ParcelField(
+        name="sample_field",
+        datatype="text",
+        tier="standard",
+        description="Sample description",
+        documentation_url="https://support.regrid.com/docs/identification",
+    )
+    assert field.units is None
+    assert field.aliases == ()

@@ -32,7 +32,8 @@ features/polish (`P2`–`P3`).
 
 ### P2 — Optional feature additions
 
-*No open P2 items.*
+1. [ ] **County-level parcel attribute coverage helper (`Proposal 021`)** *(**decision**)*:
+   choose Option A (bounded single-state/county live fetcher after verifying Regrid's current external coverage URL), Option B (offline-only CSV parser `regrid coverage FILE --path /us/<st>/<county> --field FIELD` over a user-downloaded Regrid coverage CSV), or Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) in [docs/proposals/021-county-coverage-helper.md](docs/proposals/021-county-coverage-helper.md).
 
 ### P3 — Optional directory polish
 

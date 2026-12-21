@@ -4,7 +4,7 @@ import os
 import stat
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -435,7 +435,7 @@ def test_cache_base_url_round_trip_and_mismatch(tmp_path):
 
 
 def test_cache_expires_only_after_the_maximum_age():
-    now = datetime(2026, 11, 19, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 19, tzinfo=UTC)
     assert not freshness.is_stale("2026-10-20T00:00:00Z", 30, now)
     assert freshness.is_stale("2026-10-19T23:59:59Z", 30, now)
     assert not freshness.is_stale("2026-11-18T07:00:00-05:00", 0.5, now)
@@ -448,7 +448,7 @@ def test_cache_expires_only_after_the_maximum_age():
 
 @pytest.mark.parametrize("age", [float("inf"), float("nan"), 1e18, -1e18])
 def test_is_stale_rejects_unusable_max_age(age):
-    now = datetime(2026, 11, 19, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 19, tzinfo=UTC)
     with pytest.raises(ValueError, match="max_age_days"):
         freshness.is_stale("2026-10-19T00:00:00Z", age, now)
 
@@ -484,7 +484,7 @@ def test_cache_normalises_trailing_slash_in_base_url(tmp_path):
 
 
 def test_future_retrieved_at_is_stale():
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     assert freshness.is_stale("2999-01-01T00:00:00Z", 30, now)
     assert freshness.is_stale("2026-11-01T00:05:01Z", 30, now)
     assert not freshness.is_stale("2026-11-01T00:05:00Z", 30, now)
@@ -574,3 +574,32 @@ def test_main_indented_output_caps_nesting_depth_before_quadratic_indent(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.startswith("freshness:") and len(captured.err.strip().splitlines()) == 1
+
+
+def test_main_rejects_lone_surrogate_in_verse_output(tmp_path, capsys):
+    import subprocess
+
+    verse = tmp_path / "v.json"
+    verse.write_text(
+        '{"verse": {"type": "FeatureCollection", "features": [{"type": "Feature", '
+        '"properties": {"path": "/us/nj/camden", "county": "\\ud800", "state": "NJ"}}]}}',
+        encoding="utf-8",
+    )
+    assert freshness.main(["county", str(verse), "--path", "/us/nj/camden"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("freshness:")
+    assert len(captured.err.strip().splitlines()) == 1
+    assert "Traceback" not in captured.err
+
+    proc = subprocess.run(
+        [sys.executable, "-I", freshness.__file__, "county", str(verse), "--path", "/us/nj/camden"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert proc.stderr.startswith("freshness:")
+    assert len(proc.stderr.strip().splitlines()) == 1
+    assert "Traceback" not in proc.stderr

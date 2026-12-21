@@ -3,9 +3,10 @@ import traceback
 import httpx
 import pytest
 from http_fixtures import response_transport
+from pydantic import SecretStr
 
 from regrid import RegridClient, RegridDecodeError, TypedRegridClient
-from regrid.config import ClientSettings
+from regrid.config import ClientSettings, TileRequest, validate_limit
 
 
 @pytest.mark.parametrize("client_class", [RegridClient, TypedRegridClient])
@@ -87,12 +88,31 @@ def test_service_url_rejects_empty_delimiters(field, bad_url):
 
 @pytest.mark.parametrize("field", ["base_url", "tiles_base_url"])
 @pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://app.regrid.com:0/api/v2",
+        "https://app.regrid.com:65536/api/v2",
+        "https://app.regrid.com:99999/api/v2",
+        "https://tiles.regrid.com:0",
+        "https://tiles.regrid.com:65536",
+        "https://tiles.regrid.com:99999",
+    ],
+)
+def test_service_url_rejects_out_of_range_ports(field, bad_url):
+    with pytest.raises(ValueError, match="Service URLs must be HTTPS"):
+        ClientSettings(**{field: bad_url})
+
+
+@pytest.mark.parametrize("field", ["base_url", "tiles_base_url"])
+@pytest.mark.parametrize(
     "good_url",
     [
         "https://app.regrid.com/api/v2",
         "https://tiles.regrid.com",
         "https://app.regrid.com/api/v2/",
         "https://localhost:8443/api/v2",
+        "https://localhost:1/api/v2",
+        "https://localhost:65535/api/v2",
     ],
 )
 def test_service_url_accepts_plain_https_origins(field, good_url):
@@ -128,3 +148,28 @@ def test_token_with_unsafe_header_characters_is_rejected_without_leaking_token(
     assert "secret" not in "".join(traceback.format_exception(caught.value))
     assert caught.value.__context__ is None
     assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("blank_token", ["", "   ", "\t\n"])
+def test_empty_or_blank_token_is_rejected(blank_token):
+    with pytest.raises(ValueError, match="token must not be empty"):
+        ClientSettings(token=SecretStr(blank_token))
+    with pytest.raises(ValueError, match="Invalid Regrid request parameters"):
+        RegridClient(token=blank_token)
+
+
+def test_tile_request_bounds_and_retina_validation():
+    assert TileRequest(z=10, x=0, y=0).format == "mvt"
+    assert TileRequest(z=10, x=1023, y=1023, format="png", retina=True).retina is True
+    with pytest.raises(ValueError, match="Tile coordinates exceed the zoom grid"):
+        TileRequest(z=10, x=1024, y=0)
+    with pytest.raises(ValueError, match="Tile coordinates exceed the zoom grid"):
+        TileRequest(z=10, x=0, y=1024)
+    with pytest.raises(ValueError, match="Retina tiles require PNG"):
+        TileRequest(z=10, x=0, y=0, format="mvt", retina=True)
+
+
+def test_validate_limit_checks_configured_maximum():
+    assert validate_limit(5, 10) == 5
+    with pytest.raises(ValueError, match="Parcel limit exceeds configured maximum"):
+        validate_limit(11, 10)

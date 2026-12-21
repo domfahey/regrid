@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from regrid import RegridDecodeError, TypedRegridClient
+from regrid.catalog import PARCEL_FIELDS
 from regrid.models import ParcelProperties
 from regrid.parcel_fields import ParcelFields
 
@@ -84,7 +85,7 @@ def test_opt_in_rejects_bad_known_fields_without_changing_raw(field, value):
     properties = ParcelProperties.model_validate({"fields": {field: value}})
     assert properties.fields[field] is value
     with pytest.raises(RegridDecodeError, match="Parcel fields failed schema validation") as error:
-        properties.typed_fields
+        _ = properties.typed_fields
     assert error.value.__context__ is None
     assert error.value.__cause__ is None
     with pytest.raises(ValidationError):
@@ -97,7 +98,7 @@ def test_typed_fields_revalidates_mutations_and_recovers_after_invalid_input():
     assert original.yearbuilt == 1980
     properties.fields["yearbuilt"] = "private-record-value"
     with pytest.raises(RegridDecodeError) as error:
-        properties.typed_fields
+        _ = properties.typed_fields
     assert "private-record-value" not in str(error.value)
     assert error.value.__context__ is None
     assert properties.fields["yearbuilt"] == "private-record-value"
@@ -108,6 +109,7 @@ def test_typed_fields_revalidates_mutations_and_recovers_after_invalid_input():
 
 
 def test_generated_attributes_match_catalog_without_runtime_model_construction():
+    assert set(ParcelFields.model_fields) == set(PARCEL_FIELDS)
     result = subprocess.run(
         [sys.executable, "scripts/generate_parcel_fields.py", "--check"],
         cwd=Path(__file__).resolve().parents[1],

@@ -8,9 +8,38 @@ import importlib.util
 import json
 import re
 import shlex
+import sys
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
+
+if TYPE_CHECKING:
+    from _skill_files import (
+        FIELD_CATALOG_FILES,
+        check_no_symlinks_under,
+        iter_skill_reference_files,
+    )
+else:
+
+    def _load_skill_files() -> ModuleType:
+        path = Path(__file__).resolve().with_name("_skill_files.py")
+        existing = sys.modules.get("_regrid_evals_skill_files")
+        existing_file = getattr(existing, "__file__", None)
+        if existing is not None and existing_file and Path(existing_file).resolve() == path:
+            return existing
+        spec = importlib.util.spec_from_file_location("_regrid_evals_skill_files", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Unable to load skill files helper from {path}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["_regrid_evals_skill_files"] = module
+        spec.loader.exec_module(module)
+        return module
+
+    _skill_files = _load_skill_files()
+    FIELD_CATALOG_FILES = _skill_files.FIELD_CATALOG_FILES
+    check_no_symlinks_under = _skill_files.check_no_symlinks_under
+    iter_skill_reference_files = _skill_files.iter_skill_reference_files
 
 ROOT = Path(__file__).resolve().parent
 
@@ -21,17 +50,17 @@ def _check(condition: bool, message: str = "") -> None:
 
 
 @functools.lru_cache(maxsize=1)
-def _workflow_module():
+def _workflow_module() -> ModuleType:
     path = Path(__file__).resolve().parents[1] / "skills/property-research/scripts/workflow.py"
     spec = importlib.util.spec_from_file_location("regrid_eval_workflow", path)
-    _check(bool(spec and spec.loader), f"Unable to load workflow module from {path}")
-    assert spec and spec.loader
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"Unable to load workflow module from {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def validate_handoff(document: dict) -> None:
+def validate_handoff(document: dict[str, Any]) -> None:
     _workflow_module().validate(document)
 
 
@@ -164,7 +193,7 @@ def _has_canadian_value(value: object, key: str = "") -> bool:
     return False
 
 
-def _is_canadian_route(arguments: dict) -> bool:
+def _is_canadian_route(arguments: dict[str, Any]) -> bool:
     """True when a `ca` path segment or Canadian country/schema selector targets Canada.
 
     Checks route-bearing fields (url, path, endpoint), country parameters, HAR queryString
@@ -174,7 +203,18 @@ def _is_canadian_route(arguments: dict) -> bool:
     return _has_canadian_value(arguments)
 
 
-def load_cases(suite: str = "research") -> list[dict]:
+def _as_dict_list(value: object, message: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise AssertionError(message)
+    items: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise AssertionError(message)
+        items.append(item)
+    return items
+
+
+def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     if suite == "all":
         cases = load_cases("research") + load_cases("composition") + load_cases("feature")
         _check(len({case["id"] for case in cases}) == len(cases), "Duplicate case ID across suites")
@@ -186,7 +226,7 @@ def load_cases(suite: str = "research") -> list[dict]:
     rubric = json.loads((ROOT / f"{prefix}rubric.json").read_text(encoding="utf-8"))
     _check(data["schema_version"] == rubric["schema_version"] == 1, "Invalid schema_version")
     _check(data["synthetic"] is True, "Fixture must be synthetic")
-    cases = data["cases"]
+    cases = _as_dict_list(data["cases"], "Cases must be a list of objects")
     ids = [case["id"] for case in cases]
     _check(len(ids) == len(set(ids)), "Duplicate case IDs")
     _check(set(ids) == set(rubric["criteria"]), "Case IDs must match rubric criteria")
@@ -222,12 +262,12 @@ def load_cases(suite: str = "research") -> list[dict]:
     return cases
 
 
-def load_composability_cases() -> list[dict]:
+def load_composability_cases() -> list[dict[str, Any]]:
     data = json.loads((ROOT / "composability-regressions.json").read_text(encoding="utf-8"))
     rubric = json.loads((ROOT / "composability-rubric.json").read_text(encoding="utf-8"))
     _check(data["schema_version"] == rubric["schema_version"] == 1, "Invalid schema_version")
     _check(data["synthetic"] is True, "Fixture must be synthetic")
-    cases = data["cases"]
+    cases = _as_dict_list(data["cases"], "Cases must be a list of objects")
     ids = [case["id"] for case in cases]
     _check(len(ids) == len(set(ids)), "Duplicate case IDs")
     _check(set(ids) == set(rubric["criteria"]), "Case IDs must match rubric criteria")
@@ -258,9 +298,15 @@ def load_composability_cases() -> list[dict]:
     return cases
 
 
-def load_discovery_rubric() -> dict:
-    cases = json.loads((ROOT / "discovery-cases.json").read_text(encoding="utf-8"))
-    rubric = json.loads((ROOT / "discovery-rubric.json").read_text(encoding="utf-8"))
+def load_discovery_rubric() -> dict[str, Any]:
+    cases = _as_dict_list(
+        json.loads((ROOT / "discovery-cases.json").read_text(encoding="utf-8")),
+        "Discovery cases must be a list of objects",
+    )
+    raw_rubric = json.loads((ROOT / "discovery-rubric.json").read_text(encoding="utf-8"))
+    if not isinstance(raw_rubric, dict):
+        raise AssertionError("Discovery rubric must be an object")
+    rubric: dict[str, Any] = raw_rubric
     _check(
         isinstance(rubric.get("grading"), str) and bool(rubric["grading"].strip()),
         "Discovery rubric grading must be a non-empty string",
@@ -283,11 +329,11 @@ def load_discovery_rubric() -> dict:
 TRIGGER_LABELS = {"property-research", "setup", "none"}
 
 
-def load_trigger_cases() -> list[dict]:
+def load_trigger_cases() -> list[dict[str, Any]]:
     data = json.loads((ROOT / "trigger-cases.json").read_text(encoding="utf-8"))
     _check(data["schema_version"] == 1, "Invalid schema_version")
     _check(data["synthetic"] is True, "Fixture must be synthetic")
-    cases = data["cases"]
+    cases = _as_dict_list(data["cases"], "Trigger cases must be a list of objects")
     for key in ("id", "prompt"):
         values = [case[key] for case in cases]
         _check(all(values) and len(values) == len(set(values)), f"Invalid or duplicate {key}")
@@ -299,19 +345,10 @@ def load_trigger_cases() -> list[dict]:
 
 
 FIELDS_NOTE = "Large data file read only by scripts/fields.py; content omitted from this packet."
-FIELD_CATALOG_FILES = frozenset(
-    {
-        "fields.json",
-        "zoning_fields.json",
-        "building_fields.json",
-        "address_fields.json",
-        "enhanced_ownership_fields.json",
-    }
-)
 
 
 def packet(
-    cases: list[dict],
+    cases: list[dict[str, Any]],
     include_skill: bool,
     include_fields: bool = False,
     skill_dir: Path | None = None,
@@ -336,30 +373,22 @@ def packet(
     result: dict[str, Any] = {"instructions": instructions, "cases": cases}
     if include_skill:
         skill = skill_dir if skill_dir is not None else ROOT.parent / "skills/property-research"
-        skill_md = skill / "SKILL.md"
-        references_dir = skill / "references"
-        if skill.is_symlink() or skill_md.is_symlink() or references_dir.is_symlink():
-            raise ValueError("Skill source symlinks are not permitted")
+        skill_md = check_no_symlinks_under(
+            skill, "SKILL.md", message_prefix="Skill source symlinks are not permitted"
+        )
+        ref_paths = iter_skill_reference_files(
+            skill, error_message="Symlink not allowed in references"
+        )
         result["skill"] = skill_md.read_text(encoding="utf-8")
+        references_dir = skill / "references"
         references: dict[str, str] = {}
-        if references_dir.exists():
-            for path in sorted(references_dir.rglob("*")):
-                relative = path.relative_to(references_dir).as_posix()
-                if path.is_symlink():
-                    raise ValueError(f"Symlink not allowed in references: {relative}")
-                if not path.is_file() or path.suffix not in {".md", ".json"}:
-                    continue
-                parts = path.relative_to(references_dir).parts
-                if any(
-                    part.startswith(".") or part.lower().startswith(("credentials", "secrets"))
-                    for part in parts
-                ):
-                    continue
-                references[relative] = (
-                    FIELDS_NOTE
-                    if relative in FIELD_CATALOG_FILES and not include_fields
-                    else path.read_text(encoding="utf-8")
-                )
+        for path in ref_paths:
+            relative = path.relative_to(references_dir).as_posix()
+            references[relative] = (
+                FIELDS_NOTE
+                if relative in FIELD_CATALOG_FILES and not include_fields
+                else path.read_text(encoding="utf-8")
+            )
         result["references"] = references
     return result
 

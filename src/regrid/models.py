@@ -119,6 +119,9 @@ class MatchedAddress(RegridModel):
     a_geoid: str | None = None
     ll_uuid: str | None = None
     a_usps_vacancy: str | None = None
+    a_dp_check: str | None = None
+    a_dp_digits: str | None = None
+    regrid_address_uuid: str | None = None
 
 
 class EnhancedOwnership(RegridModel):
@@ -250,6 +253,7 @@ class BuildingProperties(RegridModel):
     ed_source: str | None = None
     ed_source_date: str | None = None
     ll_uuids: list[str] | None = None
+    ed_max_height: Number | None = None
     ed_mean_height: Number | None = None
     ed_max_object_height: Number | None = None
     ed_lag: Number | None = None
@@ -282,8 +286,12 @@ class ZoningProperties(RegridModel):
     zoning_description: str | None = None
     zoning_type: str | None = None
     zoning_subtype: str | None = None
+    zoning_objective: str | None = None
     zoning_guide: str | None = None
     zoning_code_link: str | None = None
+    permitted_land_uses: str | dict[str, Any] | list[Any] | None = None
+    permitted_land_uses_as_of_right: str | None = None
+    permitted_land_uses_conditional: str | None = None
     land_use_flags_permitted: str | None = None
     land_use_flags_conditional: str | None = None
     landuse_classes: dict[str, list[str]] | None = None
@@ -300,6 +308,7 @@ class ZoningProperties(RegridModel):
     min_open_space_pct: Number | None = None
     max_density_du_per_acre: Number | None = None
     zoning_data_date: str | None = None
+    geoid: str | None = None
 
 
 class ZoningFeature(RegridModel):

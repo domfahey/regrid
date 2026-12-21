@@ -16,11 +16,34 @@ from regrid import cli
 def test_every_options_command_is_exercised() -> None:
     parser = cli._parser()
     subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    assert {
+    options_commands = {
         name
         for name, sub in subparsers.choices.items()
         if any("--options" in action.option_strings for action in sub._actions)
-    } == set(GET_OPTION_CASES)
+    }
+    assert options_commands == set(GET_OPTION_CASES) | {"validate-query"}
+
+
+def test_validate_query_help_example_runs_offline(monkeypatch, capsys) -> None:
+    monkeypatch.setenv("COLUMNS", "160")
+    monkeypatch.delenv("REGRID_TOKEN", raising=False)
+    monkeypatch.setattr(
+        cli, "RegridClient", lambda **kw: pytest.fail("offline command used client")
+    )
+    assert cli.main(["validate-query", "--help"]) == 0
+    help_text = capsys.readouterr().out
+    match = re.search(r"^ +--options OPTIONS\s+[^'\n]*\s*'(\{.*?\})'", help_text, re.M)
+    assert match, f"validate-query --options help has no example: {help_text!r}"
+    example = match.group(1)
+    options = json.loads(example)
+    assert isinstance(options, dict) and options
+    assert (
+        cli.main(["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", example])
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["valid"] is True
+    assert captured.err == ""
 
 
 @pytest.mark.parametrize("command", sorted(GET_OPTION_CASES))

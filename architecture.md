@@ -11,18 +11,19 @@ but not extended, and the Global and Batch APIs are intentionally absent.
 | --- | --- |
 | `client.py` | HTTP client lifecycle, token injection, HTTP errors, JSON decoding, search limits, and tiles |
 | `grids.py` | TileJSON-driven UTFGrid discovery, URL validation, and token replacement |
-| `endpoints.py` | US/Canada routes, supported options, query serialization, and GET/POST bodies |
+| `endpoints.py` | US/Canada routes, supported options, query serialization, GET/POST bodies, and stateless `validate_query_offline()` |
 | `requests.py` | Strict request models, cached endpoint-option models, and sanitized validation failures |
 | `config.py` | Client settings, HTTPS base URLs, limits, tile coordinates, and token storage |
-| `catalog.py`, `data/*_fields.json` | Versioned, immutable US parcel (`parcel_fields.json`) and addon (`zoning`, `building`, `address`, `enhanced_ownership`) field definitions and evidence-backed metadata |
+| `catalog.py`, `data/*_fields.json` | Versioned, immutable US parcel (`parcel_fields.json`, with grounded `units` and local-search `aliases`) and addon (`zoning`, `building`, `address`, `enhanced_ownership`) field definitions and evidence-backed metadata |
 | `parcel_fields.py` | Generated opt-in strict parcel attributes, preserving JSON representations |
 | `query_catalog.py` | Optional US query field/operator validation before transport |
 | `models.py` | Response envelopes, discriminated GeoJSON models, usage, metadata, and serialization |
 | `typed.py` | `TypedRegridClient`, which validates raw responses into endpoint-specific models and mirrors read-only client config/count properties |
 | `paging.py` | Explicit opt-in bounded cursor pagination (`paged_search`, `paged_search_typed`, `partial_paged_result`, `PagingError`) |
 | `cli.py` | Argument parsing, JSON or `@file` input, command dispatch, and output formatting |
-| `offline/` (`map.py`, `fields.py`, `freshness.py`) | Standard-library-only offline helpers for satellite map rendering/export, field catalog lookup, and cached `/verse` freshness; source of the skill's bundled scripts |
+| `offline/` (`map.py`, `fields.py`, `freshness.py`) | Standard-library-only offline helpers for satellite map rendering/export/multi-page response merging, field catalog lookup, and cached `/verse` freshness; source of the skill's bundled scripts |
 | `doctor.py` | Local `.env` and `REGRID_TOKEN` configuration check without contacting the API |
+| `schema_check.py` | Zero-token live drift check comparing all five public US `/schemas/*` endpoints against bundled catalogs (`make schema-check`) |
 | `live.py`, `live_full.py` | Opt-in, bounded live-service smoke tests (`make live`, `make live-full`) reporting status and aggregate counts only |
 | `__init__.py`, `__main__.py` | Public imports and `python -m regrid` entry point |
 
@@ -45,7 +46,7 @@ flowchart TD
     Dict --> CLI
 ```
 
-`RegridClient` inherits endpoint helpers from `EndpointsMixin` and exposes read-only `base_url`, `tiles_base_url`, and `timeout` properties alongside `request_count`. Helpers validate options against the selected endpoint and country, serialize GeoJSON and field filters, and call `_request`. The transport applies a default search limit on parcel searches, injects the token for authenticated requests, and decodes JSON. Binary tile responses bypass JSON decoding. Offline CLI commands (`map`, `export`, `fields`) invoke `regrid.offline` directly without constructing a `RegridClient`.
+`RegridClient` inherits endpoint helpers from `EndpointsMixin` and exposes read-only `base_url`, `tiles_base_url`, and `timeout` properties alongside `request_count`. Helpers validate options against the selected endpoint and country, serialize GeoJSON and field filters, and call `_request`. The transport applies a default search limit on parcel searches, injects the token for authenticated requests, and decodes JSON. Binary tile responses bypass JSON decoding. Offline CLI commands (`map`, `export`, `fields`, `merge`, `validate-query`) invoke `regrid.offline` or `endpoints.validate_query_offline` directly without constructing a `RegridClient`.
 
 `TypedRegridClient` owns a `RegridClient` exposed as `.raw`; both share one transport and lifetime, and `TypedRegridClient` exposes read-only `base_url`, `tiles_base_url`, `timeout`, and `request_count` properties delegating to `.raw`. Its methods delegate to the raw client, then validate the response (`validate_query()` delegates offline query and paging validation without making a request). UTFGrid can first discover its URL through TileJSON. `.to_dict()` serializes an existing model without another API call. Closing the typed client also closes `.raw`.
 
@@ -77,13 +78,13 @@ HTTPX request/debug logging can still include Tileserver query URLs or headers, 
 
 ## Testing and Extension
 
-The [contract inventory](docs/api-coverage.md) maps all 33 supplied operations to exact SDK and CLI wire assertions. Mocked tests exercise endpoint serialization, country differences, model validation, CLI output, and errors. `make check` enforces lint, formatting, typing, and 95% combined line/branch coverage overall and per module. Separate `make e2e` tests use a local HTTPS server, temporary trusted certificates, and subprocess CLI calls; they require socket access and never contact Regrid. Opt-in `make browser-qa` tests (`tests/test_map_browser.py`, `@pytest.mark.browser`) verify rendered map HTML/JS/DOM/XSS behavior in headless Chromium/Chrome against SRI-verified vendored Leaflet `1.9.4` fixtures (or live CDN via `--live-cdn`).
+The [contract inventory](docs/api-coverage.md) maps all 33 supplied operations to exact SDK and CLI wire assertions. Mocked tests exercise endpoint serialization, country differences, model validation, CLI output, and errors. `make check` enforces expanded Ruff lint rules, formatting, `mypy --strict` typing, and 95% combined line/branch coverage overall and per module. Separate `make e2e` tests use a local HTTPS server, temporary trusted certificates, and subprocess CLI calls; they require socket access and never contact Regrid. Opt-in `make browser-qa` tests (`tests/test_map_browser.py`, `@pytest.mark.browser`) verify rendered map HTML/JS/DOM/XSS behavior in headless Chromium/Chrome against SRI-verified vendored Leaflet `1.9.4` fixtures (or live CDN via `--live-cdn`) and run in a dedicated Ubuntu Python 3.12 CI job alongside wheel/sdist artifact verification (`scripts/verify_dist.py`).
 
 For a new endpoint, add its route and exact options, extend request validation, provide an appropriate typed response and facade method, then expose the CLI command. Add mocked request/response tests (`tests/test_api_contract.py`), an E2E test (`tests/test_e2e*.py`, enforced by `tests/test_e2e_inventory.py`), CLI and method docs (`README.md` `## Methods` and `plugins/regrid-research/skills/property-research/references/cli.md`, enforced by `tests/test_cli_docs.py`), [docs/api-coverage.md](docs/api-coverage.md), and `changelog.md`. Preserve raw access for upstream responses that are not yet modeled.
 
 ## Field Catalog Maintenance
 
-The parcel and addon field catalogs are bundled package data (`src/regrid/data/parcel_fields.json` plus `zoning_fields.json`, `building_fields.json`, `address_fields.json`, and `enhanced_ownership_fields.json`). `make generate` runs `scripts/generate_parcel_fields.py` (producing static attributes in `src/regrid/parcel_fields.py` for IDE/type-checker discovery) and `scripts/generate_skill_fields.py` (producing the compact skill references `plugins/regrid-research/skills/property-research/references/fields.json` and `*_fields.json`); tests reject drift in any generated file. `ParcelProperties.typed_fields` validates on each explicit access, so raw mutable dictionaries remain authoritative. Query catalog checks are opt-in and US-only; the normal structural checks always apply. Unknown metadata remains unknown, and live coverage retrieval is separate.
+The parcel and addon field catalogs are bundled package data (`src/regrid/data/parcel_fields.json` plus `zoning_fields.json`, `building_fields.json`, `address_fields.json`, and `enhanced_ownership_fields.json`). `parcel_fields.json` also records grounded `units` (26 fields; `null` where unspecified) and human-readable `aliases` (48 fields) matched strictly during local `fields.search()` lookup and never rewritten into API query parameters. `make generate` runs `scripts/generate_parcel_fields.py` (producing static attributes in `src/regrid/parcel_fields.py` for IDE/type-checker discovery) and `scripts/generate_skill_fields.py` (producing the compact skill references `plugins/regrid-research/skills/property-research/references/fields.json` and `*_fields.json`); tests reject drift in any generated file. Run `make schema-check` (`python -m regrid.schema_check`) for a zero-token live drift check across all five public US `/schemas/*` endpoints. `ParcelProperties.typed_fields` validates on each explicit access, so raw mutable dictionaries remain authoritative. Query catalog checks are opt-in and US-only; the normal structural checks always apply. Unknown metadata remains unknown, and live coverage retrieval is separate (see [Proposal 021](docs/proposals/021-county-coverage-helper.md)).
 
 ## Plugin and Offline Helper Boundary
 

@@ -63,3 +63,51 @@ Audited at commit `d891122` (~8.6K LOC across `src/regrid/`, `scripts/`, `plugin
 - **Splitting `src/regrid/models.py` or `src/regrid/live_full.py`**: not worth doing because `models.py` is declarative Pydantic schemas and `live_full.py` is a flat, 100%-covered sequential smoke runner.
 - **Standalone internal split of `src/regrid/cli.py`**: superseded by Plan 017 (`DIR-01`), which evaluates extracting `_paged_search` into an opt-in SDK `regrid.paging` module instead of creating a CLI-only internal helper module.
 - **Adding `/report`, `/client_token/typeahead`, Regrid tile overlays in the map HTML, or extending Canadian/Global/Batch APIs**: explicitly out of scope per `AGENTS.md` and `todos.md`'s "Not doing" list.
+
+---
+
+## Cycle 2 Audit & Execution (2026-12-20, HEAD `a1502f7`)
+
+Follow-up audit conducted on **2026-12-20** from commit `a1502f7` (`main`, post-PR #53). Items `021`–`037` track the 17 concrete audit findings (`#1`–`#17`), and items `038`–`041` track the 4 strategic direction options (`DIR-01`–`DIR-04`), executed directly on branch `feat/improve-round-2`.
+
+### Cycle 2 Execution Order & Status
+
+| Item | Ref | Title | Priority | Effort | Category | Depends on | Status |
+|---|---|---|---|---|---|---|---|
+| 021 | `#1` | Reject degenerate outer rings with real (`>= 0.01 m²`) holes in `offline/map.py` and align `geometry_area_sqft()` with `_prune_geometry_with_area()` | P1 | S | bug | — | DONE (`feat/improve-round-2`) |
+| 022 | `#2` | Update `/regrid-research:owner-portfolio` Step 1 count check (`return_parcels=false`, omit `limit=1`) and wire Step 4 to `map.py merge` | P1 | S | bug | 038 | DONE (`feat/improve-round-2`) |
+| 023 | `#3` | Check `return_count is True` and pre-validate `point`/`area` args in `paging.py` before emitting budget notes; expose stateless `validate_query_offline()` in `endpoints.py` | P1 | S | bug | — | DONE (`feat/improve-round-2`) |
+| 024 | `#4` | Check budget exhaustion before `_cursor(page[-1])` in `paging.py`, emitting `"paging stopped: record budget reached"` | P1 | S | bug | — | DONE (`feat/improve-round-2`) |
+| 025 | `#5` | Validate UTF-8 inside `offline/freshness.py:_dumps_indented()` so lone surrogates fail with clean `freshness:` stderr errors | P1 | S | bug | — | DONE (`feat/improve-round-2`) |
+| 026 | `#6` | Reject out-of-range TCP ports (`0` and `> 65535`) in `ClientSettings.https_url` (`src/regrid/config.py`) | P1 | S | security | — | DONE (`feat/improve-round-2`) |
+| 027 | `#7` | Fall back to top-level `feature["ll_uuid"]` in `paging.py:_feature_uuid()` when trimming overrun sibling records | P2 | S | bug | — | DONE (`feat/improve-round-2`) |
+| 028 | `#8` | Use `context.route()` in `tests/test_map_browser.py` and replace naive marker parsing in `tests/conftest.py` with a bounded boolean AST evaluator (`tests/test_conftest_markers.py`) | P2 | S | tests | — | DONE (`feat/improve-round-2`) |
+| 029 | `#9` | Add `scripts/verify_dist.py` and CI wheel/sdist member inspection + isolated wheel install smoke test | P2 | S | ci | 040 | DONE (`feat/improve-round-2`) |
+| 030 | `#10` | Additively declare all 9 live-observed `/schemas/*` addon fields in `src/regrid/models.py` with catalog parity test and `docs/model-coverage.md` update | P2 | S | models | — | DONE (`feat/improve-round-2`) |
+| 031 | `#11` | Add security-guard regression tests for `scripts/build_claude_plugins.py` | P2 | S | tests | — | DONE (`feat/improve-round-2`) |
+| 032 | `#12` | Enable `mypy` `strict = true` in `pyproject.toml` | P2 | M | types | 021–031, 035–041 | DONE (`feat/improve-round-2`) |
+| 033 | `#13` | Expand Ruff lint rules (`B`, `C4`, `UP`, `PIE`, `DTZ`, `RUF007/015/028/059`) in `pyproject.toml` | P2 | M | dx | 021–031, 035–041 | DONE (`feat/improve-round-2`) |
+| 034 | `#14` | Add dedicated Ubuntu Python 3.12 `browser-qa` job in `.github/workflows/ci.yml` | P2 | S | ci | 028 | DONE (`feat/improve-round-2`) |
+| 035 | `#15` | Extract shared skill-file traversal helper `plugins/regrid-research/evals/_skill_files.py`, fixing `discovery.py:94` over-broad ancestor symlink check | P2 | S | tech-debt | — | DONE (`feat/improve-round-2`) |
+| 036 | `#16` | Replace soft-deprecated `populate_by_name=True` with `validate_by_name=True, validate_by_alias=True` in `src/regrid/catalog.py` | P3 | S | migration | — | DONE (`feat/improve-round-2`) |
+| 037 | `#17` | Replace `copy.deepcopy` in `workflow.py` with iterative `_clone_json()` + fast-path validation (3.60× faster on `N=250` batch loops) | P3 | S | perf | — | DONE (`feat/improve-round-2`) |
+| 038 | `DIR-01` | Offline multi-page response merge (`regrid.offline.map.merge_responses`, `map.py merge`, `regrid merge`) | P2 | M | direction | 021 | DONE (`feat/improve-round-2`) |
+| 039 | `DIR-02` | Offline CLI query validation (`regrid validate-query` backed by `endpoints.validate_query_offline`) | P2 | S | direction | 023 | DONE (`feat/improve-round-2`) |
+| 040 | `DIR-03` | Zero-token 5-catalog public schema-drift check (`regrid.schema_check`, `make schema-check`, plus 5-catalog UTC check in `live_full.py`) | P2 | S | direction | — | DONE (`feat/improve-round-2`) |
+| 041 | `DIR-04` | Grounded parcel catalog `units` (26 fields) & local-search `aliases` (48 fields) (Phase A) + county coverage helper design spike (Phase B) | P3 | M | direction | — | DONE (Phase A units/aliases built; Phase B county coverage spike in [docs/proposals/021-county-coverage-helper.md](../docs/proposals/021-county-coverage-helper.md); awaiting maintainer decision) |
+
+### Cycle 2 Dependency Notes
+
+- **038 (`DIR-01`) builds on 021** so `merge_responses` lands on finalized `offline/map.py` validation, and **022** wires `owner-portfolio.md` Step 4 directly to `map.py merge`.
+- **039 (`DIR-02`) requires 023** because `regrid validate-query` calls the stateless `endpoints.validate_query_offline()` helper extracted in 023 without constructing a client.
+- **029 requires 040** so `scripts/verify_dist.py` inspects the final wheel/sdist member list including `regrid/schema_check.py`.
+- **034 requires 028** so CI's dedicated `browser-qa` job runs on the fixed `context.route()` teardown and AST marker selection.
+- **032 (`mypy --strict`) and 033 (expanded Ruff rules)** run last in Wave 3 so strict typing and lint rules apply cleanly across all Wave 1 and Wave 2 source and test additions in one pass.
+
+### Cycle 2 Findings Considered and Rejected
+
+- **Caching `load_catalog()` / `load_addon_catalog()`**: rejected because bundled catalog JSON files are small, loading is infrequent, and returning fresh immutable Pydantic models avoids hidden module-level cache state in tests.
+- **`paging.py` progress-snapshot micro-optimization**: rejected because explicit record/request caps bound loop size and complicating progress snapshots risks breaking partial-result recovery guarantees for negligible CPU gain.
+- **Lazy PEP 562 CLI imports in `src/regrid/cli.py`**: rejected because CLI startup is already fast, eager imports keep `mypy --strict` and runtime error semantics straightforward, and offline commands already avoid constructing HTTP clients.
+- **Removing `coverage.xml` generation from `make test`**: rejected because `coverage.xml` is gitignored, negligible to emit, and useful for standard coverage tools and local inspection.
+- **Adding upper version caps to dev tools (`pytest`, `pytest-cov`, `ruff`, `mypy`)**: rejected because `uv.lock` is intentionally untracked, upper caps on linters/typecheckers create avoidable maintenance churn, and CI catches upstream regressions on PRs.

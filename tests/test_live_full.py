@@ -1,4 +1,5 @@
 import datetime
+import itertools
 import json
 import logging
 import math
@@ -86,7 +87,7 @@ class Server:
 
     def respond(self, request, route):
         params = request.url.params
-        method, path = route
+        _method, path = route
         if request.url.host in ("tiles.regrid.com", "tiles.staging.example"):
             if path == "/api/v1/parcels":
                 if params.get("format") == "mvt":
@@ -190,12 +191,13 @@ def test_missing_configuration_makes_no_requests(monkeypatch, capsys):
 
 
 def test_default_plan_routes_authentication_and_usage(monkeypatch, capsys):
-    class LeapDay(datetime.date):
+    class LeapDay(datetime.datetime):
         @classmethod
-        def today(cls):
-            return cls(2024, 2, 29)
+        def now(cls, tz=None):
+            assert tz is datetime.UTC
+            return cls(2024, 2, 29, 23, 59, 59, tzinfo=tz)
 
-    monkeypatch.setattr(live_full, "datetime", SimpleNamespace(date=LeapDay))
+    monkeypatch.setattr(live_full, "datetime", SimpleNamespace(datetime=LeapDay, UTC=datetime.UTC))
     server = Server()
     assert run_full(server) == 0
     output = lines(capsys)
@@ -287,7 +289,7 @@ def test_geojson_requests_use_subject_location_and_twenty_metre_square(capsys):
     assert (west + east) / 2 == pytest.approx(float(LON), abs=1e-7)
     assert (south + north) / 2 == pytest.approx(float(LAT), abs=1e-7)
     assert len({tuple(point) for point in ring}) == 4
-    for (x, y), (next_x, next_y) in zip(ring, ring[1:]):
+    for (x, y), (next_x, next_y) in itertools.pairwise(ring):
         dx = (next_x - x) * math.cos(math.radians(float(LAT)))
         assert math.hypot(dx, next_y - y) * 111_320 == pytest.approx(20, abs=0.05)
     assert "NOTE point POST: same first id as GET: true" in output
@@ -877,6 +879,56 @@ def test_detailed_usage_missing_rows_tilejson_empty_and_typeahead_500(capsys):
     assert "FAIL usage detailed: response has no cycle_usage rows" in output
     assert "FAIL tilejson: no tile template" in output
     assert "FAIL typeahead: HTTP 500" in output
+
+
+def test_schemas_compare_all_five_catalogs_and_report_addon_drift(capsys):
+    from regrid.catalog import ADDON_SCHEMAS, load_addon_catalog, load_catalog
+
+    def schema_body(fields):
+        return {"schema": {field.name: {"type": field.datatype} for field in fields}}
+
+    matching = {
+        ("GET", "/schemas/parcel"): httpx.Response(200, json=schema_body(load_catalog().fields))
+    }
+    for addon in ADDON_SCHEMAS:
+        matching[("GET", f"/schemas/{addon}")] = httpx.Response(
+            200, json=schema_body(load_addon_catalog(addon).fields)
+        )
+
+    assert run_full(Server(matching)) == 0
+    output = lines(capsys)
+    parcel_count = len(load_catalog().fields)
+    assert (
+        f"PASS schema parcel: {parcel_count} definitions; 0 missing, 0 extra, 0 type differences"
+        in output
+    )
+    for addon in ADDON_SCHEMAS:
+        count = len(load_addon_catalog(addon).fields)
+        assert (
+            f"PASS schema {addon}: {count} definitions; 0 missing, 0 extra, 0 type differences"
+            in output
+        )
+    assert not any(line.startswith("NOTE schema ") for line in output)
+
+    # Now introduce 1 missing, 1 extra, and 1 datatype diff on zoning (additive/drift stays PASS).
+    zoning_fields = list(load_addon_catalog("zoning").fields)
+    drifted_zoning = {field.name: {"type": field.datatype} for field in zoning_fields[1:]}
+    first_kept = zoning_fields[1]
+    drifted_zoning[first_kept.name] = {
+        "type": "integer" if first_kept.datatype != "integer" else "text"
+    }
+    drifted_zoning["private_extra_field"] = {"type": "text"}
+    drifted = dict(matching)
+    drifted[("GET", "/schemas/zoning")] = httpx.Response(200, json={"schema": drifted_zoning})
+
+    assert run_full(Server(drifted)) == 0
+    drift_output = lines(capsys)
+    assert (
+        f"PASS schema zoning: {len(drifted_zoning)} definitions; "
+        "1 missing, 1 extra, 1 type differences"
+    ) in drift_output
+    assert "NOTE schema zoning: schema differs from local catalog" in drift_output
+    assert all("private_extra_field" not in line for line in drift_output)
 
 
 def test_module_entrypoint(monkeypatch, capsys):

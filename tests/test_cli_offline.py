@@ -295,3 +295,196 @@ def test_map_rejects_empty_path_options(tmp_path, capsys):
         err = capsys.readouterr().err
         assert "cannot be empty" in err and err.count("\n") == 1
         assert not out.exists()
+
+
+def test_validate_query_offline_us_ca_and_files(tmp_path, capsys):
+    assert cli.main(["validate-query", "--fields", '{"geoid":{"eq":"48113"}}']) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "valid": True,
+        "country": "us",
+        "paging": False,
+        "validate_fields": False,
+    }
+
+    assert (
+        cli.main(
+            [
+                "validate-query",
+                "--fields",
+                '{"geoid":{"eq":"4622"}}',
+                "--country",
+                "ca",
+                "--options",
+                '{"limit":5}',
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "valid": True,
+        "country": "ca",
+        "paging": False,
+        "validate_fields": False,
+    }
+
+    fields_file = tmp_path / "fields.json"
+    fields_file.write_text('{"geoid":{"eq":"48113"}}', encoding="utf-8")
+    options_file = tmp_path / "options.json"
+    options_file.write_text('{"limit":10,"return_geometry":true}', encoding="utf-8")
+    assert (
+        cli.main(
+            [
+                "validate-query",
+                "--fields",
+                f"@{fields_file}",
+                "--options",
+                f"@{options_file}",
+                "--validate-fields",
+                "--paging",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "valid": True,
+        "country": "us",
+        "paging": True,
+        "validate_fields": True,
+    }
+
+
+def test_validate_query_catalog_and_paging_rules(capsys):
+    unknown = ["validate-query", "--fields", '{"nope_field":{"eq":"x"}}', "--validate-fields"]
+    assert cli.main(unknown) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "regrid: Field is not queryable in the local catalog\n"
+
+    assert cli.main([*unknown, "--allow-unknown-fields"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "valid": True,
+        "country": "us",
+        "paging": False,
+        "validate_fields": True,
+    }
+
+    for extra in ([], ["--validate-fields"]):
+        assert (
+            cli.main(
+                ["validate-query", "--fields", '{"yearbuilt":{"order":"ASC"}}', "--paging", *extra]
+            )
+            == 1
+        )
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "regrid: Query filters are incompatible with offset_id paging\n"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["validate-query", "--fields", "not-json"],
+        ["validate-query", "--fields", "[]"],
+        ["validate-query", "--fields", "@/does/not/exist.json"],
+        ["validate-query", "--fields", "{}"],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", "bad"],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", '{"bad":1}'],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", '{"limit":5000}'],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", '{"country":"ca"}'],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", '{"max_limit":5}'],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", '{"paging":false}'],
+        ["validate-query", "--fields", '{"geoid":{"eq":"48113"}}', "--options", '{"fields":{}}'],
+    ],
+)
+def test_validate_query_rejects_invalid_inputs_cleanly(argv, capsys):
+    assert cli.main(argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("regrid: ") and captured.err.count("\n") == 1
+    assert "requests made" not in captured.err
+
+
+def test_merge_deduplicates_and_respects_replace(tmp_path, capsys):
+    f1 = {**good_feature(parcelnumb="001"), "id": 1}
+    f2 = {**good_feature(parcelnumb="002"), "id": 2}
+    f3 = {**good_feature(parcelnumb="003"), "id": 3}
+    p1 = tmp_path / "page1.json"
+    p2 = tmp_path / "page2.json"
+    p1.write_text(
+        json.dumps(
+            {
+                "parcels": {"type": "FeatureCollection", "features": [f1, f2]},
+                "buildings": {"type": "FeatureCollection", "features": [{"id": "b1"}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    p2.write_text(
+        json.dumps(
+            {
+                "parcels": {"type": "FeatureCollection", "features": [f2, f3]},
+                "buildings": {
+                    "type": "FeatureCollection",
+                    "features": [{"id": "b1"}, {"id": "b2"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "merged.json"
+    assert cli.main(["merge", str(p1), str(p2), "--output", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "output": str(out),
+        "inputs": 2,
+        "features": 3,
+        "duplicates_dropped": 1,
+    }
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    assert [f["id"] for f in merged["parcels"]["features"]] == [1, 2, 3]
+    assert [b["id"] for b in merged["buildings"]["features"]] == ["b1", "b2"]
+
+    original = out.read_bytes()
+    assert cli.main(["merge", str(p1), "--output", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "--replace" in err and err.count("\n") == 1 and "requests made" not in err
+    assert out.read_bytes() == original
+
+    assert cli.main(["merge", str(p1), "--output", str(out), "--replace"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out)["features"] == 2
+
+
+def test_merge_errors_are_one_clean_line(tmp_path, capsys):
+    p1 = write_response(tmp_path / "p1.json", {**good_feature(), "id": 1})
+    bad = tmp_path / "bad.json"
+    bad.write_text("not-json", encoding="utf-8")
+    out_dir = tmp_path / "dir"
+    out_dir.mkdir()
+    missing = tmp_path / "missing.json"
+    out = tmp_path / "out.json"
+
+    for argv in [
+        ["merge", str(p1), "--output", str(p1), "--replace"],
+        ["merge", str(missing), "--output", str(out)],
+        ["merge", str(bad), "--output", str(out)],
+        ["merge", "", "--output", str(out)],
+        ["merge", str(p1), "--output", ""],
+        ["merge", str(p1), "--output", str(out_dir), "--replace"],
+    ]:
+        assert cli.main(argv) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.startswith("regrid: ") and captured.err.count("\n") == 1
+        assert "requests made" not in captured.err
+        assert not out.exists()

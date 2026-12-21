@@ -26,7 +26,7 @@ The category counts total **169**, not 179. Treat these as the website's adverti
 
 ## Recommended Catalog Additions
 
-In `src/regrid/catalog.py`, `category`, `documentation_url`, `coverage_column`, 4-state `standardized`, `preferred_alternatives`, `queryable`, and `source`/review date (`metadata_reviewed_on`) are now implemented; units and human-readable aliases remain unimplemented:
+In `src/regrid/catalog.py`, `category`, `units`, `aliases`, `documentation_url`, `coverage_column`, 4-state `standardized`, `preferred_alternatives`, `queryable`, and `source`/review date (`metadata_reviewed_on`) are now implemented (with `units` populated only where unambiguously grounded and `aliases` used strictly for local catalog search, never rewritten into API field names):
 
 - Record category, units, documentation URL, and coverage-report column alongside type and tier. Keep missing metadata explicitly unknown.
 - Represent standardization as `yes`, `no`, `some`, or `not-applicable`, with null for unknown. For example, `owner` is partially standardized; `ll_updated_at` is marked not applicable. A boolean loses information.

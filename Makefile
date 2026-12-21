@@ -3,7 +3,7 @@ UV ?= uv
 PYTHON ?= .venv/bin/python
 ENV_FILE = $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint format format-check type typecheck test e2e browser-qa live live-full doctor check sync generate plugin-build eval-validate
+.PHONY: help install lint format format-check type typecheck test e2e browser-qa live live-full schema-check doctor check sync generate plugin-build eval-validate
 
 help:
 	@echo "install       Install SDK, CLI, and development dependencies"
@@ -16,6 +16,7 @@ help:
 	@echo "browser-qa    Run opt-in Playwright headless-browser QA tests for rendered HTML maps"
 	@echo "live          Explicit live Regrid smoke test (may incur one parcel charge)"
 	@echo "live-full     Explicit live check of every read-only endpoint (about 26 requests; may incur charges)"
+	@echo "schema-check  Zero-token live check of all 5 public US /schemas/* catalogs against bundled snapshots"
 	@echo "doctor        Check local .env and token configuration without API calls"
 	@echo "check         Run lint, format-check, typecheck, and test"
 	@echo "sync          Copy src/regrid/offline/*.py helpers into the skill scripts"
@@ -56,6 +57,9 @@ live:
 
 live-full:
 	@$(UV) run --no-cache --no-sync $(ENV_FILE) $(PYTHON) -m regrid.live_full 2>/dev/null || { echo "Live check failed; check configuration with make doctor"; exit 1; }
+
+schema-check:
+	$(PYTHON) -m regrid.schema_check
 
 doctor:
 	@$(UV) run --no-cache --no-sync $(ENV_FILE) $(PYTHON) -m regrid.doctor 2>/dev/null || { echo "Doctor failed; check .env syntax and local installation"; exit 1; }
