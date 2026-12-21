@@ -722,10 +722,24 @@ def test_single_request_methods_do_not_auto_paginate() -> None:
 def test_feature_uuid_variants() -> None:
     assert paging._feature_uuid("not-a-dict") is None
     assert paging._feature_uuid({"properties": None}) is None
-    assert paging._feature_uuid({"properties": {"ll_uuid": "top-u"}}) == "top-u"
+    assert paging._feature_uuid({"properties": None, "ll_uuid": "root-u"}) == "root-u"
+    assert paging._feature_uuid({"ll_uuid": "root-only-u"}) == "root-only-u"
+    assert paging._feature_uuid({"ll_uuid": ""}) is None
+    assert paging._feature_uuid({"ll_uuid": 123}) is None
+    assert paging._feature_uuid({"properties": {"ll_uuid": "top-u"}, "ll_uuid": "root-u"}) == (
+        "top-u"
+    )
     assert (
-        paging._feature_uuid({"properties": {"ll_uuid": "", "fields": {"ll_uuid": "sub-u"}}})
+        paging._feature_uuid(
+            {"properties": {"ll_uuid": "", "fields": {"ll_uuid": "sub-u"}}, "ll_uuid": "root-u"}
+        )
         == "sub-u"
+    )
+    assert (
+        paging._feature_uuid(
+            {"properties": {"ll_uuid": "", "fields": {"ll_uuid": ""}}, "ll_uuid": "root-u"}
+        )
+        == "root-u"
     )
     assert paging._feature_uuid({"properties": {"fields": {"ll_uuid": ""}}}) is None
     assert paging._feature_uuid({"properties": {"fields": "bad"}}) is None
@@ -1049,3 +1063,242 @@ def test_paged_search_typed_converts_recursion_error_to_decode_error(
     assert "secret-nested-payload" not in str(exc_info.value)
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("operation", "args"),
+    [
+        ("point", {"lat": 30.0, "lon": -90.0}),
+        ("area", {"geojson": {"type": "Point", "coordinates": [-90.0, 30.0]}}),
+        ("query", {"fields": {"geoid": {"eq": "48113"}}}),
+    ],
+)
+@pytest.mark.parametrize("bad_return_count", ["false", 1])
+def test_paged_search_rejects_non_bool_truthy_return_count_as_validation(
+    operation: str, args: dict[str, object], bad_return_count: object
+) -> None:
+    seen: list[httpx.Request] = []
+    notes: list[str] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match="^Invalid Regrid request parameters$") as caught:
+            paged_search(
+                client,
+                operation,  # type: ignore[arg-type]
+                max_records=4,
+                limit=2,
+                args=args,
+                options={"return_count": bad_return_count},
+                on_note=notes.append,
+            )
+    assert caught.value.code == paging.PAGING_ERR_VALIDATION
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+    assert notes == []
+    assert seen == [] and client.request_count == 0
+
+
+@pytest.mark.parametrize(
+    ("operation", "args", "options", "match"),
+    [
+        ("point", {"lat": 999, "lon": -90.0}, {}, "^Invalid Regrid request parameters$"),
+        ("point", {"geojson": "{not-json SECRET"}, {}, "^Invalid Regrid GeoJSON request$"),
+        (
+            "point",
+            {"geojson": {"type": "Polygon", "coordinates": []}},
+            {},
+            "^Invalid Regrid request parameters$",
+        ),
+        (
+            "point",
+            {"lat": 30.0, "lon": -90.0, "unexpected_arg": "secret"},
+            {},
+            "^Invalid Regrid request parameters$",
+        ),
+        (
+            "point",
+            {"lat": 30.0, "lon": -90.0},
+            {"unsupported_opt": True},
+            "^Invalid Regrid request parameters$",
+        ),
+        (
+            "point",
+            {"lat": 30.0, "lon": -90.0, "country": "ca"},
+            {"return_zoning": True},
+            "^Invalid Regrid request parameters$",
+        ),
+        (
+            "point",
+            {"lat": 30.0, "lon": -90.0, "self": 1},
+            {},
+            "^Invalid Regrid request parameters$",
+        ),
+        ("area", {}, {}, "^Invalid Regrid request parameters$"),
+        ("area", {"unexpected_arg": 1}, {}, "^Invalid Regrid request parameters$"),
+        ("area", {"geojson": "{not-json SECRET"}, {}, "^Invalid Regrid GeoJSON request$"),
+        (
+            "area",
+            {"geojson": "{not-json SECRET", "method": "POST"},
+            {},
+            "^Invalid Regrid GeoJSON request$",
+        ),
+        (
+            "area",
+            {"geojson": {"type": "Point", "coordinates": [-90.0, 30.0]}},
+            {"unsupported_opt": 1},
+            "^Invalid Regrid request parameters$",
+        ),
+        (
+            "area",
+            {"geojson": {"type": "Point", "coordinates": [-90.0, 30.0]}, "unexpected_arg": 1},
+            {},
+            "^Invalid Regrid request parameters$",
+        ),
+        ("query", {}, {}, "^Invalid Regrid request parameters$"),
+        (
+            "query",
+            {"fields": {"geoid": {"eq": "48113"}}, "self": 1},
+            {},
+            "^Invalid Regrid request parameters$",
+        ),
+        (
+            "query",
+            {"fields": {"geoid": {"eq": "48113"}}, "max_limit": 5},
+            {},
+            "^Invalid Regrid request parameters$",
+        ),
+    ],
+)
+def test_paged_search_prevalidates_args_before_emitting_budget_note(
+    operation: str, args: dict[str, object], options: dict[str, object], match: str
+) -> None:
+    seen: list[httpx.Request] = []
+    notes: list[str] = []
+    with _client_for_bodies([_body([1])], seen=seen) as client:
+        with pytest.raises(PagingError, match=match) as caught:
+            paged_search(
+                client,
+                operation,  # type: ignore[arg-type]
+                max_records=4,
+                limit=2,
+                args=args,
+                options=options,
+                on_note=notes.append,
+            )
+    assert caught.value.code == paging.PAGING_ERR_VALIDATION
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+    assert "SECRET" not in str(caught.value)
+    assert notes == []
+    assert seen == [] and client.request_count == 0
+
+
+def test_paged_search_incompatible_query_and_limit_error_strip_context_before_note() -> None:
+    seen: list[httpx.Request] = []
+    notes: list[str] = []
+    with _client_for_bodies([_body([1])], seen=seen, max_limit=10) as client:
+        with pytest.raises(PagingError) as incompatible:
+            paged_search(
+                client,
+                "query",
+                max_records=4,
+                limit=2,
+                args={"fields": {"yearbuilt": {"order": "ASC"}}},
+                on_note=notes.append,
+            )
+        assert incompatible.value.code == paging.PAGING_ERR_INCOMPATIBLE_QUERY
+        assert incompatible.value.__context__ is None
+        assert incompatible.value.__cause__ is None
+
+        with pytest.raises(PagingError, match="exceeds configured maximum") as over_max:
+            paged_search(
+                client,
+                "point",
+                max_records=20,
+                limit=50,
+                args={"lat": 30.0, "lon": -90.0},
+                on_note=notes.append,
+            )
+        assert over_max.value.code == paging.PAGING_ERR_VALIDATION
+        assert over_max.value.__context__ is None
+        assert over_max.value.__cause__ is None
+    assert notes == []
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("tail_id", "expected_ids"),
+    [("non-numeric-tail", ["dup", 1, "non-numeric-tail"]), (2, ["dup", 1, 2])],
+    ids=["non-numeric-tail", "numeric-tail"],
+)
+def test_paged_search_emits_record_budget_reached_before_cursor_check(
+    tail_id: object, expected_ids: list[object]
+) -> None:
+    seen: list[httpx.Request] = []
+    notes: list[str] = []
+    bodies = [_body(["dup", 1]), _body(["dup", tail_id]), _body([99])]
+    with _client_for_bodies(bodies, seen=seen) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert len(seen) == 2
+    assert out["pages"] == 2
+    assert out["complete"] is False
+    assert [f["id"] for f in out["parcels"]["features"]] == expected_ids
+    assert "paging stopped: record budget reached" in notes
+    assert "paging stopped: no cursor in response" not in notes
+
+
+def test_paged_search_trims_overrun_siblings_with_top_level_ll_uuid() -> None:
+    first = {
+        "parcels": {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "id": 1, "ll_uuid": "u1"},
+                {"type": "Feature", "id": 2, "properties": None, "ll_uuid": "u2"},
+            ],
+        },
+        "buildings": {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "id": "b1", "properties": {"ll_uuids": ["u1"]}},
+                {"type": "Feature", "id": "b2", "ll_uuid": "u2"},
+            ],
+        },
+    }
+    second = {
+        "parcels": {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "id": 3, "properties": None, "ll_uuid": "u3"},
+                {"type": "Feature", "id": 4, "ll_uuid": "u4"},
+            ],
+        },
+        "buildings": {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "id": "b3", "ll_uuid": "u3"},
+                {"type": "Feature", "id": "b4", "ll_uuid": "u4"},
+                {"type": "Feature", "id": "b4_prop", "properties": {"ll_uuids": ["u4"]}},
+                {"type": "Feature", "id": "straddle", "properties": {"ll_uuids": ["u3", "u4"]}},
+            ],
+        },
+    }
+    notes: list[str] = []
+    with _client_for_bodies([first, second]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=3,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+    assert out["pages"] == 2 and out["complete"] is False
+    assert [f["id"] for f in out["parcels"]["features"]] == [1, 2, 3]
+    assert [f["id"] for f in out["buildings"]["features"]] == ["b1", "b2", "b3", "straddle"]
+    assert "paging stopped: page exceeded requested limit" in notes

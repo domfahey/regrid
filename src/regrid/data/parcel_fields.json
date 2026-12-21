@@ -15,7 +15,9 @@
       "preferred_alternatives": [
         "ll_uuid"
       ],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "geoid",
@@ -27,7 +29,12 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": [
+        "fips code",
+        "county fips"
+      ]
     },
     {
       "name": "parcelnumb",
@@ -41,7 +48,14 @@
       "preferred_alternatives": [
         "ll_uuid"
       ],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": [
+        "apn",
+        "assessor parcel number",
+        "parcel id",
+        "tax id"
+      ]
     },
     {
       "name": "parcelnumb_no_formatting",
@@ -53,7 +67,12 @@
       "source": "Regrid (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": [
+        "unformatted apn",
+        "clean apn"
+      ]
     },
     {
       "name": "state_parcelnumb",
@@ -65,7 +84,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "account_number",
@@ -77,7 +98,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "tax_id",
@@ -89,7 +112,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "alt_parcelnumb1",
@@ -101,7 +126,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "alt_parcelnumb2",
@@ -113,7 +140,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "alt_parcelnumb3",
@@ -125,7 +154,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "usecode",
@@ -140,7 +171,12 @@
         "lbcs_function",
         "lbcs_activity"
       ],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": [
+        "land use code",
+        "property use code"
+      ]
     },
     {
       "name": "usedesc",
@@ -155,7 +191,12 @@
         "lbcs_function",
         "lbcs_activity"
       ],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": [
+        "land use",
+        "property use"
+      ]
     },
     {
       "name": "zoning",
@@ -170,7 +211,12 @@
         "zoning_type",
         "zoning_subtype"
       ],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": [
+        "zoning code",
+        "zone"
+      ]
     },
     {
       "name": "zoning_description",
@@ -185,7 +231,9 @@
         "zoning_type",
         "zoning_subtype"
       ],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "zoning_type",
@@ -197,7 +245,9 @@
       "source": "Third Party (Zoneomics)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "zoning_subtype",
@@ -209,7 +259,9 @@
       "source": "Third Party (Zoneomics)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "zoning_code_link",
@@ -221,7 +273,9 @@
       "source": "Third Party (Zoneomics)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "zoning_id",
@@ -233,7 +287,9 @@
       "source": "Third Party (Zoneomics)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "struct",
@@ -247,7 +303,9 @@
       "preferred_alternatives": [
         "ll_bldg_count"
       ],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "structno",
@@ -261,7 +319,9 @@
       "preferred_alternatives": [
         "ll_bldg_count"
       ],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "yearbuilt",
@@ -273,7 +333,12 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": [
+        "year built",
+        "construction year"
+      ]
     },
     {
       "name": "year_built_effective_date",
@@ -285,7 +350,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "numstories",
@@ -297,7 +364,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": [
+        "stories",
+        "floors"
+      ]
     },
     {
       "name": "numunits",
@@ -311,7 +383,12 @@
       "preferred_alternatives": [
         "ll_address_count"
       ],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": [
+        "unit count",
+        "dwelling units"
+      ]
     },
     {
       "name": "numrooms",
@@ -323,7 +400,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "num_bath",
@@ -335,7 +414,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": [
+        "bathrooms",
+        "baths"
+      ]
     },
     {
       "name": "num_bath_partial",
@@ -347,7 +431,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "num_bedrooms",
@@ -359,7 +445,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": [
+        "bedrooms",
+        "beds"
+      ]
     },
     {
       "name": "structstyle",
@@ -371,7 +462,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "parvaltype",
@@ -383,7 +476,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": null,
+      "aliases": [
+        "valuation type",
+        "assessment type"
+      ]
     },
     {
       "name": "improvval",
@@ -395,7 +493,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": "USD",
+      "aliases": [
+        "improvement value",
+        "building value"
+      ]
     },
     {
       "name": "landval",
@@ -407,7 +510,11 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": "USD",
+      "aliases": [
+        "land value"
+      ]
     },
     {
       "name": "parval",
@@ -419,7 +526,13 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": "USD",
+      "aliases": [
+        "market value",
+        "assessed value",
+        "total parcel value"
+      ]
     },
     {
       "name": "agval",
@@ -431,7 +544,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": "USD",
+      "aliases": [
+        "agricultural value",
+        "farm value"
+      ]
     },
     {
       "name": "homestead_exemption",
@@ -443,7 +561,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": null,
+      "aliases": [
+        "homestead exemption",
+        "homestead status"
+      ]
     },
     {
       "name": "saleprice",
@@ -455,7 +578,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Sales & Transfers"
+      "category": "Sales & Transfers",
+      "units": "USD",
+      "aliases": [
+        "sale price",
+        "purchase price"
+      ]
     },
     {
       "name": "saledate",
@@ -467,7 +595,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Sales & Transfers"
+      "category": "Sales & Transfers",
+      "units": null,
+      "aliases": [
+        "sale date",
+        "transfer date"
+      ]
     },
     {
       "name": "taxamt",
@@ -479,7 +612,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": "USD",
+      "aliases": [
+        "property tax",
+        "tax amount"
+      ]
     },
     {
       "name": "taxyear",
@@ -491,7 +629,12 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Assessment & Tax"
+      "category": "Assessment & Tax",
+      "units": null,
+      "aliases": [
+        "tax year",
+        "assessment year"
+      ]
     },
     {
       "name": "last_ownership_transfer_date",
@@ -503,7 +646,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Sales & Transfers"
+      "category": "Sales & Transfers",
+      "units": null,
+      "aliases": [
+        "ownership transfer date",
+        "deed transfer date"
+      ]
     },
     {
       "name": "owntype",
@@ -517,7 +665,9 @@
       "preferred_alternatives": [
         "lbcs_ownership"
       ],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "owner",
@@ -529,7 +679,12 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": [
+        "property owner",
+        "owner name"
+      ]
     },
     {
       "name": "unmodified_owner",
@@ -543,7 +698,9 @@
       "preferred_alternatives": [
         "owner"
       ],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ownfrst",
@@ -555,7 +712,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ownlast",
@@ -567,7 +726,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "owner2",
@@ -579,7 +740,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "owner3",
@@ -591,7 +754,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "owner4",
@@ -603,7 +768,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "previous_owner",
@@ -615,7 +782,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mailadd",
@@ -627,7 +796,12 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "mailing address",
+        "tax billing address"
+      ]
     },
     {
       "name": "mail_address2",
@@ -639,7 +813,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "careof",
@@ -651,7 +827,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_addno",
@@ -663,7 +841,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_addpref",
@@ -675,7 +855,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_addstr",
@@ -687,7 +869,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_addsttyp",
@@ -699,7 +883,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_addstsuf",
@@ -711,7 +897,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_unit",
@@ -723,7 +911,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_city",
@@ -735,7 +925,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_state2",
@@ -747,7 +939,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_zip",
@@ -759,7 +953,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_country",
@@ -771,7 +967,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "mail_urbanization",
@@ -783,7 +981,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "original_mailing_address",
@@ -795,7 +995,9 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "address",
@@ -807,7 +1009,12 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "street address",
+        "site address"
+      ]
     },
     {
       "name": "address2",
@@ -819,7 +1026,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "saddno",
@@ -831,7 +1040,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "saddpref",
@@ -843,7 +1054,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "saddstr",
@@ -855,7 +1068,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "saddsttyp",
@@ -867,7 +1082,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "saddstsuf",
@@ -879,7 +1096,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "sunit",
@@ -891,7 +1110,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "scity",
@@ -903,7 +1124,12 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "site city",
+        "property city"
+      ]
     },
     {
       "name": "original_address",
@@ -915,7 +1141,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "city",
@@ -929,7 +1157,9 @@
       "preferred_alternatives": [
         "scity"
       ],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "county",
@@ -941,7 +1171,9 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "state2",
@@ -953,7 +1185,12 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "state abbreviation",
+        "state code"
+      ]
     },
     {
       "name": "szip",
@@ -965,7 +1202,13 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "zip code",
+        "postal code",
+        "site zip"
+      ]
     },
     {
       "name": "szip5",
@@ -977,7 +1220,12 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "5 digit zip",
+        "zip5"
+      ]
     },
     {
       "name": "urbanization",
@@ -989,7 +1237,9 @@
       "source": "Authoritative (County)",
       "standardized": "some",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ll_address_count",
@@ -1001,7 +1251,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "location_name",
@@ -1013,7 +1265,9 @@
       "source": "Regrid",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "address_source",
@@ -1025,7 +1279,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "legaldesc",
@@ -1037,7 +1293,11 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": [
+        "legal description"
+      ]
     },
     {
       "name": "plat",
@@ -1049,7 +1309,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "book",
@@ -1061,7 +1323,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "page",
@@ -1073,7 +1337,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "block",
@@ -1085,7 +1351,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lot",
@@ -1097,7 +1365,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "neighborhood",
@@ -1109,7 +1379,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "neighborhood_code",
@@ -1121,7 +1393,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "subdivision",
@@ -1133,7 +1407,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Legal Description & Subdivision"
+      "category": "Legal Description & Subdivision",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lat",
@@ -1145,7 +1421,11 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "degrees",
+      "aliases": [
+        "latitude"
+      ]
     },
     {
       "name": "lon",
@@ -1157,7 +1437,11 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "degrees",
+      "aliases": [
+        "longitude"
+      ]
     },
     {
       "name": "fema_flood_zone",
@@ -1169,7 +1453,12 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": [
+        "flood zone",
+        "floodplain"
+      ]
     },
     {
       "name": "fema_flood_zone_subtype",
@@ -1181,7 +1470,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "fema_flood_zone_raw",
@@ -1193,7 +1484,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "fema_flood_zone_data_date",
@@ -1205,7 +1498,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "fema_nri_risk_rating",
@@ -1217,7 +1512,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "qoz",
@@ -1229,7 +1526,11 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": [
+        "opportunity zone"
+      ]
     },
     {
       "name": "qoz_tract",
@@ -1241,7 +1542,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_tract",
@@ -1253,7 +1556,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_block",
@@ -1265,7 +1570,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_blockgroup",
@@ -1277,7 +1584,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_zcta",
@@ -1289,7 +1598,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_elementary_school_district",
@@ -1301,7 +1612,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_secondary_school_district",
@@ -1313,7 +1626,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "census_unified_school_district",
@@ -1325,7 +1640,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Related Geographies"
+      "category": "Related Geographies",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ll_last_refresh",
@@ -1337,7 +1654,11 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Source & Lineage"
+      "category": "Source & Lineage",
+      "units": null,
+      "aliases": [
+        "parcel refresh date"
+      ]
     },
     {
       "name": "sourceurl",
@@ -1349,7 +1670,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Source & Lineage"
+      "category": "Source & Lineage",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "recrdareatx",
@@ -1364,7 +1687,9 @@
         "recrdareano",
         "area_building"
       ],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "recrdareano",
@@ -1376,7 +1701,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": "sq ft",
+      "aliases": [
+        "building area",
+        "habitable square footage"
+      ]
     },
     {
       "name": "area_building",
@@ -1388,7 +1718,12 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": "sq ft",
+      "aliases": [
+        "gross building area",
+        "total building square footage"
+      ]
     },
     {
       "name": "area_building_definition",
@@ -1400,7 +1735,9 @@
       "source": "Authoritative (County)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "deeded_acres",
@@ -1414,7 +1751,11 @@
       "preferred_alternatives": [
         "ll_gisacre"
       ],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "acres",
+      "aliases": [
+        "deeded acreage"
+      ]
     },
     {
       "name": "gisacre",
@@ -1428,7 +1769,12 @@
       "preferred_alternatives": [
         "ll_gisacre"
       ],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "acres",
+      "aliases": [
+        "county acreage",
+        "county acres"
+      ]
     },
     {
       "name": "sqft",
@@ -1442,7 +1788,12 @@
       "preferred_alternatives": [
         "ll_gissqft"
       ],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "sq ft",
+      "aliases": [
+        "county square footage",
+        "lot sq ft"
+      ]
     },
     {
       "name": "ll_gisacre",
@@ -1454,7 +1805,13 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "acres",
+      "aliases": [
+        "acreage",
+        "parcel acres",
+        "lot size acres"
+      ]
     },
     {
       "name": "ll_gissqft",
@@ -1466,7 +1823,12 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": "sq ft",
+      "aliases": [
+        "square footage",
+        "lot size sq ft"
+      ]
     },
     {
       "name": "ll_bldg_footprint_sqft",
@@ -1478,7 +1840,12 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": "sq ft",
+      "aliases": [
+        "building footprint",
+        "building square footage"
+      ]
     },
     {
       "name": "ll_bldg_count",
@@ -1490,7 +1857,12 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Buildings & Structures"
+      "category": "Buildings & Structures",
+      "units": null,
+      "aliases": [
+        "building count",
+        "number of buildings"
+      ]
     },
     {
       "name": "cdl_raw",
@@ -1502,7 +1874,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "cdl_majority_category",
@@ -1514,7 +1888,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "cdl_majority_percent",
@@ -1526,7 +1902,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": "percent",
+      "aliases": []
     },
     {
       "name": "cdl_date",
@@ -1538,7 +1916,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "insite_score",
@@ -1550,7 +1930,9 @@
       "source": "Regrid Partner (NatureServe)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "plss_township",
@@ -1562,7 +1944,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "plss_section",
@@ -1574,7 +1958,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "plss_range",
@@ -1586,7 +1972,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Parcel Geometry & Area"
+      "category": "Parcel Geometry & Area",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "reviseddate",
@@ -1598,7 +1986,9 @@
       "source": "Authoritative (County)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Source & Lineage"
+      "category": "Source & Lineage",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "path",
@@ -1612,7 +2002,9 @@
       "preferred_alternatives": [
         "ll_uuid"
       ],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ll_stable_id",
@@ -1624,7 +2016,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ll_uuid",
@@ -1636,7 +2030,13 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": [
+        "regrid uuid",
+        "parcel uuid",
+        "persistent parcel id"
+      ]
     },
     {
       "name": "ll_stack_uuid",
@@ -1648,7 +2048,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ll_row_parcel",
@@ -1660,7 +2062,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Infrastructure & Proximity"
+      "category": "Infrastructure & Proximity",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "ll_updated_at",
@@ -1674,7 +2078,12 @@
       "preferred_alternatives": [
         "ll_last_refresh"
       ],
-      "category": "Source & Lineage"
+      "category": "Source & Lineage",
+      "units": null,
+      "aliases": [
+        "last updated",
+        "row modified timestamp"
+      ]
     },
     {
       "name": "precisely_id",
@@ -1686,7 +2095,9 @@
       "source": "Regrid Partner (Precisely)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "placekey",
@@ -1698,7 +2109,9 @@
       "source": "Regrid Partner (Placekey)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Identification"
+      "category": "Identification",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "dpv_status",
@@ -1710,7 +2123,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "dpv_codes",
@@ -1722,7 +2137,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "dpv_notes",
@@ -1734,7 +2151,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "no",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "dpv_type",
@@ -1746,7 +2165,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "cass_errorno",
@@ -1758,7 +2179,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "rdi",
@@ -1770,7 +2193,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "usps_vacancy",
@@ -1782,7 +2207,12 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": [
+        "vacancy",
+        "vacant"
+      ]
     },
     {
       "name": "usps_vacancy_date",
@@ -1794,7 +2224,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Addresses"
+      "category": "Addresses",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "padus_public_access",
@@ -1806,7 +2238,9 @@
       "source": "Authoritative (Federal)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Public Lands & Access"
+      "category": "Public Lands & Access",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_activity",
@@ -1818,7 +2252,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_activity_desc",
@@ -1830,7 +2266,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_function",
@@ -1842,7 +2280,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_function_desc",
@@ -1854,7 +2294,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_structure",
@@ -1866,7 +2308,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_structure_desc",
@@ -1878,7 +2322,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_site",
@@ -1890,7 +2336,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_site_desc",
@@ -1902,7 +2350,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Land Use & Zoning"
+      "category": "Land Use & Zoning",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_ownership",
@@ -1914,7 +2364,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "lbcs_ownership_desc",
@@ -1926,7 +2378,9 @@
       "source": "Regrid",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Ownership"
+      "category": "Ownership",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "housing_affordability_index",
@@ -1938,7 +2392,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "population_density",
@@ -1950,7 +2406,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "people per sq mi",
+      "aliases": []
     },
     {
       "name": "population_growth_past_5_years",
@@ -1962,7 +2420,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "percent",
+      "aliases": []
     },
     {
       "name": "population_growth_next_5_years",
@@ -1974,7 +2434,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "percent",
+      "aliases": []
     },
     {
       "name": "housing_growth_past_5_years",
@@ -1986,7 +2448,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "percent",
+      "aliases": []
     },
     {
       "name": "housing_growth_next_5_years",
@@ -1998,7 +2462,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "percent",
+      "aliases": []
     },
     {
       "name": "household_income_growth_next_5_years",
@@ -2010,7 +2476,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "percent",
+      "aliases": []
     },
     {
       "name": "median_household_income",
@@ -2022,7 +2490,12 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Socioeconomics & Markets"
+      "category": "Socioeconomics & Markets",
+      "units": "USD",
+      "aliases": [
+        "median income",
+        "household income"
+      ]
     },
     {
       "name": "transmission_line_distance",
@@ -2034,7 +2507,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Infrastructure & Proximity"
+      "category": "Infrastructure & Proximity",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "roughness_rating",
@@ -2046,7 +2521,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": null,
+      "aliases": []
     },
     {
       "name": "highest_parcel_elevation",
@@ -2058,7 +2535,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": "meters",
+      "aliases": []
     },
     {
       "name": "lowest_parcel_elevation",
@@ -2070,7 +2549,9 @@
       "source": "Regrid Partner (Esri)",
       "standardized": "yes",
       "preferred_alternatives": [],
-      "category": "Environment & Risk"
+      "category": "Environment & Risk",
+      "units": "meters",
+      "aliases": []
     }
   ],
   "metadata_reviewed_on": "2026-12-14",

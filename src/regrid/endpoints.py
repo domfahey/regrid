@@ -139,6 +139,186 @@ def _parcel_options_for_prefix(prefix: str) -> set[str]:
     return _COMMON | (_PREMIUM if not prefix else set())
 
 
+def _point_request(
+    lat: float | None = None,
+    lon: float | None = None,
+    *,
+    geojson: Mapping[str, Any] | str | None = None,
+    country: str = "us",
+    method: str = "GET",
+    **options: Any,
+) -> tuple[str, str, dict[str, Any], dict[str, Any] | None]:
+    prefix = _country(country)
+    req_method = safe_validate(
+        MethodInput, {"value": method.upper() if isinstance(method, str) else method}
+    ).value
+    allowed = _parcel_options_for_prefix(prefix) | {"radius", "limit", "return_count"}
+    if not prefix:
+        allowed.add("return_custom_id")
+    if req_method == "GET":
+        allowed |= {"offset_id", "return_geometry"}
+    params = _options(options, allowed)
+    geometry: dict[str, Any] | None = None
+    serialized_geometry: str | None = None
+    if geojson is not None:
+        if req_method == "POST":
+            geometry = _geometry(geojson)
+        else:
+            geometry, serialized_geometry = _geometry_with_json(geojson)
+    point = safe_validate(
+        PointRequest, {"lat": lat, "lon": lon, "geojson": geometry, "method": req_method}
+    )
+    if point.lat is not None:
+        params["lat"] = point.lat
+    if point.lon is not None:
+        params["lon"] = point.lon
+    body = None
+    if geometry is not None:
+        if req_method == "POST":
+            body = {"geojson": geometry}
+        else:
+            params["geojson"] = serialized_geometry
+    return req_method, f"{prefix}/parcels/point", params, body
+
+
+def _area_request(
+    geojson: Mapping[str, Any] | str,
+    *,
+    country: str = "us",
+    method: str = "GET",
+    **options: Any,
+) -> tuple[str, str, dict[str, Any], dict[str, Any] | None]:
+    prefix = _country(country)
+    req_method = safe_validate(
+        MethodInput, {"value": method.upper() if isinstance(method, str) else method}
+    ).value
+    allowed = _parcel_options_for_prefix(prefix) | {
+        "radius",
+        "offset_id",
+        "limit",
+        "return_geometry",
+        "return_count",
+    }
+    if not prefix:
+        allowed.add("return_custom_id")
+    params = _options(options, allowed)
+    if req_method == "POST":
+        return req_method, f"{prefix}/parcels/area", params, {"geojson": _geometry(geojson)}
+    _, params["geojson"] = _geometry_with_json(geojson)
+    return req_method, f"{prefix}/parcels/area", params, None
+
+
+def _query_params(
+    fields: Mapping[str, Mapping[str, Any]],
+    *,
+    country: str,
+    validate_fields: bool,
+    allow_unknown_fields: bool,
+    options: dict[str, Any],
+    paging: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    if type(validate_fields) is not bool or type(allow_unknown_fields) is not bool:
+        raise ValueError("Catalog validation flags must be booleans")
+    prefix = _country(country)
+    allowed = _parcel_options_for_prefix(prefix) | {
+        "offset_id",
+        "geojson",
+        "radius",
+        "limit",
+        "path",
+        "return_count",
+        "return_geometry",
+    }
+    if not prefix:
+        allowed.add("return_custom_id")
+    params = _options(options, allowed)
+    if "geojson" in params:
+        _, params["geojson"] = _geometry_with_json(params["geojson"])
+    if isinstance(fields, Mapping):
+        fields = {
+            key: dict(value) if isinstance(value, Mapping) else value
+            for key, value in fields.items()
+        }
+    validated = safe_validate(QueryRequest, {"fields": fields}).fields
+    if validate_fields:
+        from .query_catalog import validate_catalog_filters
+
+        validate_catalog_filters(
+            validated,
+            country="ca" if prefix else "us",
+            allow_unknown=allow_unknown_fields,
+            paging=paging or params.get("offset_id") is not None,
+        )
+    if (paging or params.get("offset_id") is not None) and any(
+        "order" in operators for operators in validated.values()
+    ):
+        raise ValueError("order operator cannot be used with offset_id paging")
+    for field, operators in validated.items():
+        for operator, value in operators.items():
+            if isinstance(value, (list, tuple, dict, bool)) or value is None:
+                value = _json(value)
+            params[f"fields[{field}][{operator}]"] = value
+    return prefix, params
+
+
+def _validate_query(
+    fields: Mapping[str, Mapping[str, Any]],
+    *,
+    country: str = "us",
+    paging: bool = False,
+    validate_fields: bool = False,
+    allow_unknown_fields: bool = False,
+    max_limit: int = 1000,
+    options: dict[str, Any],
+) -> None:
+    if type(paging) is not bool:
+        raise ValueError("paging must be a boolean")
+    max_limit = validate_limit(max_limit, 1000)
+    if options.get("limit") is not None:
+        validate_limit(options["limit"], max_limit)
+    kwargs: dict[str, Any] = {
+        "country": country,
+        "validate_fields": validate_fields,
+        "allow_unknown_fields": allow_unknown_fields,
+        "options": options,
+    }
+    _query_params(fields, **kwargs)
+    if paging:
+        try:
+            _query_params(fields, paging=True, **kwargs)
+        except ValueError:
+            pass  # leave the except block so the sanitized error carries no context
+        else:
+            return
+        raise QueryPagingError("Query filters are incompatible with offset_id paging")
+
+
+def validate_query_offline(
+    fields: Mapping[str, Mapping[str, Any]],
+    *,
+    country: str = "us",
+    paging: bool = False,
+    validate_fields: bool = False,
+    allow_unknown_fields: bool = False,
+    max_limit: int = 1000,
+    **options: Any,
+) -> None:
+    """Validate a query without constructing a client or sending a request.
+
+    With ``paging=True`` the filters are also checked for use with ``offset_id`` paging;
+    a filter that is valid unpaged but not pageable raises ``QueryPagingError``.
+    """
+    _validate_query(
+        fields,
+        country=country,
+        paging=paging,
+        validate_fields=validate_fields,
+        allow_unknown_fields=allow_unknown_fields,
+        max_limit=max_limit,
+        options=options,
+    )
+
+
 class EndpointsMixin:
     """Endpoint methods used by the synchronous client transport."""
 
@@ -165,37 +345,10 @@ class EndpointsMixin:
         **options: Any,
     ) -> dict[str, Any]:
         """Find parcels at coordinates or GeoJSON points; POST requires GeoJSON."""
-        prefix = _country(country)
-        method = safe_validate(
-            MethodInput, {"value": method.upper() if isinstance(method, str) else method}
-        ).value
-        allowed = _parcel_options_for_prefix(prefix) | {"radius", "limit", "return_count"}
-        if not prefix:
-            allowed.add("return_custom_id")
-        if method == "GET":
-            allowed |= {"offset_id", "return_geometry"}
-        params = _options(options, allowed)
-        geometry: dict[str, Any] | None = None
-        serialized_geometry: str | None = None
-        if geojson is not None:
-            if method == "POST":
-                geometry = _geometry(geojson)
-            else:
-                geometry, serialized_geometry = _geometry_with_json(geojson)
-        point = safe_validate(
-            PointRequest, {"lat": lat, "lon": lon, "geojson": geometry, "method": method}
+        req_method, path, params, body = _point_request(
+            lat, lon, geojson=geojson, country=country, method=method, **options
         )
-        if point.lat is not None:
-            params["lat"] = point.lat
-        if point.lon is not None:
-            params["lon"] = point.lon
-        body = None
-        if geometry is not None:
-            if method == "POST":
-                body = {"geojson": geometry}
-            else:
-                params["geojson"] = serialized_geometry
-        return self._request(method, f"{prefix}/parcels/point", params=params, json=body)
+        return self._request(req_method, path, params=params, json=body)
 
     def area(
         self,
@@ -206,29 +359,10 @@ class EndpointsMixin:
         **options: Any,
     ) -> dict[str, Any]:
         """Search geometry using GET query JSON or a POST JSON body."""
-        prefix = _country(country)
-        method = safe_validate(
-            MethodInput, {"value": method.upper() if isinstance(method, str) else method}
-        ).value
-        allowed = _parcel_options_for_prefix(prefix) | {
-            "radius",
-            "offset_id",
-            "limit",
-            "return_geometry",
-            "return_count",
-        }
-        if not prefix:
-            allowed.add("return_custom_id")
-        params = _options(options, allowed)
-        if method == "POST":
-            return self._request(
-                method,
-                f"{prefix}/parcels/area",
-                params=params,
-                json={"geojson": _geometry(geojson)},
-            )
-        _, params["geojson"] = _geometry_with_json(geojson)
-        return self._request(method, f"{prefix}/parcels/area", params=params)
+        req_method, path, params, body = _area_request(
+            geojson, country=country, method=method, **options
+        )
+        return self._request(req_method, path, params=params, json=body)
 
     def address(self, query: str, *, country: str = "us", **options: Any) -> dict[str, Any]:
         """Search an address; use path to disambiguate its geography."""
@@ -266,7 +400,7 @@ class EndpointsMixin:
         **options: Any,
     ) -> dict[str, Any]:
         """Query up to four fields, e.g. {'geoid': {'eq': '48113'}}."""
-        prefix, params = self._query_params(
+        prefix, params = _query_params(
             fields,
             country=country,
             validate_fields=validate_fields,
@@ -290,78 +424,15 @@ class EndpointsMixin:
         With ``paging=True`` the filters are also checked for use with ``offset_id`` paging;
         a filter that is valid unpaged but not pageable raises ``QueryPagingError``.
         """
-        if type(paging) is not bool:
-            raise ValueError("paging must be a boolean")
-        if options.get("limit") is not None:
-            validate_limit(options["limit"], self.max_limit)
-        kwargs: dict[str, Any] = {
-            "country": country,
-            "validate_fields": validate_fields,
-            "allow_unknown_fields": allow_unknown_fields,
-            "options": options,
-        }
-        self._query_params(fields, **kwargs)
-        if paging:
-            try:
-                self._query_params(fields, paging=True, **kwargs)
-            except ValueError:
-                pass  # leave the except block so the sanitized error carries no context
-            else:
-                return
-            raise QueryPagingError("Query filters are incompatible with offset_id paging")
-
-    def _query_params(
-        self,
-        fields: Mapping[str, Mapping[str, Any]],
-        *,
-        country: str,
-        validate_fields: bool,
-        allow_unknown_fields: bool,
-        options: dict[str, Any],
-        paging: bool = False,
-    ) -> tuple[str, dict[str, Any]]:
-        if type(validate_fields) is not bool or type(allow_unknown_fields) is not bool:
-            raise ValueError("Catalog validation flags must be booleans")
-        prefix = _country(country)
-        allowed = _parcel_options_for_prefix(prefix) | {
-            "offset_id",
-            "geojson",
-            "radius",
-            "limit",
-            "path",
-            "return_count",
-            "return_geometry",
-        }
-        if not prefix:
-            allowed.add("return_custom_id")
-        params = _options(options, allowed)
-        if "geojson" in params:
-            _, params["geojson"] = _geometry_with_json(params["geojson"])
-        if isinstance(fields, Mapping):
-            fields = {
-                key: dict(value) if isinstance(value, Mapping) else value
-                for key, value in fields.items()
-            }
-        validated = safe_validate(QueryRequest, {"fields": fields}).fields
-        if validate_fields:
-            from .query_catalog import validate_catalog_filters
-
-            validate_catalog_filters(
-                validated,
-                country="ca" if prefix else "us",
-                allow_unknown=allow_unknown_fields,
-                paging=paging or params.get("offset_id") is not None,
-            )
-        if (paging or params.get("offset_id") is not None) and any(
-            "order" in operators for operators in validated.values()
-        ):
-            raise ValueError("order operator cannot be used with offset_id paging")
-        for field, operators in validated.items():
-            for operator, value in operators.items():
-                if isinstance(value, (list, tuple, dict, bool)) or value is None:
-                    value = _json(value)
-                params[f"fields[{field}][{operator}]"] = value
-        return prefix, params
+        _validate_query(
+            fields,
+            country=country,
+            paging=paging,
+            validate_fields=validate_fields,
+            allow_unknown_fields=allow_unknown_fields,
+            max_limit=self.max_limit,
+            options=options,
+        )
 
     def parcel(self, ll_uuid: str, *, country: str = "us", **options: Any) -> dict[str, Any]:
         """Retrieve one parcel by its Regrid UUID."""

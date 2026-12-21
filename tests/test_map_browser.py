@@ -83,7 +83,7 @@ class BrowserSession:
         assert self.page_errors == [], f"Uncaught page errors: {self.page_errors}"
         assert self.console_errors == [], f"Browser console errors: {self.console_errors}"
         for url in self.external_urls:
-            assert url.startswith(parcel_map.LEAFLET_BASE) or url.startswith(TILE_PREFIX)
+            assert url.startswith((parcel_map.LEAFLET_BASE, TILE_PREFIX))
 
 
 def _make_route_handler(
@@ -254,13 +254,13 @@ def open_map(
             resp_url = resp.url
             if resp.status >= 400:
                 session.http_errors.append(f"{resp.status} {resp_url}")
-            if not resp_url.startswith(f"{base_url}/") and not (
-                resp_url.startswith(parcel_map.LEAFLET_BASE) or resp_url.startswith(TILE_PREFIX)
+            if not resp_url.startswith(f"{base_url}/") and not resp_url.startswith(
+                (parcel_map.LEAFLET_BASE, TILE_PREFIX)
             ):
                 session.unexpected_urls.append(resp_url)
 
         page.on("response", _on_response)
-        page.route(
+        context.route(
             "**/*",
             _make_route_handler(
                 base_url,

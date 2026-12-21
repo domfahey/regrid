@@ -18,7 +18,11 @@
    "category": "Addresses",
    "description": "Parcel situs or site address; may be absent",
    "queryable": false,
-   "standardized": "some"
+   "standardized": "some",
+   "aliases": [
+    "street address",
+    "site address"
+   ]
   },
   {
    "name": "address2",
@@ -45,7 +49,12 @@
    "category": "Assessment & Tax",
    "description": "Agricultural value",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "USD",
+   "aliases": [
+    "agricultural value",
+    "farm value"
+   ]
   },
   {
    "name": "alt_parcelnumb1",
@@ -81,7 +90,12 @@
    "category": "Buildings & Structures",
    "description": "Assessor-defined total structure area in square feet, potentially including common areas",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "sq ft",
+   "aliases": [
+    "gross building area",
+    "total building square footage"
+   ]
   },
   {
    "name": "area_building_definition",
@@ -153,7 +167,8 @@
    "category": "Environment & Risk",
    "description": "Percentage of pixels in the majority cropland category",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "percent"
   },
   {
    "name": "cdl_raw",
@@ -255,6 +270,10 @@
    "standardized": "no",
    "preferred_alternatives": [
     "ll_gisacre"
+   ],
+   "units": "acres",
+   "aliases": [
+    "deeded acreage"
    ]
   },
   {
@@ -300,7 +319,11 @@
    "category": "Environment & Risk",
    "description": "FEMA flood zone",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "flood zone",
+    "floodplain"
+   ]
   },
   {
    "name": "fema_flood_zone_data_date",
@@ -345,7 +368,11 @@
    "category": "Related Geographies",
    "description": "State and county FIPS code",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "fips code",
+    "county fips"
+   ]
   },
   {
    "name": "gisacre",
@@ -357,6 +384,11 @@
    "standardized": "no",
    "preferred_alternatives": [
     "ll_gisacre"
+   ],
+   "units": "acres",
+   "aliases": [
+    "county acreage",
+    "county acres"
    ]
   },
   {
@@ -366,7 +398,8 @@
    "category": "Environment & Risk",
    "description": "Highest terrain elevation in meters intersecting the parcel",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "meters"
   },
   {
    "name": "homestead_exemption",
@@ -375,7 +408,11 @@
    "category": "Assessment & Tax",
    "description": "Assessor-provided homestead tax exemption status",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "homestead exemption",
+    "homestead status"
+   ]
   },
   {
    "name": "household_income_growth_next_5_years",
@@ -384,7 +421,8 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup five-year median household income compound annual growth forecast",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "percent"
   },
   {
    "name": "housing_affordability_index",
@@ -402,7 +440,8 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup five-year housing-unit compound annual growth forecast",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "percent"
   },
   {
    "name": "housing_growth_past_5_years",
@@ -411,7 +450,8 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup housing-unit compound annual growth over the previous five years",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "percent"
   },
   {
    "name": "improvval",
@@ -420,7 +460,12 @@
    "category": "Assessment & Tax",
    "description": "Improvement value",
    "queryable": true,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "USD",
+   "aliases": [
+    "improvement value",
+    "building value"
+   ]
   },
   {
    "name": "insite_score",
@@ -438,7 +483,11 @@
    "category": "Assessment & Tax",
    "description": "Land value",
    "queryable": true,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "USD",
+   "aliases": [
+    "land value"
+   ]
   },
   {
    "name": "last_ownership_transfer_date",
@@ -447,7 +496,11 @@
    "category": "Sales & Transfers",
    "description": "Most recent ownership transfer date, potentially after an arms-length sale",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "ownership transfer date",
+    "deed transfer date"
+   ]
   },
   {
    "name": "lat",
@@ -456,7 +509,11 @@
    "category": "Parcel Geometry & Area",
    "description": "On-parcel centroid latitude in decimal coordinates",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "degrees",
+   "aliases": [
+    "latitude"
+   ]
   },
   {
    "name": "lbcs_activity",
@@ -555,7 +612,10 @@
    "category": "Legal Description & Subdivision",
    "description": "Legal description",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "legal description"
+   ]
   },
   {
    "name": "ll_address_count",
@@ -573,7 +633,11 @@
    "category": "Buildings & Structures",
    "description": "Regrid-calculated number of buildings",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "building count",
+    "number of buildings"
+   ]
   },
   {
    "name": "ll_bldg_footprint_sqft",
@@ -582,7 +646,12 @@
    "category": "Buildings & Structures",
    "description": "Regrid-calculated total building footprint square feet",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "sq ft",
+   "aliases": [
+    "building footprint",
+    "building square footage"
+   ]
   },
   {
    "name": "ll_gisacre",
@@ -591,7 +660,13 @@
    "category": "Parcel Geometry & Area",
    "description": "Regrid-calculated parcel acres from geometry",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "acres",
+   "aliases": [
+    "acreage",
+    "parcel acres",
+    "lot size acres"
+   ]
   },
   {
    "name": "ll_gissqft",
@@ -600,7 +675,12 @@
    "category": "Parcel Geometry & Area",
    "description": "Regrid-calculated parcel square feet",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "sq ft",
+   "aliases": [
+    "square footage",
+    "lot size sq ft"
+   ]
   },
   {
    "name": "ll_last_refresh",
@@ -609,7 +689,10 @@
    "category": "Source & Lineage",
    "description": "Last date Regrid refreshed this parcel record (per-parcel; county-wide pull dates come from /verse)",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "parcel refresh date"
+   ]
   },
   {
    "name": "ll_row_parcel",
@@ -648,6 +731,10 @@
    "standardized": "not-applicable",
    "preferred_alternatives": [
     "ll_last_refresh"
+   ],
+   "aliases": [
+    "last updated",
+    "row modified timestamp"
    ]
   },
   {
@@ -657,7 +744,12 @@
    "category": "Identification",
    "description": "Stable v4 UUID identifying a parcel across county refreshes",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "regrid uuid",
+    "parcel uuid",
+    "persistent parcel id"
+   ]
   },
   {
    "name": "location_name",
@@ -675,7 +767,11 @@
    "category": "Parcel Geometry & Area",
    "description": "On-parcel centroid longitude in decimal coordinates",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "degrees",
+   "aliases": [
+    "longitude"
+   ]
   },
   {
    "name": "lot",
@@ -693,7 +789,8 @@
    "category": "Environment & Risk",
    "description": "Lowest terrain elevation in meters intersecting the parcel",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "meters"
   },
   {
    "name": "mail_addno",
@@ -810,7 +907,11 @@
    "category": "Addresses",
    "description": "Address receiving tax and assessor communications; may differ from parcel address",
    "queryable": false,
-   "standardized": "some"
+   "standardized": "some",
+   "aliases": [
+    "mailing address",
+    "tax billing address"
+   ]
   },
   {
    "name": "median_household_income",
@@ -819,7 +920,12 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup median household income estimate; upper interval represented by 200001",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "USD",
+   "aliases": [
+    "median income",
+    "household income"
+   ]
   },
   {
    "name": "neighborhood",
@@ -846,7 +952,11 @@
    "category": "Buildings & Structures",
    "description": "Total bathrooms, including partial bathrooms",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "bathrooms",
+    "baths"
+   ]
   },
   {
    "name": "num_bath_partial",
@@ -864,7 +974,11 @@
    "category": "Buildings & Structures",
    "description": "Number of bedrooms",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "bedrooms",
+    "beds"
+   ]
   },
   {
    "name": "numrooms",
@@ -882,7 +996,11 @@
    "category": "Buildings & Structures",
    "description": "Number of stories",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "stories",
+    "floors"
+   ]
   },
   {
    "name": "numunits",
@@ -894,6 +1012,10 @@
    "standardized": "no",
    "preferred_alternatives": [
     "ll_address_count"
+   ],
+   "aliases": [
+    "unit count",
+    "dwelling units"
    ]
   },
   {
@@ -933,7 +1055,11 @@
    "category": "Ownership",
    "description": "Owner name",
    "queryable": true,
-   "standardized": "some"
+   "standardized": "some",
+   "aliases": [
+    "property owner",
+    "owner name"
+   ]
   },
   {
    "name": "owner2",
@@ -1020,6 +1146,12 @@
    "standardized": "no",
    "preferred_alternatives": [
     "ll_uuid"
+   ],
+   "aliases": [
+    "apn",
+    "assessor parcel number",
+    "parcel id",
+    "tax id"
    ]
   },
   {
@@ -1029,7 +1161,11 @@
    "category": "Identification",
    "description": "Primary parcel ID with spaces and formatting characters removed",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "unformatted apn",
+    "clean apn"
+   ]
   },
   {
    "name": "parval",
@@ -1038,7 +1174,13 @@
    "category": "Assessment & Tax",
    "description": "Total parcel value",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "USD",
+   "aliases": [
+    "market value",
+    "assessed value",
+    "total parcel value"
+   ]
   },
   {
    "name": "parvaltype",
@@ -1047,7 +1189,11 @@
    "category": "Assessment & Tax",
    "description": "Type of value reported in parcel value fields",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "valuation type",
+    "assessment type"
+   ]
   },
   {
    "name": "path",
@@ -1113,7 +1259,8 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup estimated population per square mile",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "people per sq mi"
   },
   {
    "name": "population_growth_next_5_years",
@@ -1122,7 +1269,8 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup five-year population compound annual growth forecast",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "percent"
   },
   {
    "name": "population_growth_past_5_years",
@@ -1131,7 +1279,8 @@
    "category": "Socioeconomics & Markets",
    "description": "Blockgroup population compound annual growth over the previous five years",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "units": "percent"
   },
   {
    "name": "precisely_id",
@@ -1158,7 +1307,10 @@
    "category": "Related Geographies",
    "description": "Federal Qualified Opportunity Zone status",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "opportunity zone"
+   ]
   },
   {
    "name": "qoz_tract",
@@ -1185,7 +1337,12 @@
    "category": "Buildings & Structures",
    "description": "Assessor-provided habitable or taxable structure area in square feet",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "sq ft",
+   "aliases": [
+    "building area",
+    "habitable square footage"
+   ]
   },
   {
    "name": "recrdareatx",
@@ -1270,7 +1427,11 @@
    "category": "Sales & Transfers",
    "description": "Last sale date",
    "queryable": true,
-   "standardized": "no"
+   "standardized": "no",
+   "aliases": [
+    "sale date",
+    "transfer date"
+   ]
   },
   {
    "name": "saleprice",
@@ -1279,7 +1440,12 @@
    "category": "Sales & Transfers",
    "description": "Last sale price",
    "queryable": true,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "USD",
+   "aliases": [
+    "sale price",
+    "purchase price"
+   ]
   },
   {
    "name": "scity",
@@ -1288,7 +1454,11 @@
    "category": "Addresses",
    "description": "Parcel address city",
    "queryable": false,
-   "standardized": "some"
+   "standardized": "some",
+   "aliases": [
+    "site city",
+    "property city"
+   ]
   },
   {
    "name": "sourceurl",
@@ -1309,6 +1479,11 @@
    "standardized": "no",
    "preferred_alternatives": [
     "ll_gissqft"
+   ],
+   "units": "sq ft",
+   "aliases": [
+    "county square footage",
+    "lot sq ft"
    ]
   },
   {
@@ -1318,7 +1493,11 @@
    "category": "Addresses",
    "description": "Parcel address state",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "state abbreviation",
+    "state code"
+   ]
   },
   {
    "name": "state_parcelnumb",
@@ -1387,7 +1566,12 @@
    "category": "Addresses",
    "description": "Parcel address ZIP code",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "zip code",
+    "postal code",
+    "site zip"
+   ]
   },
   {
    "name": "szip5",
@@ -1396,7 +1580,11 @@
    "category": "Addresses",
    "description": "Five-digit parcel ZIP code",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "5 digit zip",
+    "zip5"
+   ]
   },
   {
    "name": "tax_id",
@@ -1414,7 +1602,12 @@
    "category": "Assessment & Tax",
    "description": "Annual tax bill",
    "queryable": false,
-   "standardized": "no"
+   "standardized": "no",
+   "units": "USD",
+   "aliases": [
+    "property tax",
+    "tax amount"
+   ]
   },
   {
    "name": "taxyear",
@@ -1423,7 +1616,11 @@
    "category": "Assessment & Tax",
    "description": "Tax year to which assessor data applies",
    "queryable": false,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "tax year",
+    "assessment year"
+   ]
   },
   {
    "name": "transmission_line_distance",
@@ -1466,6 +1663,10 @@
    "preferred_alternatives": [
     "lbcs_function",
     "lbcs_activity"
+   ],
+   "aliases": [
+    "land use code",
+    "property use code"
    ]
   },
   {
@@ -1479,6 +1680,10 @@
    "preferred_alternatives": [
     "lbcs_function",
     "lbcs_activity"
+   ],
+   "aliases": [
+    "land use",
+    "property use"
    ]
   },
   {
@@ -1488,7 +1693,11 @@
    "category": "Addresses",
    "description": "USPS vacancy indicator",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "vacancy",
+    "vacant"
+   ]
   },
   {
    "name": "usps_vacancy_date",
@@ -1515,7 +1724,11 @@
    "category": "Buildings & Structures",
    "description": "Structure year built",
    "queryable": true,
-   "standardized": "yes"
+   "standardized": "yes",
+   "aliases": [
+    "year built",
+    "construction year"
+   ]
   },
   {
    "name": "zoning",
@@ -1528,6 +1741,10 @@
    "preferred_alternatives": [
     "zoning_type",
     "zoning_subtype"
+   ],
+   "aliases": [
+    "zoning code",
+    "zone"
    ]
   },
   {

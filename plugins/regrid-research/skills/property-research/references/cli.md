@@ -46,12 +46,12 @@ and premium flags are not defaulted to false; pass
 unless the user requested them. This applies to `parcel` and `parcel-path` too, which
 accept those flags but not `limit`.
 
-Offline, no request: `regrid fields [--schema parcel|zoning|building|address|enhanced_ownership|all] explain|search` (subcommands `explain`, `search` also accept `--schema`), `regrid map`, `regrid export`.
+Offline, no request: `regrid fields [--schema parcel|zoning|building|address|enhanced_ownership|all] explain|search` (subcommands `explain`, `search` also accept `--schema`), `regrid map`, `regrid export`, `regrid merge`, `regrid validate-query`.
 Also: `regrid address-map ADDRESS OUT.html [--neighbours]` (one lookup, plus one
 neighbours request when asked). Never run `report` or `client-token-typeahead`.
 
 Paging: `--max-records N` on `point` (GET only), `area` and `query`, never `owner`.
-It needs an explicit positive integer `limit` in `--options`, rejects a truthy `return_count`
+It needs an explicit positive integer `limit` in `--options`, rejects `return_count=true`
 and `return_parcels=false`, rejects `offset_id` in `--options` (the CLI manages the cursor), and on `query` rejects `order` filters. It prints
 `regrid: up to K requests for N records` before the first request; K = ceil(N / limit)
 is the enforced worst case. It starts at `offset_id=0` so results come in id order
@@ -63,7 +63,7 @@ and the first ID representation is preserved in output.
 A short feature list, including an empty list, or reaching N unique parcels can establish completion.
 Paging stops incomplete with a `regrid: paging stopped:` note if a later page has no parcels list
 (`page has no parcels`), or the provider exceeds a requested page limit (`page exceeded requested limit`).
-Other stop notes include `results not in cursor order`, `no cursor in response`, and `cursor did not advance`.
+Other stop notes include `record budget reached`, `results not in cursor order`, `no cursor in response`, and `cursor did not advance`.
 The budget can also run out before N unique parcels are collected. An error on a later request,
 including a malformed response, prints prior results as incomplete and exits 1.
 Get the user's agreed record budget first. Page only within one task.
@@ -82,7 +82,7 @@ point them at another host).
 same JSON input on `point` and `area`, but on `export` it is an output file path.
 Endpoint commands also take `--country us|ca` (default `us`; Canada stays as legacy,
 out of this skill's scope):
-Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `query`, `parcel`, `parcel-path`, `typeahead`, `verse`, `usage`.
+Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `query`, `validate-query`, `parcel`, `parcel-path`, `typeahead`, `verse`, `usage`.
 `--options` takes JSON; each command rejects keys it does not support:
 - `--options` on `address`, `apn`, `owner`: `limit`, `path`, plus return flags.
 - `--options` on `point` and `area`: `limit`, `radius`, `offset_id`, `return_count`,
@@ -106,6 +106,8 @@ Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `que
   catalog before any request.
 - `query --allow-unknown-fields` only has an effect together with `--validate-fields`; it
   lets through fields absent from the catalog or with unknown (`null`) queryability (fields it marks non-queryable still fail).
+- `validate-query --fields JSON|@FILE [--options JSON|@FILE] [--validate-fields] [--allow-unknown-fields] [--paging] [--country us|ca]`:
+  offline check of `query` filters and options (same option keys as `query`, no request); `--paging` also checks `offset_id` paging compatibility (rejecting `order` filters).
 - Raw `regrid verse [--options '{"return_geometry":true}']` is one request returning the full
   payload. County pull dates go through `regrid freshness` (cached, dates only); use raw
   `verse` only when the user explicitly asks for the full payload.
@@ -117,10 +119,13 @@ Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `que
   `address-map ... --replace` allows overwriting the output.
 - `map RESPONSE OUT.html` options: `map --feature N`, `map --all-candidates`,
   `map --retrieved-at ISO`, `map --neighbours FILE`, `map --replace`; see [map](map.md).
+- `merge INPUT... --output FILE [--replace]`: offline merge of multiple saved parcel
+  response JSON files into one deduplicated JSON file (no request); see [map](map.md#merge).
 - `fields [--schema parcel|zoning|building|address|enhanced_ownership|all] explain NAME...` and
   `fields [--schema ...] search TERM`: offline US parcel and addon catalogs (default `parcel`;
-  `all` tags each entry with its `schema`). Parcel entries include `queryable`, `standardized`,
-  and `preferred_alternatives` where populated.
+  `all` tags each entry with its `schema`). `search` matches field names, descriptions,
+  categories, and aliases. Parcel entries include `queryable`, `standardized`,
+  `preferred_alternatives`, `units`, and `aliases` where populated.
 - `tilejson [--format mvt|png]`, `tile Z X Y --output FILE [--format mvt|png] [--retina] [--replace]`,
   `grid Z X Y [--metadata RASTER_TILEJSON]`. `--retina` gives `@2x` raster tiles and requires `--format png`.
 - Never run: `report` (`--comment`, `--path`, `--ll-uuid`, `--details`, `--details-text`)

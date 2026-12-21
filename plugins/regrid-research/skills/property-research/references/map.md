@@ -81,6 +81,21 @@ columns; `--all-fields` adds the rest, sorted). Regrid IDs are exported as given
 Maps and both export formats use `properties.path`, falling back to
 `properties.fields.path` when the first lacks a nonempty string.
 
+## Merge
+
+To combine saved multi-page parcel responses before exporting or mapping, merge them
+offline (no extra requests):
+
+```
+python3 "<skill>/scripts/map.py" merge PAGE1.json PAGE2.json ... --output MERGED.json [--replace]
+```
+
+Parcels are deduplicated by feature `id` (preserving first-seen order), sibling
+collections and lists are merged and deduplicated, and the CLI equivalent is
+`regrid merge PAGE1.json PAGE2.json ... --output MERGED.json [--replace]`. Pass
+`--replace` only to overwrite an existing output file; the output must not be one of
+the input files.
+
 ## Limits
 
 - The page loads Leaflet from unpkg.com and imagery from Esri (server.arcgisonline.com).

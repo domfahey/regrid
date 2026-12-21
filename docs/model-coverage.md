@@ -7,10 +7,10 @@ The typed client validates the response structures and field types defined by th
 | API structure | Python model | Coverage |
 | --- | --- | --- |
 | Parcel search response | `ParcelResponse`, `ParcelCollection`, `ParcelFeature`, `ParcelProperties` | Parcel envelope, identifiers, score, context, county fields, matched addresses, enhanced ownership, and premium collections |
-| Matched secondary addresses | `MatchedAddress` | All 37 supplied address fields, including string-valued coordinates, postal codes, and identifiers |
-| Enhanced ownership | `EnhancedOwnership` | All 60 documented fields; `eo_last_refresh` retains its date string |
-| Matched buildings | `BuildingCollection`, `BuildingFeature`, `BuildingProperties` | All 19 supplied property fields, including parcel UUID lists and height-addon measures |
-| Standardized zoning | `ZoningCollection`, `ZoningFeature`, `ZoningProperties` | All 26 supplied property fields, including nested `landuse_classes` and dimensional standards |
+| Matched secondary addresses | `MatchedAddress` | All 37 live `/schemas/address` snapshot fields (including `a_dp_digits`, `a_dp_check`, and `regrid_address_uuid`) plus 3 retained legacy OpenAPI fields (`a_pmbdesc`, `a_pmbno`, `a_extrainfo`), retaining string-valued coordinates, postal codes, and identifiers |
+| Enhanced ownership | `EnhancedOwnership` | All 60 live `/schemas/enhanced_ownership` snapshot fields; `eo_last_refresh` retains its date string |
+| Matched buildings | `BuildingCollection`, `BuildingFeature`, `BuildingProperties` | All 19 live `/schemas/building` snapshot fields (including `ed_max_height` and height-addon measures) plus 1 retained legacy OpenAPI field (`ll_uuids`) |
+| Standardized zoning | `ZoningCollection`, `ZoningFeature`, `ZoningProperties` | All 26 live `/schemas/zoning` snapshot fields (including `geoid`, `zoning_objective`, `permitted_land_uses`, `permitted_land_uses_as_of_right`, and `permitted_land_uses_conditional`) plus 5 retained legacy OpenAPI fields (`ogc_fid`, `zoning_guide`, `land_use_flags_permitted`, `land_use_flags_conditional`, `landuse_classes`) |
 | Parcel count and area | `CountResponse`, `AreaMeasurements` | Nonnegative integer count and supplied area units |
 | Typeahead | `TypeaheadResponse`, `TypeaheadCollection`, `TypeaheadFeature`, `TypeaheadProperties` | All five property fields and feature ID; Point and documented polygon geometries supported |
 | Public field schemas | `SchemaResponse`, `SchemaField` | Typed wrapped and direct field maps through `field_definitions`; `schema_` and raw extras remain available |

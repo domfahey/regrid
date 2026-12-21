@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from .client import RegridClient
 from .config import validate_limit
-from .endpoints import QueryPagingError
+from .endpoints import QueryPagingError, _area_request, _point_request
 from .models import ParcelResponse
 from .typed import TypedRegridClient, _validate
 
@@ -178,27 +179,37 @@ def _validate_paging(
     combined = {**args, **options}
     if "paging" in combined:
         raise PagingError("Invalid Regrid request parameters", code=PAGING_ERR_PAGING_OPTION)
-    if combined.get("return_count"):
+    if combined.get("return_count") is True:
         raise PagingError("paged_search conflicts with return_count", code=PAGING_ERR_RETURN_COUNT)
     if combined.get("return_parcels") is False:
         raise PagingError(
             "paged_search conflicts with return_parcels=False",
             code=PAGING_ERR_RETURN_PARCELS,
         )
+    incompatible = False
+    error_message: str | None = None
     try:
         validate_limit(limit, client.max_limit)
-    except ValueError as exc:
-        raise PagingError(" ".join(str(exc).split()), code=PAGING_ERR_VALIDATION) from None
-    if operation == "query":
-        try:
+        if operation == "query":
             client.validate_query(**args, paging=True, **{**options, "limit": limit})
-        except QueryPagingError:
-            raise PagingError(
-                "paged_search is incompatible with these query filters",
-                code=PAGING_ERR_INCOMPATIBLE_QUERY,
-            ) from None
-        except ValueError as exc:
-            raise PagingError(" ".join(str(exc).split()), code=PAGING_ERR_VALIDATION) from None
+        elif operation == "point":
+            _point_request(**{**combined, "limit": limit, "offset_id": 0})
+        else:
+            _area_request(**{**combined, "limit": limit, "offset_id": 0})
+    except QueryPagingError:
+        incompatible = True
+    except ValueError as exc:
+        error_message = " ".join(str(exc).split())
+    except TypeError:
+        error_message = "Invalid Regrid request parameters"
+    # Raise outside the except block: __context__/__cause__ must not retain raw input.
+    if incompatible:
+        raise PagingError(
+            "paged_search is incompatible with these query filters",
+            code=PAGING_ERR_INCOMPATIBLE_QUERY,
+        )
+    if error_message is not None:
+        raise PagingError(error_message, code=PAGING_ERR_VALIDATION)
 
 
 def _feature_id(feature: Any) -> Any:
@@ -228,15 +239,16 @@ def _in_cursor_order(page: list[Any], cursor: int) -> bool:
         value = _cursor(feature)
         if value is not None:
             numbers.append(value)
-    return all(a < b for a, b in zip(numbers, numbers[1:]))
+    return all(a < b for a, b in itertools.pairwise(numbers))
 
 
 def _feature_uuid(feature: Any) -> str | None:
-    """Return a feature's non-empty ll_uuid from properties or properties.fields."""
-    properties = feature.get("properties") if isinstance(feature, dict) else None
-    if not isinstance(properties, dict):
+    """Return a feature's non-empty ll_uuid from properties, properties.fields, or top-level."""
+    if not isinstance(feature, dict):
         return None
-    for source in (properties, properties.get("fields")):
+    properties = feature.get("properties")
+    fields = properties.get("fields") if isinstance(properties, dict) else None
+    for source in (properties, fields, feature):
         value = source.get("ll_uuid") if isinstance(source, dict) else None
         if isinstance(value, str) and value:
             return value
@@ -478,6 +490,9 @@ def _paged_search(
             break
         if len(page) < requested_limit or len(features) >= max_records:
             complete = True
+            break
+        if pages >= requests_cap or remaining <= 0:
+            _emit_note(on_note, "paging stopped: record budget reached")
             break
         last = _cursor(page[-1])
         if last is None:

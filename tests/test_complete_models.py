@@ -8,6 +8,7 @@ from http_fixtures import response_transport
 from pydantic import ValidationError
 
 from regrid import RegridDecodeError, TypedRegridClient
+from regrid.catalog import load_addon_catalog
 from regrid.models import (
     BuildingProperties,
     EnhancedOwnership,
@@ -28,7 +29,7 @@ a_id a_address a_saddno a_saddpref a_saddstr a_saddsttyp a_saddstsuf a_sunit
  a_usps_elotseq a_usps_elotsort a_resbus a_pmbdesc a_pmbno a_dpv_confirm
  a_dpv_footnotes a_default_match a_lacsflag a_usps_vacancy a_nostats a_error_code
  a_extrainfo a_dpv_type a_geocodetype a_moddate a_census_blockgroup a_lat a_lon
- a_geoid ll_uuid
+ a_geoid ll_uuid a_dp_check a_dp_digits regrid_address_uuid
 """.split()
 OWNERSHIP_FIELDS = """
 attom_id eo_deedowner eo_deedowner2 eo_deedowner2first eo_deedowner2last
@@ -56,6 +57,7 @@ BUILDING = {
     "ed_source": "imagery",
     "ed_source_date": "01/02/2026",
     "ll_uuids": ["parcel-one", "parcel-two"],
+    "ed_max_height": 26.25,
     "ed_mean_height": 25.5,
     "ed_max_object_height": 27,
     "ed_lag": 100,
@@ -71,12 +73,17 @@ ZONING = {
     "zoning_id": 2,
     "municipality_id": 3,
     "municipality_name": "Example",
+    "geoid": "06037",
     "zoning": "R1",
     "zoning_description": "Residential",
     "zoning_type": "Residential",
     "zoning_subtype": "Single family",
+    "zoning_objective": "Preserve low-density residential neighborhoods.",
     "zoning_guide": "Guide",
     "zoning_code_link": "https://example.test/code",
+    "permitted_land_uses": {"residential": ["Single Family"]},
+    "permitted_land_uses_as_of_right": "Single Family",
+    "permitted_land_uses_conditional": "Home Occupation",
     "land_use_flags_permitted": "residential",
     "land_use_flags_conditional": "office",
     "landuse_classes": {"permitted": ["house", "garage"], "conditional": []},
@@ -121,9 +128,9 @@ def test_each_zoning_field_has_a_validated_type(field):
 
 
 def test_premium_datasets_are_typed_without_losing_nested_fields():
-    address = {field: "0001" for field in ADDRESS_FIELDS}
+    address = dict.fromkeys(ADDRESS_FIELDS, "0001")
     address.update(a_sunit=None, upstream_new_address=[1, None])
-    ownership = {field: "0002" for field in OWNERSHIP_FIELDS}
+    ownership = dict.fromkeys(OWNERSHIP_FIELDS, "0002")
     ownership.update(eo_last_refresh="2026-01-02", eo_owner2=None, upstream_new_owner=True)
     building = {**BUILDING, "upstream_new_building": {"value": None}}
     zoning = {**ZONING, "upstream_new_zone": "future"}
@@ -359,7 +366,7 @@ def test_schema_response_invalidates_cache_when_model_extra_mutates(schema_valid
 
     result.model_extra["a"]["type"] = 123
     with pytest.raises(ValidationError) as caught:
-        result.field_definitions
+        _ = result.field_definitions
     assert caught.value.errors()[0]["loc"] == ("type",)
     result.model_extra["a"]["type"] = "numeric"
     assert result.field_definitions["a"].type == "numeric"
@@ -433,3 +440,76 @@ def test_schema_response_uncacheable_extras_recomputes_without_error(schema_vali
     assert schema_validator.call_count == 2
     result.model_extra["owner"]["type"] = "integer"
     assert result.field_definitions["owner"].type == "integer"
+
+
+@pytest.mark.parametrize(
+    ("schema_name", "model_cls"),
+    [
+        ("zoning", ZoningProperties),
+        ("building", BuildingProperties),
+        ("address", MatchedAddress),
+        ("enhanced_ownership", EnhancedOwnership),
+    ],
+)
+def test_addon_models_declare_every_live_catalog_field(schema_name, model_cls):
+    catalog = load_addon_catalog(schema_name)
+    catalog_fields = {field.name for field in catalog.fields}
+    declared_fields = set(model_cls.model_fields)
+    missing = sorted(catalog_fields - declared_fields)
+    assert missing == [], f"{model_cls.__name__} missing live {schema_name} fields: {missing}"
+
+
+@pytest.mark.parametrize(
+    "permitted_value",
+    [
+        '{"residential": ["Single Family"]}',
+        {"residential": ["Single Family"], "commercial": []},
+        ["Single Family", "Duplex"],
+        None,
+    ],
+)
+def test_live_zoning_fields_validate_and_roundtrip(permitted_value):
+    payload = {
+        "geoid": "06037",
+        "zoning_objective": "Low-density residential district",
+        "permitted_land_uses": permitted_value,
+        "permitted_land_uses_as_of_right": "Single Family",
+        "permitted_land_uses_conditional": "Accessory Dwelling Unit",
+    }
+    model = ZoningProperties.model_validate(payload)
+    assert model.geoid == "06037"
+    assert model.zoning_objective == "Low-density residential district"
+    assert model.permitted_land_uses == permitted_value
+    assert model.permitted_land_uses_as_of_right == "Single Family"
+    assert model.permitted_land_uses_conditional == "Accessory Dwelling Unit"
+    assert model.to_dict() == payload
+
+
+@pytest.mark.parametrize("bad_permitted", [123, 45.6, True, False])
+def test_zoning_permitted_land_uses_rejects_invalid_types(bad_permitted):
+    with pytest.raises(ValidationError):
+        ZoningProperties.model_validate({"permitted_land_uses": bad_permitted})
+
+
+def test_live_address_and_building_fields_validate_strictly():
+    addr_payload = {
+        "a_dp_check": "0",
+        "a_dp_digits": "05",
+        "regrid_address_uuid": "00000000-0000-4000-8000-000000000001",
+    }
+    addr = MatchedAddress.model_validate(addr_payload)
+    assert addr.a_dp_check == "0"
+    assert addr.a_dp_digits == "05"
+    assert addr.regrid_address_uuid == "00000000-0000-4000-8000-000000000001"
+    assert addr.to_dict() == addr_payload
+    for field_name in addr_payload:
+        with pytest.raises(ValidationError):
+            MatchedAddress.model_validate({field_name: 5})
+
+    for height in (24, 24.75, None):
+        bldg = BuildingProperties.model_validate({"ed_max_height": height})
+        assert bldg.ed_max_height == height
+        assert bldg.to_dict() == {"ed_max_height": height}
+    for bad_height in ("24.75", True, False):
+        with pytest.raises(ValidationError):
+            BuildingProperties.model_validate({"ed_max_height": bad_height})

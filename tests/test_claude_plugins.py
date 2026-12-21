@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 from zipfile import ZipFile
@@ -186,6 +187,12 @@ def test_archives_preserve_canonical_plugin_and_skill_files(packaged_archives):
         assert standalone[name] == expected, name
 
 
+def test_evals_and_internal_eval_helpers_never_ship_in_archives(packaged_archives):
+    assert len(packaged_archives) == 3
+    for archive in packaged_archives:
+        assert not any("evals/" in name or name.endswith("_skill_files.py") for name in archive)
+
+
 def test_mcp_examples_use_current_spec_title():
     text = (
         ROOT / "plugins/regrid-research/skills/property-research/references/mcp-tools.md"
@@ -228,6 +235,12 @@ def test_owner_portfolio_command_is_bounded_and_scoped():
     assert "return_count" in text
     assert "free count" not in text.lower()
     assert "1.1" in text and "upgrade_workflow" in text
+    step1 = text.split("1. **Count check", 1)[1].split("2. **Budget gate", 1)[0]
+    assert "return_parcels=false" in step1
+    assert '"return_parcels":false' in step1
+    assert "return_parcels=true" not in step1
+    assert "limit=1" not in step1
+    assert '"limit":1' not in step1
     assert "return_parcels=true" in text
     assert "offset_id=0" in text
     assert "authorized_retry=True" in text
@@ -237,6 +250,7 @@ def test_owner_portfolio_command_is_bounded_and_scoped():
     assert "FeatureCollection" in text
     assert "beneficial" in text
     assert "ilike" in text and "substring" in text.lower()
+    assert 'map.py" merge' in text
     assert 'map.py" export' in text
     assert "<skill>/references/batch.md" in text
     assert "<skill>/references/mcp-tools.md" in text
@@ -647,6 +661,7 @@ def test_manifest_has_privacy_policy_url_and_privacy_note_ships(packaged_archive
     note = (PLUGIN / "PRIVACY.md").read_bytes()
     cowork, code, skill = packaged_archives
     assert cowork["PRIVACY.md"] == code["PRIVACY.md"] == note
+    assert "PRIVACY.md" not in skill and "property-research/PRIVACY.md" not in skill
     assert b"https://regrid.com/terms/privacy" in note
 
 
@@ -719,3 +734,97 @@ def test_nested_secret_and_credential_reference_dirs_are_excluded(source, tmp_pa
             for name in contents
             for part in name.split("/")
         ), path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_symlinked_source_directory_is_rejected(source, tmp_path):
+    linked_source = tmp_path / "linked-source"
+    linked_source.symlink_to(source)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="Plugin source cannot be a symlink"):
+        builder.build(linked_source, out)
+    assert not out.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+@pytest.mark.parametrize("kind", ["references_dir", "nested_subdir"])
+def test_symlinked_reference_directories_are_rejected(source, tmp_path, kind):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.md").write_text("DO_NOT_PACKAGE", encoding="utf-8")
+    refs = source / "skills" / "property-research" / "references"
+    if kind == "references_dir":
+        shutil.rmtree(refs)
+        refs.symlink_to(outside)
+    else:
+        nested = refs / "nested"
+        nested.mkdir()
+        (nested / "linked").symlink_to(outside)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="Symlink"):
+        builder.skill_files(source, "property-research")
+    with pytest.raises(ValueError, match="Symlink"):
+        builder.build(source, out)
+    assert not out.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+@pytest.mark.parametrize("kind", ["commands_dir", "command_file"])
+def test_symlinked_commands_are_rejected(source, tmp_path, kind):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.md").write_text("DO_NOT_PACKAGE", encoding="utf-8")
+    commands = source / "commands"
+    if kind == "commands_dir":
+        shutil.rmtree(commands)
+        commands.symlink_to(outside)
+    else:
+        (commands / "linked.md").symlink_to(outside / "leak.md")
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="Symlink"):
+        builder.command_files(source)
+    with pytest.raises(ValueError, match="Symlink"):
+        builder.build(source, out)
+    assert not out.exists()
+
+
+def test_missing_commands_directory_is_handled_cleanly(source, tmp_path):
+    shutil.rmtree(source / "commands")
+    assert builder.command_files(source) == {}
+    paths = builder.build(source, tmp_path / "out")
+    assert len(paths) == 3
+    for path in paths:
+        contents = archive_contents(path)
+        assert not any(name.startswith("commands/") for name in contents), path
+
+
+@pytest.mark.parametrize("bad_version", ["1.0", "1.0.0-alpha"])
+def test_non_semver_plugin_version_is_rejected(source, tmp_path, bad_version):
+    manifest_path = source / ".claude-plugin" / "plugin.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["version"] = bad_version
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="three numeric components"):
+        builder.build(source, out)
+    assert not out.exists()
+
+
+def test_main_cli_builds_archives_to_output(source, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "cli-out"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["build_claude_plugins.py", "--source", str(source), "--output", str(out)],
+    )
+    assert builder.main() == 0
+    printed = [Path(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    version = json.loads((source / ".claude-plugin/plugin.json").read_bytes())["version"]
+    assert [path.name for path in printed] == [
+        f"regrid-research-cowork-{version}.zip",
+        f"regrid-research-claude-code-{version}.zip",
+        f"regrid-property-research-skill-{version}.zip",
+    ]
+    for path in printed:
+        assert path.parent == out and path.is_file()
+        assert archive_contents(path)

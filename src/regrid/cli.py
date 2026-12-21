@@ -6,12 +6,13 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any
 
 from .client import RegridClient, RegridError
+from .endpoints import validate_query_offline
 from .offline import fields as parcel_fields
 from .offline import freshness as county_freshness
 from .offline import map as parcel_map
@@ -107,6 +108,45 @@ def _run_export(args: dict[str, Any]) -> None:
         replace=args["replace"],
     )
     print(_dumps_indented(summary))
+
+
+def _run_merge(args: dict[str, Any]) -> None:
+    summary = parcel_map.merge_responses(
+        args["inputs"],
+        args["output"],
+        replace=args["replace"],
+    )
+    print(_dumps_indented(summary))
+
+
+_VALIDATE_QUERY_RESERVED: frozenset[str] = frozenset(
+    {"fields", "country", "paging", "validate_fields", "allow_unknown_fields", "max_limit"}
+)
+
+
+def _run_validate_query(args: dict[str, Any]) -> None:
+    fields = _object(args["fields"])
+    options = _object(args["options"])
+    if options.keys() & _VALIDATE_QUERY_RESERVED:
+        raise ValueError("Invalid Regrid request parameters")
+    validate_query_offline(
+        fields,
+        country=args["country"],
+        paging=args["paging"],
+        validate_fields=args["validate_fields"],
+        allow_unknown_fields=args["allow_unknown_fields"],
+        **options,
+    )
+    print(
+        _dumps_indented(
+            {
+                "valid": True,
+                "country": args["country"],
+                "paging": args["paging"],
+                "validate_fields": args["validate_fields"],
+            }
+        )
+    )
 
 
 def _load_packaged_schema(schema: str) -> list[dict[str, Any]]:
@@ -264,7 +304,7 @@ def _address_map(
                         saved.append(neighbours_path)
         finally:
             sent.append(client.request_count)
-    retrieved_at = args["retrieved_at"] or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    retrieved_at = args["retrieved_at"] or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     summary = parcel_map.render(
         response_path,
         output,
@@ -387,7 +427,7 @@ def _freshness(args: dict[str, Any], sent: list[int]) -> None:
                 sent.append(client.request_count)
         if not county_freshness.is_verse_response(verse):
             raise ValueError("Invalid verse response")
-        retrieved_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        retrieved_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         state = "miss"
         try:
             if protected:
@@ -432,7 +472,13 @@ def _run_freshness(args: dict[str, Any]) -> int:
 
 
 # Commands that run locally: no token, no HTTP client.
-_OFFLINE = {"map": _run_map, "fields": _run_fields, "export": _run_export}
+_OFFLINE = {
+    "map": _run_map,
+    "fields": _run_fields,
+    "export": _run_export,
+    "merge": _run_merge,
+    "validate-query": _run_validate_query,
+}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -469,6 +515,52 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--geojson", metavar="FILE", help="Destination GeoJSON file")
     export.add_argument("--all-fields", action="store_true", help="Append every other field")
     export.add_argument("--replace", action="store_true", help="Overwrite existing outputs")
+    merge = commands.add_parser(
+        "merge",
+        help="Merge saved parcel responses into one JSON file (offline, no API call)",
+        description="Merge saved parcel response JSON files into one deduplicated JSON file.",
+    )
+    merge.add_argument(
+        "inputs", nargs="+", metavar="INPUT", help="Saved parcel response JSON files"
+    )
+    merge.add_argument(
+        "--output", required=True, metavar="FILE", help="Destination merged JSON file"
+    )
+    merge.add_argument("--replace", action="store_true", help="Overwrite an existing output")
+    validate_query = commands.add_parser(
+        "validate-query",
+        help="Validate query filters and options locally (offline, no API call)",
+        description="Validate /parcels/query fields and options offline without sending a request.",
+    )
+    validate_query.add_argument(
+        "--fields",
+        required=True,
+        help='JSON object or @file: {"field":{"operator":"value"}}',
+    )
+    validate_query.add_argument(
+        "--options",
+        default="{}",
+        help=(
+            "SDK keyword options as JSON object or @file; e.g. "
+            '\'{"limit":5,"return_geometry":true}\'. Endpoint-specific validation applies.'
+        ),
+    )
+    validate_query.add_argument(
+        "--validate-fields",
+        action="store_true",
+        help="Validate against the US field catalog",
+    )
+    validate_query.add_argument(
+        "--allow-unknown-fields",
+        action="store_true",
+        help="Allow fields absent from the queryability snapshot",
+    )
+    validate_query.add_argument(
+        "--paging",
+        action="store_true",
+        help="Also check offset_id paging compatibility (rejects order filters)",
+    )
+    validate_query.add_argument("--country", choices=("us", "ca"), default="us")
     field_catalog = commands.add_parser(
         "fields",
         help="Explain or search US parcel and addon field definitions (offline, no API call)",
@@ -492,7 +584,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     field_explain.add_argument("names", nargs="+", metavar="NAME")
     field_search = field_actions.add_parser(
-        "search", help="Find fields by name, description or category"
+        "search", help="Find fields by name, description, category or alias"
     )
     field_search.add_argument(
         "--schema",
@@ -695,12 +787,12 @@ def main(argv: list[str] | None = None) -> int:
         args = vars(parser.parse_args(argv))
     except SystemExit as exc:
         return int(exc.code or 0)
-    command = args.pop("command").replace("-", "_")
-    offline_handler = _OFFLINE.get(command)
+    raw_command = args.pop("command")
+    offline_handler = _OFFLINE.get(raw_command)
     if offline_handler is not None:
         try:
             offline_handler(args)
-        except (ValueError, OSError, RecursionError) as exc:  # MapError is a ValueError
+        except (ValueError, OSError, RecursionError) as exc:  # MapError & QueryPagingError
             message = (
                 "Response or input is nested too deeply"
                 if isinstance(exc, RecursionError)
@@ -709,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"regrid: {message}", file=sys.stderr)
             return 1
         return 0
+    command = raw_command.replace("-", "_")
     if command == "freshness":
         return _run_freshness(args)
     if command == "address_map":

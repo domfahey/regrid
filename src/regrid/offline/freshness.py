@@ -15,7 +15,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, TypeGuard
 
@@ -37,7 +37,9 @@ def _dumps_indented(value: dict[str, Any]) -> str:
         for item in children:
             if isinstance(item, (dict, list, tuple)):
                 stack.append((item, next_depth))
-    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+    text = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+    text.encode("utf-8")
+    return text
 
 
 class FreshnessError(ValueError):
@@ -67,10 +69,10 @@ def _text(value: object) -> str | None:
 
 def _features(verse: object) -> list[object]:
     # The real /verse body wraps the collection under "verse"; a bare collection also works.
-    if isinstance(verse, dict) and isinstance(verse.get("verse"), dict):
-        verse = verse["verse"]
-    if isinstance(verse, dict) and isinstance(verse.get("features"), list):
-        return verse["features"]
+    if isinstance(verse, dict) and isinstance(wrapped := verse.get("verse"), dict):
+        verse = wrapped
+    if isinstance(verse, dict) and isinstance(features := verse.get("features"), list):
+        return features
     return [verse]
 
 
@@ -103,7 +105,7 @@ def is_verse_response(verse: object) -> TypeGuard[dict[str, Any]]:
     return False
 
 
-def county_dates(verse: dict, path: str) -> dict[str, Any]:
+def county_dates(verse: dict[str, Any], path: str) -> dict[str, Any]:
     """Return the county's published dates, matching ``properties.path`` exactly."""
     county = county_path(path)
     for feature in _features(verse):
@@ -166,8 +168,8 @@ def is_stale(retrieved_at: str, max_age_days: float, now: datetime | None = None
     except ValueError:
         return True
     if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    age = (now or datetime.now(timezone.utc)) - when
+        when = when.replace(tzinfo=UTC)
+    age = (now or datetime.now(UTC)) - when
     # A timestamp in the future beyond a small clock skew cannot be trusted.
     return age > limit or age < -FUTURE_SKEW
 
@@ -191,7 +193,7 @@ def _read_regular(path: Path, expected: os.stat_result, limit: int = -1) -> str 
         return stream.read(limit)
 
 
-def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict] | None:
+def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict[str, Any]] | None:
     """Return ``(retrieved_at, response)`` or None if the cache is absent or unusable.
 
     When ``base_url`` is given (trailing slashes ignored), a cache stored for a different
@@ -265,7 +267,7 @@ def _publish_new(path: Path, staged: str, body: str) -> None:
 def write_cache(
     path: Path,
     retrieved_at: str,
-    response: dict,
+    response: dict[str, Any],
     base_url: str | None = None,
     *,
     replace: bool = True,

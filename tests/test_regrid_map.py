@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from json_depth import DEEP_DUMPS_DEPTH
+from json_depth import DEEP_DUMPS_DEPTH, DEEP_LOADS_DEPTH
 from map_fixtures import embedded_data, expected_sqft, feature, good_feature, square, write_response
 
 from regrid.offline import map as parcel_map
@@ -1081,7 +1081,7 @@ def test_all_fields_appends_sorted(tmp_path):
     extras = [name for name in extras if name not in CORE_COLUMNS]
     assert summary["columns"] == CORE_COLUMNS + extras
     assert rows[0] == CORE_COLUMNS + extras
-    record = dict(zip(summary["columns"], rows[1]))
+    record = dict(zip(summary["columns"], rows[1], strict=True))
     assert record["alpha"] == '{"a": 1}' and record["flag"] == "True" and record["nothing"] == ""
 
 
@@ -1986,3 +1986,512 @@ def test_write_atomic_fallback_suppresses_secondary_unlink_oserror(tmp_path, mon
     monkeypatch.setattr(Path, "unlink", unlink_failing_on_target)
     with pytest.raises(OSError, match="no space left on device"):
         parcel_map.write_atomic_bytes(target, b"hello", replace=False)
+
+
+def test_degenerate_outer_ring_with_real_hole_raises_nonpositive_net_area(tmp_path):
+    zero_outer = [[-75.03, 39.9], [-75.03, 39.9], [-75.03, 39.9], [-75.03, 39.9]]
+    tiny_hole = _sliver(-75.03, 39.9)
+    real_hole = square(lon=-75.03, lat=39.9, size=0.0005)["coordinates"][0]
+    multi = {
+        "type": "MultiPolygon",
+        "coordinates": [square()["coordinates"], [zero_outer, tiny_hole, real_hole]],
+    }
+    with pytest.raises(MapError, match="Polygon has nonpositive net area"):
+        parcel_map.validate_geometry(multi)
+    with pytest.raises(MapError, match="Polygon has nonpositive net area"):
+        parcel_map.prune_geometry(multi)
+    with pytest.raises(MapError, match="Polygon has nonpositive net area"):
+        parcel_map.geometry_area_sqft(multi)
+
+    item = feature(multi, ll_gissqft=expected_sqft())
+    assert parcel_map.area_check(item)["status"] == "unavailable"
+    response = write_response(tmp_path / "r.json", item)
+    with pytest.raises(MapError, match="Polygon has nonpositive net area"):
+        parcel_map.export(response, csv_path=tmp_path / "o.csv")
+    with pytest.raises(MapError, match="Polygon has nonpositive net area"):
+        parcel_map.render(response, tmp_path / "m.html")
+    assert not (tmp_path / "o.csv").exists() and not (tmp_path / "m.html").exists()
+
+
+@pytest.mark.parametrize(
+    "degenerate_member",
+    [
+        [[[-75.03, 39.9], [-75.03, 39.9], [-75.03, 39.9], [-75.03, 39.9]]],
+        [
+            square(lon=-75.03, lat=39.9, size=1e-7)["coordinates"][0],
+            square(lon=-75.03, lat=39.9, size=2e-7)["coordinates"][0],
+        ],
+    ],
+    ids=["zero-area-member", "tiny-outer-with-tiny-hole"],
+)
+def test_geometry_area_sqft_matches_area_check_for_pruned_multipolygon(degenerate_member):
+    multi = {
+        "type": "MultiPolygon",
+        "coordinates": [square()["coordinates"], degenerate_member],
+    }
+    item = feature(multi, ll_gissqft=expected_sqft())
+    check = parcel_map.area_check(item)
+    assert check["status"] == "ok"
+    assert parcel_map.geometry_area_sqft(multi) == check["computed_sqft"]
+
+
+def _write_json(path: Path, payload: object) -> Path:
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _merge_page(features: list[object], **extra: object) -> dict[str, object]:
+    return {"parcels": {"type": "FeatureCollection", "features": features}, **extra}
+
+
+def test_merge_responses_deduplicates_parcels_and_merges_siblings_and_metadata(tmp_path):
+    huge_digit_id = "9" * 5000
+    p1 = _write_json(
+        tmp_path / "p1.json",
+        _merge_page(
+            [
+                {"type": "Feature", "id": 42, "properties": {"headline": "first-42"}},
+                {"type": "Feature", "id": 1, "properties": {"headline": "int-1"}},
+                {"type": "Feature", "id": True, "properties": {"headline": "bool-true"}},
+                {"type": "Feature", "id": None, "properties": {"headline": "null-id-1"}},
+                {"type": "Feature", "properties": {"headline": "missing-id-1"}},
+                {"type": "Feature", "id": huge_digit_id, "properties": {"headline": "huge-1"}},
+                {"type": "Feature", "id": {"b": 2, "a": 1}, "properties": {"headline": "obj-1"}},
+            ],
+            buildings={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "id": "b1", "properties": {"h": 10}},
+                    {"type": "Feature", "properties": {"ll_uuid": "u-b1", "h": 1}},
+                    {"type": "Feature", "properties": {"tag": "anon-1"}},
+                ],
+            },
+            zoning=None,
+            extras=[1, {"k": "v"}],
+            area=None,
+            flag=False,
+            explicit_null=None,
+            shape_list=[10],
+            scalar_to_list="keep-scalar",
+            scalar_to_coll="keep-scalar-coll",
+        ),
+    )
+    p2 = _write_json(
+        tmp_path / "p2.json",
+        _merge_page(
+            [
+                {"type": "Feature", "id": "42", "properties": {"headline": "second-42"}},
+                {"type": "Feature", "id": "0042", "properties": {"headline": "third-42"}},
+                {"type": "Feature", "id": False, "properties": {"headline": "bool-false"}},
+                {"type": "Feature", "id": 0, "properties": {"headline": "int-0"}},
+                {"type": "Feature", "id": None, "properties": {"headline": "null-id-2"}},
+                {"type": "Feature", "properties": {"headline": "missing-id-2"}},
+                {"type": "Feature", "id": huge_digit_id, "properties": {"headline": "huge-dup"}},
+                {"type": "Feature", "id": {"a": 1, "b": 2}, "properties": {"headline": "obj-dup"}},
+            ],
+            buildings={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "id": "b1", "properties": {"h": 999}},
+                    {"type": "Feature", "id": "b2", "properties": {"h": 20}},
+                    {"type": "Feature", "properties": {"ll_uuid": "u-b1", "h": 1}},
+                    {"type": "Feature", "properties": {"ll_uuid": "u-b1", "h": 999}},
+                    {"type": "Feature", "properties": {"tag": "anon-1"}},
+                    {"type": "Feature", "properties": {"tag": "anon-2"}},
+                ],
+            },
+            zoning={
+                "type": "FeatureCollection",
+                "features": [{"type": "Feature", "id": "z1", "properties": {"code": "R1"}}],
+            },
+            extras=[{"k": "v"}, 1, {"k": "w"}],
+            later_list=["a", "a"],
+            area={"acres": 1.5},
+            flag=True,
+            explicit_null=None,
+            shape_list={"changed": True},
+            scalar_to_list=[1],
+            scalar_to_coll={"type": "FeatureCollection", "features": [{"id": "x"}]},
+        ),
+    )
+    p3 = _write_json(
+        tmp_path / "p3.json",
+        _merge_page(
+            [],
+            zoning={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "id": "z1", "properties": {"code": "R1-dup"}},
+                    {"type": "Feature", "id": "z2", "properties": {"code": "C1"}},
+                ],
+            },
+            shape_list=[20],
+            later_list=["b"],
+        ),
+    )
+
+    out = tmp_path / "merged.json"
+    summary = parcel_map.merge_responses([p1, p2, p3], out)
+    assert summary == {
+        "output": str(out),
+        "inputs": 3,
+        "features": 11,
+        "duplicates_dropped": 4,
+    }
+    raw_text = out.read_text(encoding="utf-8")
+    assert raw_text.endswith("\n")
+    merged = json.loads(raw_text)
+
+    parcels = merged["parcels"]["features"]
+    assert [(f.get("id"), f["properties"]["headline"]) for f in parcels] == [
+        (42, "first-42"),
+        (1, "int-1"),
+        (True, "bool-true"),
+        (None, "null-id-1"),
+        (None, "missing-id-1"),
+        (huge_digit_id, "huge-1"),
+        ({"b": 2, "a": 1}, "obj-1"),
+        (False, "bool-false"),
+        (0, "int-0"),
+        (None, "null-id-2"),
+        (None, "missing-id-2"),
+    ]
+    assert merged["buildings"]["features"] == [
+        {"type": "Feature", "id": "b1", "properties": {"h": 10}},
+        {"type": "Feature", "properties": {"ll_uuid": "u-b1", "h": 1}},
+        {"type": "Feature", "properties": {"tag": "anon-1"}},
+        {"type": "Feature", "id": "b2", "properties": {"h": 20}},
+        {"type": "Feature", "properties": {"ll_uuid": "u-b1", "h": 999}},
+        {"type": "Feature", "properties": {"tag": "anon-2"}},
+    ]
+    assert [f["id"] for f in merged["zoning"]["features"]] == ["z1", "z2"]
+    assert merged["extras"] == [1, {"k": "v"}, 1, {"k": "w"}]
+    assert merged["later_list"] == ["a", "a", "b"]
+    assert merged["area"] == {"acres": 1.5}
+    assert merged["flag"] is False
+    assert "explicit_null" in merged and merged["explicit_null"] is None
+    assert merged["shape_list"] == [10]
+    assert merged["scalar_to_list"] == "keep-scalar"
+    assert merged["scalar_to_coll"] == "keep-scalar-coll"
+
+
+def test_merge_responses_keeps_string_id_when_seen_first(tmp_path):
+    p1 = _write_json(
+        tmp_path / "p1.json",
+        _merge_page([{"type": "Feature", "id": "42", "properties": {"headline": "str-42"}}]),
+    )
+    p2 = _write_json(
+        tmp_path / "p2.json",
+        _merge_page([{"type": "Feature", "id": 42, "properties": {"headline": "int-42"}}]),
+    )
+    out = tmp_path / "merged.json"
+    summary = parcel_map.merge_responses([p1, p2], out)
+    assert summary["features"] == 1 and summary["duplicates_dropped"] == 1
+    (feat,) = json.loads(out.read_text(encoding="utf-8"))["parcels"]["features"]
+    assert feat["id"] == "42" and feat["properties"]["headline"] == "str-42"
+
+
+def test_merge_responses_path_guards_and_errors(tmp_path, monkeypatch):
+    valid = _write_json(tmp_path / "p1.json", _merge_page([good_feature()]))
+    out = tmp_path / "out.json"
+
+    with pytest.raises(MapError, match="At least one response file"):
+        parcel_map.merge_responses([], out)
+    with pytest.raises(MapError, match="At least one response file"):
+        parcel_map.merge_responses("not-a-list", out)
+    with pytest.raises(MapError, match="Input path cannot be empty"):
+        parcel_map.merge_responses([""], out)
+
+    # Refuses overwriting any input file (including with replace=True and case variants)
+    for replace in (False, True):
+        with pytest.raises(MapError, match="Output must not be an input file"):
+            parcel_map.merge_responses([valid], valid, replace=replace)
+        with pytest.raises(MapError, match="Output must not be an input file"):
+            parcel_map.merge_responses([valid], tmp_path / "P1.JSON", replace=replace)
+
+    # Refuses overwriting existing output without --replace
+    out.write_text("keep", encoding="utf-8")
+    with pytest.raises(MapError, match="--replace"):
+        parcel_map.merge_responses([valid], out)
+    assert out.read_text(encoding="utf-8") == "keep"
+    parcel_map.merge_responses([valid], out, replace=True)
+    assert len(json.loads(out.read_text(encoding="utf-8"))["parcels"]["features"]) == 1
+
+    # Malformed pages leave no output file
+    bad_out = tmp_path / "bad_out.json"
+    for idx, bad_doc in enumerate(
+        [
+            [],
+            {},
+            {"parcels": "bad"},
+            {"parcels": {"type": "Point", "features": []}},
+            {"parcels": {"type": "FeatureCollection", "features": "bad"}},
+            {"parcels": {"type": "FeatureCollection", "features": [1]}},
+        ]
+    ):
+        bad_path = _write_json(tmp_path / f"bad{idx}.json", bad_doc)
+        with pytest.raises(MapError, match="parcels FeatureCollection"):
+            parcel_map.merge_responses([bad_path], bad_out)
+        assert not bad_out.exists()
+
+    # Non-finite JSON is rejected
+    nan_path = tmp_path / "nan.json"
+    nan_path.write_text(
+        '{"parcels": {"type": "FeatureCollection", "features": [{"id": NaN}]}}', encoding="utf-8"
+    )
+    with pytest.raises(MapError, match="NaN or Infinity"):
+        parcel_map.merge_responses([nan_path], bad_out)
+    assert not bad_out.exists()
+
+    # Lone surrogate in JSON string is rejected before writing
+    surrogate_path = tmp_path / "surrogate.json"
+    surrogate_path.write_text(
+        '{"parcels": {"type": "FeatureCollection", "features": '
+        '[{"type": "Feature", "id": 1, "properties": {"headline": "\\ud800"}}]}}',
+        encoding="utf-8",
+    )
+    with pytest.raises(MapError, match="UTF-8"):
+        parcel_map.merge_responses([surrogate_path], bad_out)
+    assert not bad_out.exists()
+
+    # Excessive nesting depth is rejected before writing
+    deep: list = []
+    for _ in range(1_050):
+        deep = [deep]
+    deep_doc = _merge_page([{"type": "Feature", "id": 1, "properties": {"deep": deep}}])
+    monkeypatch.setattr(parcel_map, "_load_json", lambda _p, _msg: deep_doc)
+    with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+        parcel_map.merge_responses([valid], bad_out)
+    assert not bad_out.exists()
+
+    # Direct NaN guard in _encode_merged_json
+    with pytest.raises(MapError, match="NaN or Infinity"):
+        parcel_map._encode_merged_json({"bad": float("nan")})
+
+    # Direct RecursionError guards in merge helpers
+    deep_dumps = _deep_list()
+    with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+        parcel_map._parcel_identity({"id": deep_dumps})
+    with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+        parcel_map._sibling_identity({"id": deep_dumps})
+    with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+        parcel_map._sibling_identity({"deep": deep_dumps})
+    with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+        parcel_map._encode_merged_json({"deep": deep_dumps})
+
+
+def test_merge_responses_real_deep_json_file_raises_map_error(tmp_path):
+    # Real JSON file at depth ~993 passes _check_json_depth (< 1000) and hits RecursionError
+    # during indented JSON serialization (or json.loads on Python 3.11) without monkeypatching.
+    for depth in (993, DEEP_LOADS_DEPTH):
+        nested = "[" * depth + "]" * depth
+        deep_file = tmp_path / f"deep_{depth}.json"
+        deep_file.write_text(
+            '{"parcels": {"type": "FeatureCollection", "features": '
+            f'[{{"type": "Feature", "id": 1, "properties": {{"deep": {nested}}}}}]}}}}',
+            encoding="utf-8",
+        )
+        out = tmp_path / f"out_{depth}.json"
+        with pytest.raises(MapError, match="^Response or input is nested too deeply$"):
+            parcel_map.merge_responses([deep_file], out)
+        assert not out.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privilege on Windows")
+def test_merge_responses_symlink_safety(tmp_path):
+    p1 = _write_json(tmp_path / "p1.json", _merge_page([good_feature()]))
+    victim = tmp_path / "victim.json"
+    victim.write_text("keep", encoding="utf-8")
+    link = tmp_path / "link.json"
+    link.symlink_to(victim)
+
+    with pytest.raises(MapError, match="--replace"):
+        parcel_map.merge_responses([p1], link)
+    assert link.is_symlink() and victim.read_text(encoding="utf-8") == "keep"
+
+    parcel_map.merge_responses([p1], link, replace=True)
+    assert not link.is_symlink() and victim.read_text(encoding="utf-8") == "keep"
+
+    link_to_input = tmp_path / "to_input.json"
+    link_to_input.symlink_to(p1)
+    with pytest.raises(MapError, match="Output must not be an input file"):
+        parcel_map.merge_responses([p1], link_to_input, replace=True)
+
+
+def test_merge_cli_subcommand_and_isolated_script(tmp_path, capsys):
+    f1 = good_feature(owner="First Owner")
+    f1["id"] = 10
+    f2 = good_feature(owner="Second Owner")
+    f2["id"] = 20
+    p1 = _write_json(tmp_path / "p1.json", _merge_page([f1]))
+    p2 = _write_json(tmp_path / "p2.json", _merge_page([f1, f2]))
+    out = tmp_path / "combined.json"
+
+    assert parcel_map.main(["merge", str(p1), str(p2), "--output", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "output": str(out),
+        "inputs": 2,
+        "features": 2,
+        "duplicates_dropped": 1,
+    }
+    # Merged file feeds directly into render and export
+    assert parcel_map.export(out, csv_path=tmp_path / "out.csv")["features"] == 2
+    assert parcel_map.render(out, tmp_path / "map.html", all_candidates=True)["features"] == 2
+
+    # Refuses empty paths cleanly
+    assert parcel_map.main(["merge", "", "--output", str(tmp_path / "x.json")]) == 1
+    assert capsys.readouterr().err == "error: Input path cannot be empty\n"
+    assert parcel_map.main(["merge", str(p1), "--output", ""]) == 1
+    assert capsys.readouterr().err == "error: Output path cannot be empty\n"
+
+    # Standalone stdlib-only invocation under python -I
+    isolated_out = tmp_path / "isolated.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            parcel_map.__file__,
+            "merge",
+            str(p1),
+            str(p2),
+            "--output",
+            str(isolated_out),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["features"] == 2
+    assert json.loads(isolated_out.read_text(encoding="utf-8")) == json.loads(
+        out.read_text(encoding="utf-8")
+    )
+
+
+def test_merge_responses_matches_paged_search_parity(tmp_path):
+    from http_fixtures import response_transport
+
+    from regrid import RegridClient, paged_search
+
+    pages = [
+        _merge_page(
+            [
+                {"type": "Feature", "id": "1", "properties": {"headline": "one"}},
+                {"type": "Feature", "id": 2, "properties": {"headline": "two"}},
+            ],
+            buildings={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "id": "b1", "properties": {}},
+                    {"type": "Feature", "properties": {"ll_uuid": "parcel-uuid-1", "height": 12}},
+                ],
+            },
+            zoning=None,
+            extras=[1, {"a": 1}],
+            area=None,
+            flag=False,
+            explicit_null=None,
+            changed=[10],
+            scalar_to_list="scalar",
+            scalar_to_coll="scalar",
+        ),
+        _merge_page(
+            [
+                {"type": "Feature", "id": 3, "properties": {"headline": "three"}},
+                {"type": "Feature", "id": 4, "properties": {"headline": "four"}},
+            ],
+            buildings={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "id": "b1", "properties": {}},
+                    {"type": "Feature", "id": "b2", "properties": {}},
+                    {"type": "Feature", "properties": {"ll_uuid": "parcel-uuid-1", "height": 12}},
+                    {"type": "Feature", "properties": {"ll_uuid": "parcel-uuid-1", "height": 24}},
+                ],
+            },
+            zoning={
+                "type": "FeatureCollection",
+                "features": [{"type": "Feature", "id": "z1", "properties": {}}],
+            },
+            extras=[{"a": 1}, 2],
+            later_list=["x", "x"],
+            area={"acres": 2.5},
+            flag=True,
+            changed={"now": "dict"},
+            scalar_to_list=[1],
+            scalar_to_coll={"type": "FeatureCollection", "features": [{"id": "c1"}]},
+        ),
+        _merge_page(
+            [{"type": "Feature", "id": 5, "properties": {"headline": "five"}}],
+            zoning={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "id": "z1", "properties": {}},
+                    {"type": "Feature", "id": "z2", "properties": {}},
+                ],
+            },
+            changed=[20],
+            later_list=["y"],
+        ),
+    ]
+
+    with RegridClient("test-token", transport=response_transport(pages)) as client:
+        paged = paged_search(
+            client,
+            "point",
+            max_records=6,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+        )
+
+    page_paths = [_write_json(tmp_path / f"page_{i}.json", page) for i, page in enumerate(pages)]
+    out = tmp_path / "merged.json"
+    summary = parcel_map.merge_responses(page_paths, out)
+    assert summary["features"] == 5 and summary["duplicates_dropped"] == 0
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    expected = {key: value for key, value in paged.items() if key not in {"pages", "complete"}}
+    assert merged == expected
+
+    # Parity on numeric cursor overlap (2 vs "002") across pages for parcels vs siblings
+    overlap_pages = [
+        _merge_page(
+            [
+                {"type": "Feature", "id": 1, "properties": {}},
+                {"type": "Feature", "id": 2, "properties": {}},
+            ],
+            linked={
+                "type": "FeatureCollection",
+                "features": [{"type": "Feature", "id": 2, "properties": {}}],
+            },
+        ),
+        _merge_page(
+            [
+                {"type": "Feature", "id": "002", "properties": {}},
+                {"type": "Feature", "id": 3, "properties": {}},
+            ],
+            linked={
+                "type": "FeatureCollection",
+                "features": [{"type": "Feature", "id": "002", "properties": {}}],
+            },
+        ),
+    ]
+    with RegridClient("test-token", transport=response_transport(overlap_pages)) as client:
+        paged_overlap = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+        )
+    overlap_paths = [
+        _write_json(tmp_path / f"overlap_{i}.json", page) for i, page in enumerate(overlap_pages)
+    ]
+    overlap_out = tmp_path / "overlap_merged.json"
+    overlap_summary = parcel_map.merge_responses(overlap_paths, overlap_out)
+    assert overlap_summary["features"] == 3 and overlap_summary["duplicates_dropped"] == 1
+    overlap_merged = json.loads(overlap_out.read_text(encoding="utf-8"))
+    overlap_expected = {
+        key: value for key, value in paged_overlap.items() if key not in {"pages", "complete"}
+    }
+    assert overlap_merged == overlap_expected

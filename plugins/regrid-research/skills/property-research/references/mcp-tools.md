@@ -122,8 +122,9 @@ Never call `/report` (a POST that files a data issue), `/client_token/typeahead`
 **Field filter (`/parcels/query`).** Send 1-4 filters as `fields[<field>][<op>]`, e.g.
 `fields[owner][ilike]=smith` or `fields[geoid][eq]=48113`. Find queryable fields offline first:
 `python3 "<skill>/scripts/fields.py" search TEXT` / `explain FIELD` (reports `queryable`,
-`standardized`, and `preferred_alternatives` where populated). Full operator and operand
-validation comes from `regrid query --validate-fields`, which checks the SDK catalog:
+`standardized`, `preferred_alternatives`, `units`, and `aliases` where populated). Full operator
+and operand validation comes from offline `regrid validate-query` (`--validate-fields`) or
+`regrid query --validate-fields`, which check the SDK catalog:
 text fields take `eq`, `ne`, `isnull`, `in`, `nin`, `ilike`; numeric and date fields
 take `eq`, `ne`, `isnull`, `in`, `nin`, `between` (two values, e.g. `[2000,2999]`),
 `gt`, `gte`, `lt`, `lte`, `order` (`ASC` or `DESC`, not with paging);

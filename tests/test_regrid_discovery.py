@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -49,11 +50,11 @@ def test_stage_blinded_metadata_and_allowlist(tmp_path, case):
         "rubric" in name or ".env" in name or name.endswith(".mcp.json")
         for name in manifest["files"]
     )
-    assert set(
+    assert {
         p.relative_to(destination / "skills/property-research").as_posix()
         for p in (destination / "skills/property-research").rglob("*")
         if p.is_file()
-    ) == set(discovery.ALLOWLIST)
+    } == set(discovery.ALLOWLIST)
 
 
 @pytest.mark.parametrize("case", ["structured-handoff", "checkpoint-correction"])
@@ -597,3 +598,77 @@ def test_skill_allowlist_discovers_references_and_filters_secrets_and_symlinks(t
     (refs / "link.md").symlink_to(refs / "extra.md")
     with pytest.raises(ValueError, match="symlinks"):
         discovery.skill_allowlist(skill)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_stage_allows_symlinked_parent_but_rejects_skill_and_internal_symlinks(
+    tmp_path, monkeypatch
+):
+    real_parent = tmp_path / "real_parent"
+    real_skill = real_parent / "property-research"
+    shutil.copytree(discovery.SKILL, real_skill)
+    link_parent = tmp_path / "link_parent"
+    link_parent.symlink_to(real_parent)
+    via_link_skill = link_parent / "property-research"
+
+    # Staging succeeds when SKILL sits beneath a symlinked parent (e.g. macOS /tmp -> /private/tmp).
+    monkeypatch.setattr(discovery, "SKILL", via_link_skill)
+    staged = tmp_path / "staged-under-symlink-parent"
+    manifest = discovery.stage("existing-evidence", "skill", staged)
+    assert manifest["case_id"] == "existing-evidence"
+    assert {
+        p.relative_to(staged / "skills/property-research").as_posix()
+        for p in (staged / "skills/property-research").rglob("*")
+        if p.is_file()
+    } == set(discovery.ALLOWLIST)
+
+    # A symlink at SKILL itself is still rejected.
+    linked_skill = tmp_path / "linked_skill"
+    linked_skill.symlink_to(real_skill)
+    monkeypatch.setattr(discovery, "SKILL", linked_skill)
+    out_linked_skill = tmp_path / "out-linked-skill"
+    with pytest.raises(ValueError, match="symlinks"):
+        discovery.stage("existing-evidence", "skill", out_linked_skill)
+    assert not out_linked_skill.exists()
+
+    # Symlinks inside SKILL are still rejected even under a symlinked parent.
+    outside_file = tmp_path / "outside.md"
+    outside_file.write_text("DO_NOT_READ", encoding="utf-8")
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "leak.md").write_text("DO_NOT_READ", encoding="utf-8")
+
+    monkeypatch.setattr(discovery, "SKILL", via_link_skill)
+    link_ref = real_skill / "references" / "linked.md"
+    link_ref.symlink_to(outside_file)
+    out_ref = tmp_path / "out-ref"
+    with pytest.raises(ValueError, match="symlinks"):
+        discovery.stage("existing-evidence", "skill", out_ref)
+    assert not out_ref.exists()
+    link_ref.unlink()
+
+    link_dir = real_skill / "references" / "linked_dir"
+    link_dir.symlink_to(outside_dir)
+    out_dir = tmp_path / "out-dir"
+    with pytest.raises(ValueError, match="symlinks"):
+        discovery.stage("existing-evidence", "skill", out_dir)
+    assert not out_dir.exists()
+    link_dir.unlink()
+
+    workflow_path = real_skill / "scripts" / "workflow.py"
+    workflow_path.unlink()
+    workflow_path.symlink_to(outside_file)
+    out_script = tmp_path / "out-script"
+    with pytest.raises(ValueError, match="symlinks"):
+        discovery.stage("existing-evidence", "skill", out_script)
+    assert not out_script.exists()
+
+
+def test_check_no_symlinks_under_rejects_escape_and_absolute_paths(tmp_path):
+    with pytest.raises(ValueError, match="relative to root"):
+        discovery.check_no_symlinks_under(tmp_path, "../escape")
+    with pytest.raises(ValueError, match="relative to root"):
+        discovery.check_no_symlinks_under(tmp_path, tmp_path / "abs")
+    for bad in ("C:foo", "\\foo", "C:\\foo", "\\\\server\\share\\x"):
+        with pytest.raises(ValueError, match="relative to root"):
+            discovery.check_no_symlinks_under(tmp_path, bad)

@@ -28,7 +28,13 @@ REF_FILES: dict[str, str] = {
 DATA_FILES: dict[str, str] = {name: f"{name}_fields.json" for name in SCHEMAS}
 
 BASE_KEYS: tuple[str, ...] = ("name", "datatype", "tier", "category", "description")
-OPTIONAL_KEYS: tuple[str, ...] = ("queryable", "standardized", "preferred_alternatives")
+OPTIONAL_KEYS: tuple[str, ...] = (
+    "queryable",
+    "standardized",
+    "preferred_alternatives",
+    "units",
+    "aliases",
+)
 KEYS: tuple[str, ...] = (*BASE_KEYS, *OPTIONAL_KEYS)
 
 
@@ -141,17 +147,21 @@ def explain(catalog: list[dict[str, Any]], names: list[str]) -> dict[str, Any]:
     return {"found": found, "unknown": unknown}
 
 
+def _matches_term(entry: dict[str, Any], needle: str) -> bool:
+    if any(
+        needle in str(entry.get(key) or "").lower() for key in ("name", "description", "category")
+    ):
+        return True
+    aliases = entry.get("aliases")
+    if isinstance(aliases, (list, tuple)):
+        return any(needle in str(alias or "").lower() for alias in aliases)
+    return False
+
+
 def search(catalog: list[dict[str, Any]], term: str) -> list[dict[str, Any]]:
-    """Return fields whose name, description or category contains ``term``."""
+    """Return fields whose name, description, category or aliases contain ``term``."""
     needle = term.lower()
-    hits = [
-        entry
-        for entry in catalog
-        if any(
-            needle in str(entry.get(key) or "").lower()
-            for key in ("name", "description", "category")
-        )
-    ]
+    hits = [entry for entry in catalog if _matches_term(entry, needle)]
     return sorted(hits, key=lambda entry: (str(entry["name"]), str(entry.get("schema") or "")))
 
 
@@ -188,7 +198,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     explain_parser.add_argument("names", nargs="+", metavar="NAME")
     search_parser = commands.add_parser(
-        "search", parents=[common], help="Find fields by name, description or category"
+        "search", parents=[common], help="Find fields by name, description, category or alias"
     )
     search_parser.add_argument("term")
     args = parser.parse_args(argv)

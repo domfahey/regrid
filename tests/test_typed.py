@@ -449,7 +449,7 @@ def test_typed_and_raw_share_read_only_settings_and_apply_them_to_requests():
                 with pytest.raises(AttributeError):
                     setattr(target, attr, value)
         with pytest.raises(AttributeError):
-            setattr(client, "request_count", 1)
+            client.request_count = 1
 
         assert client.point(40.5, -105.2).to_dict() == PARCELS
         assert client.request_count == client.raw.request_count == 1

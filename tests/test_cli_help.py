@@ -21,7 +21,7 @@ def test_help_lists_commands_and_discloses_effects(monkeypatch, capsys):
         assert len(text.split()) >= 3, f"{name} help is not descriptive: {text!r}"
         assert f"{name} {text}" in rendered
 
-    for name in ("fields", "map", "export"):
+    for name in ("fields", "map", "export", "merge", "validate-query"):
         assert "offline" in descriptions[name] and "no api call" in descriptions[name]
     address_map = descriptions["address-map"]
     assert "one api request" in address_map and "two with --neighbours" in address_map

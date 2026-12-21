@@ -759,3 +759,15 @@ def test_packet_handles_missing_references_dir(tmp_path):
     result = run.packet([], include_skill=True, skill_dir=skill)
     assert result["skill"] == "# Skill\n"
     assert result["references"] == {}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_packet_allows_symlinked_parent_directory(tmp_path):
+    real_parent = tmp_path / "real_parent"
+    _stage_skill_dir(real_parent)
+    link_parent = tmp_path / "link_parent"
+    link_parent.symlink_to(real_parent)
+
+    result = run.packet([], include_skill=True, skill_dir=link_parent / "property-research")
+    assert result["skill"] == "# Skill\n"
+    assert result["references"] == {"answers.md": "# Answers\n"}

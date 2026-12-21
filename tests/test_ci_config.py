@@ -1,4 +1,4 @@
-"""CI workflow guards for the Ubuntu check matrix and Windows non-e2e job."""
+"""CI workflow guards for the Ubuntu check matrix, browser-qa job, and Windows non-e2e job."""
 
 import re
 from pathlib import Path
@@ -50,7 +50,7 @@ def action_step(job: CommentedMap, action: str) -> CommentedMap:
     return step
 
 
-@pytest.mark.parametrize("job_name", ["check", "windows"])
+@pytest.mark.parametrize("job_name", ["check", "browser-qa", "windows"])
 def test_jobs_use_sha_pinned_setup_uv_with_cache(job_name):
     workflow = ci_text()
     job = job_section(workflow, job_name)
@@ -65,6 +65,19 @@ def test_jobs_use_sha_pinned_setup_uv_with_cache(job_name):
     assert re.fullmatch(r"\d+\.\d+\.\d+", options["version"])
     assert options["enable-cache"] is True
     assert options["cache-dependency-glob"] == "pyproject.toml"
+
+
+@pytest.mark.parametrize("job_name", ["check", "browser-qa", "windows"])
+def test_jobs_pin_checkout_and_setup_python_and_set_timeout(job_name):
+    workflow = ci_text()
+    job = job_section(workflow, job_name)
+    timeout = job.get("timeout-minutes")
+    assert isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0
+    for action in ("actions/checkout", "actions/setup-python"):
+        step = action_step(job, action)
+        line, column = step.lc.value("uses")
+        pin = workflow.splitlines()[line][column:]
+        assert re.match(rf"{re.escape(action)}@[0-9a-f]{{40}}\s+#\s*v\d+\.\d+\.\d+\b", pin)
 
 
 def test_check_job_matrix_python_versions():
@@ -174,8 +187,37 @@ def test_check_job_runs_full_matrix_and_limits_builds_to_python_312():
             ("make e2e", None),
             (".venv/bin/python scripts/build_claude_plugins.py", "matrix.python == '3.12'"),
             ("uv build", "matrix.python == '3.12'"),
+            (
+                ".venv/bin/python scripts/verify_dist.py --smoke-install",
+                "matrix.python == '3.12'",
+            ),
         ],
     )
+
+
+def test_browser_qa_job_runs_offline_playwright_on_ubuntu_python_312():
+    job = job_section(ci_text(), "browser-qa")
+    assert job["runs-on"] == "ubuntu-latest"
+    timeout = job.get("timeout-minutes")
+    assert isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0
+    assert action_step(job, "actions/setup-python")["with"]["python-version"] == "3.12"
+    expected_commands: list[Command] = [
+        ("uv sync --group dev --group browser", None),
+        (".venv/bin/playwright install --with-deps chromium", None),
+        ("make browser-qa", None),
+    ]
+    assert_run_commands(job, expected_commands)
+    assert all("--live-cdn" not in cmd for cmd, _guard in run_commands(job))
+
+
+@pytest.mark.parametrize("job_name", ["check", "windows"])
+def test_non_browser_jobs_do_not_install_or_run_browser_qa(job_name):
+    job = job_section(ci_text(), job_name)
+    commands = [cmd for cmd, _guard in run_commands(job)]
+    for forbidden in ("--group browser", "playwright", "browser-qa"):
+        assert all(forbidden not in cmd for cmd in commands), (
+            f"Unexpected {forbidden!r} in {job_name} job: {commands}"
+        )
 
 
 def test_windows_job_runs_full_non_e2e_suite_on_python_312():

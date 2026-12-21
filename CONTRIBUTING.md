@@ -23,7 +23,8 @@ make check
 at least 95% combined line/branch coverage overall and per module. No credentials are needed.
 Run `make e2e` for local HTTPS tests; OpenSSL and localhost sockets are required.
 For HTML map rendering changes, also run the opt-in headless-browser QA suite via
-`uv sync --group dev --group browser` and `make browser-qa` (add `--live-cdn` via
+`uv sync --group dev --group browser` and `make browser-qa` (which also runs in CI on
+Ubuntu Python 3.12 using vendored Leaflet; add `--live-cdn` via
 `.venv/bin/python -m pytest -m browser --live-cdn` to check live Leaflet/Esri loads).
 Do not run `make live` or `make live-full` as ordinary tests: they require your own account and may
 consume paid records. Never attach tokens, `.env`, private records, or unredacted
@@ -40,9 +41,10 @@ Canonical skills live under `plugins/regrid-research/skills/` and slash commands
 under `plugins/regrid-research/commands/` (shipped in the Claude Code and Cowork archives
 only). Edit offline helpers under `src/regrid/offline/` and sync them with `make sync`
 (`.venv/bin/python scripts/sync_skill_helpers.py`) rather than editing the skill
-copies directly. Edit US parcel/addon field catalogs under `src/regrid/data/*_fields.json`
-and regenerate `src/regrid/parcel_fields.py` plus the compact skill `references/*_fields.json`
-catalogs with `make generate`. Build archives with `make plugin-build`
+copies directly. Edit US parcel/addon field catalogs under `src/regrid/data/*_fields.json`,
+regenerate `src/regrid/parcel_fields.py` plus the compact skill `references/*_fields.json`
+catalogs with `make generate`, and use `make schema-check` for a zero-token drift check
+against Regrid's five public US `/schemas/*` endpoints. Build archives with `make plugin-build`
 (`.venv/bin/python scripts/build_claude_plugins.py`); generated archives stay in
 ignored `dist/`. Validate eval fixtures with `make eval-validate`. See the
 plugin's [evaluation guide](plugins/regrid-research/evals/README.md).

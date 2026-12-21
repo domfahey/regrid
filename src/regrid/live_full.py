@@ -29,10 +29,17 @@ from .models import (
     VerseResponse,
 )
 from .offline.map import feature_uuid
+from .schema_check import SchemaName, compare_schema
 
 MAX_REQUESTS = 30
 BAD_TOKEN = "invalid-token-for-live-check"
-SCHEMA_NAMES = ("parcel", "building", "address", "enhanced_ownership", "zoning")
+SCHEMA_NAMES: tuple[SchemaName, ...] = (
+    "parcel",
+    "building",
+    "address",
+    "enhanced_ownership",
+    "zoning",
+)
 TILE_ZOOM = 16
 # Searches never request premium data or stacked parcels.
 FLAGS: dict[str, Any] = {
@@ -196,27 +203,22 @@ class Runner:
     # Steps -------------------------------------------------------------------------------
 
     def schemas(self) -> None:
-        def parcel() -> Outcome:
-            schema = SchemaResponse.model_validate(self.client.schema("parcel"))
-            count = len(schema.field_definitions)
-            if not count:
-                raise CheckFailed("no field definitions")
-            return Outcome(f"{count} definitions")
-
-        def other(name: str) -> Callable[[], Outcome]:
+        def check_schema(name: SchemaName) -> Callable[[], Outcome]:
             def check() -> Outcome:
-                payload = self.client.schema(name)
-                if not isinstance(payload, dict) or not payload:
-                    raise CheckFailed("empty schema")
-                body = payload.get("schema")
-                count = len(body) if isinstance(body, dict) else len(payload)
-                return Outcome(f"{count} definitions")
+                schema = SchemaResponse.model_validate(self.client.schema(name))
+                definitions = schema.field_definitions
+                if not definitions:
+                    raise CheckFailed(
+                        "no field definitions" if name == "parcel" else "empty schema"
+                    )
+                diff = compare_schema(name, definitions)
+                notes = ["schema differs from local catalog"] if diff.has_drift else []
+                return Outcome(diff.summary(), notes)
 
             return check
 
-        self.step("schema parcel", 1, parcel)
-        for name in SCHEMA_NAMES[1:]:
-            self.step(f"schema {name}", 1, other(name))
+        for name in SCHEMA_NAMES:
+            self.step(f"schema {name}", 1, check_schema(name))
 
     def usage_baseline(self) -> None:
         def check() -> Outcome:
@@ -476,7 +478,7 @@ class Runner:
 
     def usage_detailed(self) -> None:
         def check() -> Outcome:
-            today = datetime.date.today()
+            today = datetime.datetime.now(datetime.UTC).date()
             payload = self.client.usage(
                 detailed=True,
                 begin_date=today.replace(day=1).isoformat(),

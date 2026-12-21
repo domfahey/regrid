@@ -25,14 +25,20 @@ OWNER = {
     "description": "Owner name",
     "queryable": True,
     "standardized": "some",
+    "aliases": ["property owner", "owner name"],
 }
-# Derived from the catalog file with the documented rule (name, description or category contains
-# the term, case-insensitive), so catalog refreshes do not require editing a literal list.
+# Derived from the catalog file with the documented rule (name, description, category or aliases
+# contains the term, case-insensitive), so catalog refreshes do not require editing a literal list.
 ASSESSMENT_HITS = sorted(
     entry["name"]
     for entry in json.loads(SKILL_FIELDS.read_text(encoding="utf-8"))["fields"]
     if "assessment"
-    in " ".join(str(entry.get(k) or "") for k in ("name", "description", "category")).lower()
+    in " ".join(
+        [
+            *(str(entry.get(k) or "") for k in ("name", "description", "category")),
+            *(str(alias) for alias in entry.get("aliases", ())),
+        ]
+    ).lower()
 )
 
 
@@ -549,3 +555,94 @@ def test_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypatch,
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.startswith("fields:") and len(captured.err.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_names"),
+    [
+        ("market value", {"parval"}),
+        ("MARKET VALUE", {"parval"}),
+        ("acreage", {"ll_gisacre", "deeded_acres", "gisacre"}),
+        ("assessed", {"parval"}),
+        ("apn", {"parcelnumb", "parcelnumb_no_formatting"}),
+        ("APN", {"parcelnumb", "parcelnumb_no_formatting"}),
+    ],
+)
+def test_search_matches_local_aliases_case_insensitively(query, expected_names):
+    catalog = fields.load_catalog(SKILL_FIELDS)
+    hit_names = {entry["name"] for entry in fields.search(catalog, query)}
+    assert expected_names <= hit_names
+
+
+def test_explain_surfaces_units_and_aliases_when_populated_and_omits_when_absent():
+    catalog = fields.load_catalog(SKILL_FIELDS)
+    explained = {
+        entry["name"]: entry
+        for entry in fields.explain(
+            catalog,
+            ["parval", "ll_gisacre", "owner", "account_number", "transmission_line_distance"],
+        )["found"]
+    }
+    assert explained["parval"]["units"] == "USD"
+    assert "market value" in explained["parval"]["aliases"]
+    assert explained["ll_gisacre"]["units"] == "acres"
+    assert "acreage" in explained["ll_gisacre"]["aliases"]
+    assert "units" not in explained["owner"]
+    assert explained["owner"]["aliases"] == ["property owner", "owner name"]
+    assert "units" not in explained["account_number"]
+    assert "aliases" not in explained["account_number"]
+    assert "units" not in explained["transmission_line_distance"]
+    assert "aliases" not in explained["transmission_line_distance"]
+
+
+def test_legacy_catalog_without_units_or_aliases_searches_and_explains(tmp_path):
+    legacy = tmp_path / "legacy.json"
+    entries = [
+        {
+            "name": "owner",
+            "datatype": "text",
+            "tier": "standard",
+            "category": "Ownership",
+            "description": "Legacy owner record",
+        },
+        {
+            "name": "parval",
+            "datatype": "double precision",
+            "tier": "standard",
+            "category": "Assessment & Tax",
+            "description": "Legacy total value",
+            "units": None,
+            "aliases": [],
+        },
+    ]
+    legacy.write_text(json.dumps({"fields": entries}), encoding="utf-8")
+    loaded = fields.load_catalog(legacy)
+    assert len(loaded) == 2
+    assert all("units" not in item and "aliases" not in item for item in loaded)
+    assert [m["name"] for m in fields.search(loaded, "legacy owner")] == ["owner"]
+    assert fields.search(loaded, "market value") == []
+    assert [f["name"] for f in fields.explain(loaded, ["parval"])["found"]] == ["parval"]
+
+
+def test_search_ignores_none_in_aliases(tmp_path):
+    custom = tmp_path / "null_alias.json"
+    custom.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {
+                        "name": "parcelnumb",
+                        "datatype": "text",
+                        "tier": "standard",
+                        "category": "Identifiers",
+                        "description": "Parcel identifier",
+                        "aliases": [None, "apn"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = fields.load_catalog(custom)
+    assert fields.search(loaded, "none") == []
+    assert [entry["name"] for entry in fields.search(loaded, "apn")] == ["parcelnumb"]

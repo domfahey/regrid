@@ -11,6 +11,7 @@ import csv
 import errno
 import html
 import io
+import itertools
 import json
 import math
 import os
@@ -56,11 +57,13 @@ def _load_json(path: Path, invalid_message: str) -> Any:
         )
     except MapError:
         raise
-    except (ValueError, RecursionError) as exc:
+    except RecursionError as exc:
+        raise MapError(_TOO_DEEP_ERROR) from exc
+    except ValueError as exc:
         raise MapError(invalid_message) from exc
 
 
-def load_features(document: object) -> list[dict]:
+def load_features(document: object) -> list[dict[str, Any]]:
     if not isinstance(document, dict):
         raise MapError("Expected a Regrid parcel response with parcels.features")
     parcels = document.get("parcels")
@@ -159,13 +162,13 @@ def _validate_polygon(polygon: object) -> None:
         _validate_ring(ring)
 
 
-def _polygons(geometry: dict) -> list[Any]:
+def _polygons(geometry: dict[str, Any]) -> list[Any]:
     return (
         geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
     )
 
 
-def _validate_structure(geometry: object) -> dict:
+def _validate_structure(geometry: object) -> dict[str, Any]:
     if not isinstance(geometry, dict):
         raise MapError("Unsupported geometry type")
     kind = geometry.get("type")
@@ -182,7 +185,7 @@ def _validate_structure(geometry: object) -> dict:
     return geometry
 
 
-def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]:
+def _prune_geometry_with_area(geometry: object) -> tuple[dict[str, Any], list[str], float]:
     """Validate a geometry, drop degenerate rings, and return (geometry, warnings, area_m2)."""
     valid = _validate_structure(geometry)
     warnings: list[str] = []
@@ -192,6 +195,8 @@ def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]
         outer, *holes = polygon
         outer_area = _ring_area_m2(outer)
         if outer_area < MIN_RING_AREA_M2:
+            if any(_ring_area_m2(hole) >= MIN_RING_AREA_M2 for hole in holes):
+                raise MapError("Polygon has nonpositive net area")
             warnings.append(DEGENERATE)
             continue
         rings = [outer]
@@ -217,7 +222,7 @@ def _prune_geometry_with_area(geometry: object) -> tuple[dict, list[str], float]
     return {**valid, "coordinates": coordinates}, warnings, area_m2
 
 
-def prune_geometry(geometry: object) -> tuple[dict, list[str]]:
+def prune_geometry(geometry: object) -> tuple[dict[str, Any], list[str]]:
     """Validate a geometry and drop degenerate rings; returns (geometry, warnings).
 
     A ring is degenerate when it encloses under 0.01 square metres. Degenerate holes and
@@ -292,7 +297,7 @@ def _ring_area_m2(ring: list[list[float]]) -> float:
     total = math.fsum(
         math.radians(_wrap(lon2 - lon1))
         * (2 + (math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))))
-        for (lon1, lat1, *_), (lon2, lat2, *_) in zip(ring, ring[1:])
+        for (lon1, lat1, *_), (lon2, lat2, *_) in itertools.pairwise(ring)
     )
     return abs(total) * R * R / 2
 
@@ -308,11 +313,7 @@ def _twice_planar_area(ring: list[list[float]]) -> Fraction:
     return abs(total)
 
 
-def _polygon_area_m2(
-    polygon: list[list[list[float]]], *, ring_areas: list[float] | None = None
-) -> float:
-    if ring_areas is None:
-        ring_areas = [_ring_area_m2(ring) for ring in polygon]
+def _polygon_area_m2(polygon: list[list[list[float]]], *, ring_areas: list[float]) -> float:
     area = ring_areas[0] - math.fsum(ring_areas[1:])
     # Adjacent holes can tile the shell even when their separately rounded spherical
     # areas leave a sliver. Check the sign exactly without rounding small gaps to zero.
@@ -323,9 +324,9 @@ def _polygon_area_m2(
     return area
 
 
-def geometry_area_sqft(geometry: dict) -> float:
-    """Spherical area in square feet; callers must run validate_geometry first."""
-    return sum(_polygon_area_m2(polygon) for polygon in _polygons(geometry)) * SQFT_PER_SQM
+def geometry_area_sqft(geometry: dict[str, Any]) -> float:
+    """Spherical area in square feet after validating and pruning degenerate rings."""
+    return _prune_geometry_with_area(geometry)[2] * SQFT_PER_SQM
 
 
 def _recorded_sqft(value: Any) -> float | None:
@@ -334,7 +335,7 @@ def _recorded_sqft(value: Any) -> float | None:
 
 
 def area_check(
-    feature: dict, tolerance: float = 0.05, *, computed_sqft: float | None = None
+    feature: dict[str, Any], tolerance: float = 0.05, *, computed_sqft: float | None = None
 ) -> dict[str, Any]:
     """Compare computed and recorded area; callers must run validate_geometry first."""
     geometry = feature.get("geometry")
@@ -393,7 +394,9 @@ ATTRIBUTION = (
 COLORS = ("#ffeb3b", "#ff5722", "#00e5ff", "#76ff03", "#e040fb", "#ff4081")
 
 
-def select_features(features: list[dict], *, index: int | None, all_candidates: bool) -> list[dict]:
+def select_features(
+    features: list[dict[str, Any]], *, index: int | None, all_candidates: bool
+) -> list[dict[str, Any]]:
     if index is not None and all_candidates:
         raise MapError("Use --feature or --all-candidates, not both")
     if index is not None:
@@ -405,20 +408,20 @@ def select_features(features: list[dict], *, index: int | None, all_candidates: 
     raise MapError("Response has several parcels; choose one with --feature or --all-candidates")
 
 
-def _fields(feature: dict) -> dict:
+def _fields(feature: dict[str, Any]) -> dict[str, Any]:
     properties = feature.get("properties")
     fields = properties.get("fields") if isinstance(properties, dict) else None
     return fields if isinstance(fields, dict) else {}
 
 
-def _parcel_path(feature: dict, fields: dict) -> Any:
+def _parcel_path(feature: dict[str, Any], fields: dict[str, Any]) -> Any:
     """Use the property path when present, otherwise the cataloged field path."""
     properties = feature.get("properties")
     path = properties.get("path") if isinstance(properties, dict) else None
     return path if isinstance(path, str) and path else fields.get("path")
 
 
-def _check_us_paths(feature: dict, *, prefix: str = "") -> None:
+def _check_us_paths(feature: dict[str, Any], *, prefix: str = "") -> None:
     """Both explicit path locations must respect US scope, including conflicting records."""
     properties = feature.get("properties")
     fields = properties.get("fields") if isinstance(properties, dict) else None
@@ -444,7 +447,7 @@ def _text(value: object) -> str:
     return MISSING if value is None or value == "" else str(value)
 
 
-def fallback_point(feature: dict) -> list[float] | None:
+def fallback_point(feature: dict[str, Any]) -> list[float] | None:
     """The feature's numeric (lat, lon) fields when inside US bounds, else None."""
     fields = _fields(feature)
     lat, lon = parse_finite(fields.get("lat")), parse_finite(fields.get("lon"))
@@ -453,7 +456,7 @@ def fallback_point(feature: dict) -> list[float] | None:
     return [lat, lon]
 
 
-def _display_geometry(geometry: dict) -> dict:
+def _display_geometry(geometry: dict[str, Any]) -> dict[str, Any]:
     """Shift western longitudes east when a geometry spans 180 degrees, so Leaflet draws it
     as one small shape instead of a band around the globe."""
     polygons = _polygons(geometry)
@@ -469,7 +472,9 @@ def _display_geometry(geometry: dict) -> dict:
     return {"type": geometry["type"], "coordinates": coordinates}
 
 
-def _feature_data(feature: dict, label: str | None, retrieved_at: str | None) -> dict[str, Any]:
+def _feature_data(
+    feature: dict[str, Any], label: str | None, retrieved_at: str | None
+) -> dict[str, Any]:
     properties = feature.get("properties")
     properties = properties if isinstance(properties, dict) else {}
     fields = _fields(feature)
@@ -665,7 +670,7 @@ def _json_for_script(value: object) -> str:
 
 
 def render_html(
-    features: list[dict],
+    features: list[dict[str, Any]],
     *,
     candidates: bool,
     retrieved_at: str | None,
@@ -723,7 +728,7 @@ def write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
 
 def check_output_path(
     target: Path | str,
-    *,
+    *input_paths: Path | str,
     replace: bool = False,
     check_exists: bool = True,
     dir_error: str = "Output path is a directory",
@@ -733,6 +738,11 @@ def check_output_path(
     if isinstance(target, str) and not target:
         raise MapError("Output path cannot be empty")
     path = _validate_path_chars(target, message="Invalid output path")
+    if input_paths:
+        target_key = same_file_key(path)
+        for source in input_paths:
+            if target_key == same_file_key(source):
+                raise MapError("Output must not be an input file")
     if not path.parent.is_dir():
         raise MapError("Output directory does not exist")
     if path.is_dir():
@@ -780,8 +790,8 @@ def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
 
 
 def _check_and_prune_with_area(
-    feature: dict, *, label: str | None = None
-) -> tuple[dict, list[str], float | None]:
+    feature: dict[str, Any], *, label: str | None = None
+) -> tuple[dict[str, Any], list[str], float | None]:
     prefix = f"{label}: " if label else ""
     _check_us_paths(feature, prefix=prefix)
     if "geometry" not in feature:
@@ -797,7 +807,7 @@ def _check_and_prune_with_area(
     return feature, [], None
 
 
-def check_mappable(feature: dict, *, label: str | None = None) -> None:
+def check_mappable(feature: dict[str, Any], *, label: str | None = None) -> None:
     """Raise MapError unless the feature can be drawn: US path, valid boundary or a US point.
 
     With ``label`` the path and omitted-geometry messages are prefixed ``label: `` as render does.
@@ -926,7 +936,7 @@ def _csv_cell(value: object) -> str:
     return "'" + text
 
 
-def _core_value(feature: dict, name: str, fields: dict | None = None) -> Any:
+def _core_value(feature: dict[str, Any], name: str, fields: dict[str, Any] | None = None) -> Any:
     resolved_fields = _fields(feature) if fields is None else fields
     if name == "path":
         return _parcel_path(feature, resolved_fields)
@@ -945,7 +955,7 @@ def _core_value(feature: dict, name: str, fields: dict | None = None) -> Any:
     return (source if source is not None else resolved_fields).get(name)
 
 
-def _feature_column(feature: dict, name: str, fields: dict) -> Any:
+def _feature_column(feature: dict[str, Any], name: str, fields: dict[str, Any]) -> Any:
     if name in _CORE_COLUMNS_SET:
         return _core_value(feature, name, fields)
     return fields.get(name)
@@ -1033,6 +1043,195 @@ def export(
     }
 
 
+_MAX_JSON_DEPTH = 1_000
+
+
+def _check_json_depth(value: dict[str, Any]) -> None:
+    """Reject deeply nested containers before serialization."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= _MAX_JSON_DEPTH:
+            raise MapError(_TOO_DEEP_ERROR)
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+
+
+def _is_collection(value: Any) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("features"), list)
+
+
+def _validate_merge_page(document: object) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not isinstance(document, dict):
+        raise MapError("Expected a Regrid parcel response with a parcels FeatureCollection")
+    parcels = document.get("parcels")
+    if (
+        not isinstance(parcels, dict)
+        or parcels.get("type") != "FeatureCollection"
+        or not isinstance(parcels.get("features"), list)
+        or not all(isinstance(feature, dict) for feature in parcels["features"])
+    ):
+        raise MapError("Expected a Regrid parcel response with a parcels FeatureCollection")
+    return document, parcels
+
+
+def _parcel_identity(feature: dict[str, Any]) -> tuple[object, ...] | None:
+    """Canonical parcel id: non-negative int/ASCII digit str -> int; None if missing/null."""
+    value = feature.get("id")
+    if value is None:
+        return None
+    if type(value) is int and value >= 0:
+        return ("num", value)
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        try:
+            return ("num", int(value))
+        except ValueError:
+            pass
+    try:
+        return ("raw", type(value), json.dumps(value, sort_keys=True, allow_nan=False))
+    except RecursionError as error:
+        raise MapError(_TOO_DEEP_ERROR) from error
+
+
+def _sibling_identity(item: dict[str, Any]) -> tuple[object, ...]:
+    """Canonical sibling item identity: id, else canonical JSON."""
+    value = item.get("id")
+    try:
+        if value is not None:
+            return ("id", type(value), json.dumps(value, sort_keys=True, allow_nan=False))
+        return ("json", json.dumps(item, sort_keys=True, allow_nan=False))
+    except RecursionError as error:
+        raise MapError(_TOO_DEEP_ERROR) from error
+
+
+def _extend_siblings(
+    current: list[Any],
+    incoming: list[Any],
+    known: set[tuple[object, ...]],
+) -> None:
+    """Append sibling items not already merged; only dict items are deduplicated."""
+    for item in incoming:
+        if isinstance(item, dict):
+            identity = _sibling_identity(item)
+            if identity in known:
+                continue
+            known.add(identity)
+        current.append(item)
+
+
+def _merge_other_keys(
+    merged: dict[str, Any],
+    document: dict[str, Any],
+    ignored: set[str],
+    seen: dict[str, set[tuple[object, ...]]],
+) -> None:
+    """Merge non-parcel keys across pages, mirroring regrid.paging._merge_page."""
+    for key, value in document.items():
+        if key == "parcels" or key in ignored:
+            continue
+        if value is None:
+            merged.setdefault(key, None)
+            continue
+        current = merged.get(key)
+        if isinstance(value, list):
+            if current is None:
+                items: list[Any] = []
+                _extend_siblings(items, value, seen.setdefault(key, set()))
+                merged[key] = items
+            elif isinstance(current, list):
+                _extend_siblings(current, value, seen.setdefault(key, set()))
+            else:
+                ignored.add(key)
+        elif _is_collection(value):
+            if current is None:
+                collection_features: list[Any] = []
+                _extend_siblings(
+                    collection_features, value["features"], seen.setdefault(key, set())
+                )
+                merged[key] = {**value, "features": collection_features}
+            elif _is_collection(current):
+                _extend_siblings(
+                    current["features"], value["features"], seen.setdefault(key, set())
+                )
+            else:
+                ignored.add(key)
+        elif isinstance(current, list) or _is_collection(current):
+            ignored.add(key)
+        elif current is None:
+            merged[key] = value
+
+
+def _encode_merged_json(document: dict[str, Any]) -> bytes:
+    try:
+        text = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False)
+        return (text + "\n").encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise MapError(
+            "Merged response contains characters that cannot be encoded as UTF-8"
+        ) from error
+    except ValueError as error:
+        raise MapError(
+            "Merged response contains a value that is not JSON (NaN or Infinity)"
+        ) from error
+    except RecursionError as error:
+        raise MapError(_TOO_DEEP_ERROR) from error
+
+
+def merge_responses(
+    response_paths: Sequence[str | Path],
+    output_path: str | Path,
+    *,
+    replace: bool = False,
+) -> dict[str, Any]:
+    """Merge saved multi-page Regrid parcel responses into one JSON file offline."""
+    if isinstance(response_paths, str) or not response_paths:
+        raise MapError("At least one response file is required")
+    paths: list[Path] = []
+    for item in response_paths:
+        if isinstance(item, str) and not item:
+            raise MapError("Input path cannot be empty")
+        paths.append(Path(item))
+    out = check_output_path(output_path, *paths, replace=replace)
+
+    features: list[dict[str, Any]] = []
+    seen_parcels: set[tuple[object, ...]] = set()
+    duplicates_dropped = 0
+    merged: dict[str, Any] = {}
+    first_parcels: dict[str, Any] = {}
+    seen_siblings: dict[str, set[tuple[object, ...]]] = {}
+    ignored_keys: set[str] = set()
+
+    for page_index, path in enumerate(paths):
+        raw_document = _load_json(path, "Response file is not valid JSON")
+        document, parcels = _validate_merge_page(raw_document)
+        _check_json_depth(document)
+        if page_index == 0:
+            first_parcels = parcels
+            merged["parcels"] = {}
+        for feature in parcels["features"]:
+            identity = _parcel_identity(feature)
+            if identity is not None:
+                if identity in seen_parcels:
+                    duplicates_dropped += 1
+                    continue
+                seen_parcels.add(identity)
+            features.append(feature)
+        _merge_other_keys(merged, document, ignored_keys, seen_siblings)
+
+    merged["parcels"] = {**first_parcels, "features": features}
+    data = _encode_merged_json(merged)
+    _write_atomic_bytes(out, data, replace=replace)
+    return {
+        "output": str(out),
+        "inputs": len(paths),
+        "features": len(features),
+        "duplicates_dropped": duplicates_dropped,
+    }
+
+
 def _require_path(value: str, label: str) -> Path:
     if value == "":
         raise MapError(f"{label} path cannot be empty")
@@ -1060,12 +1259,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     exp.add_argument("--geojson", metavar="FILE")
     exp.add_argument("--all-fields", action="store_true")
     exp.add_argument("--replace", action="store_true")
+    mrg = commands.add_parser("merge", help="merge saved parcel responses into one JSON file")
+    mrg.add_argument("inputs", nargs="+", metavar="INPUT")
+    mrg.add_argument("--output", required=True, metavar="OUTPUT")
+    mrg.add_argument("--replace", action="store_true")
     args = parser.parse_args(argv)
     try:
-        response_path = _require_path(args.response, "Response")
-        if args.command == "export":
+        if args.command == "merge":
+            summary = merge_responses(
+                [_require_path(item, "Input") for item in args.inputs],
+                _require_path(args.output, "Output"),
+                replace=args.replace,
+            )
+        elif args.command == "export":
             summary = export(
-                response_path,
+                _require_path(args.response, "Response"),
                 csv_path=_optional_path(args.csv, "CSV"),
                 geojson_path=_optional_path(args.geojson, "GeoJSON"),
                 all_fields=args.all_fields,
@@ -1073,7 +1281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         else:
             summary = render(
-                response_path,
+                _require_path(args.response, "Response"),
                 _require_path(args.output, "Output"),
                 index=args.feature,
                 all_candidates=args.all_candidates,
@@ -1086,7 +1294,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {message}", file=sys.stderr)
         return 1
     try:
-        print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+        text = json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False)
+        text.encode("utf-8")
+        print(text)
     except (ValueError, RecursionError) as exc:
         message = " ".join(str(exc).split()) or type(exc).__name__
         print(f"error: {message}", file=sys.stderr)
