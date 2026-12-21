@@ -1,9 +1,0 @@
-{
-  "plugin_version": "0.9.12",
-  "hosts": {
-    "claude_code": "not_run",
-    "claude_apps": "not_run",
-    "cowork": "not_run"
-  },
-  "notes": "Automated headless Chromium/Chrome QA (`make browser-qa` offline SRI-verified Leaflet 1.9.4 + `--live-cdn` against live unpkg.com and Esri World_Imagery) passed 5/5 scenarios on 2026-12-15 covering subject+neighbours outlines, --all-candidates, null-geometry markers, area-mismatch banners, adversarial XSS neutralization, and 0 console/pageerror logs. HTML render() output is unchanged since 0.9.10. No fresh host check run yet for 0.9.12; last verified Claude Code host check was recorded on 2026-12-13 in map-hosts-0.9.10.json (claude_code verified; claude_apps and cowork remain not_run)."
-}
