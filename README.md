@@ -40,7 +40,7 @@ The editable installation provides `.venv/bin/regrid`. Activate `.venv` to use
 a token. Development dependencies resolve locally; `uv.lock` is not tracked.
 The SDK is not published to PyPI; prebuilt wheels are attached to
 [GitHub Releases](https://github.com/domfahey/regrid/releases) (for example,
-`pip install regrid_sdk-0.8.0-py3-none-any.whl`).
+`pip install regrid_sdk-0.9.0-py3-none-any.whl`).
 
 ### Optional authenticated setup
 
@@ -334,14 +334,14 @@ Invalid local arguments raise `ValueError` or `TypeError`. The client checks lim
 
 ## Verification status
 
-For Regrid Research 0.9.12 and SDK 0.8.0:
-- **Tests:** `make check` passed **2291 tests** with **99.37%** combined SDK/CLI line/branch coverage (`>= 95.00%` per module across all 21 `src/regrid` modules), `make e2e` passed **62**, `make browser-qa` passed **5/5** offline (SRI-verified vendored Leaflet `1.9.4`) and **5/5** with `--live-cdn` (live `unpkg.com` and Esri World_Imagery), `claude plugin validate --strict` passed with **0 warnings**, and the 27 eval fixtures/rubrics validated.
-- **CI:** passes on Python 3.11, 3.12, 3.13, and 3.14 (Ubuntu) and on Windows (full mocked non-e2e suite).
-- **Packaging:** `uv build` verifies a 33-file allowlisted sdist (`[tool.hatch.build.targets.sdist]` `only-include`, including all 5 bundled US field catalog JSON files) and wheel with 0 leaked local files; all 3 plugin archives rebuild deterministically.
-- **Live (authorized, `2026-12-15`, SDK `0.8.0`):** `make doctor` and `make live` passed end-to-end using `x-regrid-token` header authentication (`169` schema definitions, `0` type differences, geometry present, observed record delta `1`). A 4-request read-only Tileserver probe (0 parcel charges) re-confirmed `tilejson` (`mvt`) HTTP 200 (`1` template) while `tile` (`.mvt`, zoom 16) and `grid` (UTFGrid, zoom 16) still returned `HTTP 403` on `tiles.regrid.com` (unchanged since `2026-12-13`, confirming an ongoing account entitlement or tile-quota limit). Prior `2026-12-13` `make live-full` on SDK `0.6.1` ran `26` requests (observed delta `14`) with 22/24 active checks passing (all 5 schemas — `/schemas/address` returned `37` definitions — address, parcel, path, APN, owner, GET/POST point & area, query, ordered paging, verse `3231` entries, detailed usage, tilejson, HTTP 401 bad-token rejection, and final usage) while `tile`/`grid` failed with `HTTP 403` (Enterprise typeahead skipped); prior `2026-11-29` `0.6.0` run passed all 24 active checks (`26` requests) including `tile`/`grid` and live `paged_search_typed`.
+For Regrid Research 0.9.13 and SDK 0.9.0:
+- **Tests:** `make check` passed **2640 tests** with **99.41%** combined SDK/CLI line/branch coverage (`>= 95.00%` per module across all 22 `src/regrid` modules, `mypy --strict` on 36 files, expanded Ruff lint on 157 files), `make e2e` passed **64**, `make browser-qa` passed **5/5** offline (SRI-verified vendored Leaflet `1.9.4`) and **5/5** with `--live-cdn` (live `unpkg.com` and Esri World_Imagery), `claude plugin validate --strict` passed with **0 warnings**, and the 27 eval fixtures/rubrics validated (normal and `python -O`).
+- **CI:** passes on Python 3.11, 3.12, 3.13, and 3.14 (Ubuntu), Ubuntu Python 3.12 `browser-qa` (offline vendored Leaflet), and Windows (full mocked non-e2e suite).
+- **Packaging:** `uv build` and `scripts/verify_dist.py --smoke-install` verify a 34-file allowlisted sdist (`[tool.hatch.build.targets.sdist]` `only-include`, including all 5 bundled US field catalog JSON files), a 33-file wheel, and an isolated wheel CLI smoke install with 0 leaked local files; all 3 plugin archives rebuild deterministically.
+- **Live (zero-token & authorized, `2026-12-21`, SDK `0.9.0`):** zero-token `make schema-check` (0 parcel charges) passed all 5 public US `/schemas/*` endpoints with `0` missing, `0` extra, and `0` type differences (`parcel` 169, `zoning` 26, `building` 19, `address` 37, `enhanced_ownership` 60). Authorized `make doctor` and `make live` passed end-to-end using `x-regrid-token` header authentication (`169` schema definitions, `0` type differences, geometry present, observed record delta `1`). Earlier `2026-12-15` 4-request read-only Tileserver probe (0 parcel charges, SDK `0.8.0`) re-confirmed `tilejson` (`mvt`) HTTP 200 (`1` template) while `tile` (`.mvt`, zoom 16) and `grid` (UTFGrid, zoom 16) returned `HTTP 403` on `tiles.regrid.com` (unchanged since the `2026-12-13` `make live-full` run on SDK `0.6.1`, which passed 22/24 active checks across `26` requests; prior `2026-11-29` `0.6.0` run passed all 24 active checks including `tile`/`grid` and live `paged_search_typed`).
 - **Prior offline model evaluations (authorized, 2026-11-24, `live_calls: 0`, on `0.9.7`/`0.9.8`):** real Claude CLI (`2.1.331`) evaluations and targeted post-fix retests across Haiku, Sonnet, and Opus are recorded with unedited transcripts and independent rubric grades in [model-eval-0.9.7-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-report.json) and [model-eval-0.9.7-retest-report.json](plugins/regrid-research/evals/results/model-eval-0.9.7-retest-report.json). Post-fix retests passed `17/17` triggers (Haiku & Sonnet), `8/8` feature cases (`36/36` criteria, Sonnet), Opus `structured-handoff` discovery (`PASS`, `$0.2726`), and Sonnet/Opus `checkpoint-correction` discovery (`PASS`; Haiku still skips `SKILL.md` when `support/workflow.py` is staged).
-- **Map render & prior Claude Code host check (`2026-12-15` browser QA on `0.9.12`; `2026-12-13` Claude Code on `0.9.10`):** automated headless Chromium/Chrome QA (`make browser-qa`, offline + `--live-cdn`) verified Leaflet init, subject + neighbours outlines, `--all-candidates`, null-geometry markers, area-mismatch banners, adversarial XSS neutralization, SRI enforcement, and 0 console/pageerror logs on `2026-12-15`. Earlier Claude Code (`2.1.346`, `--plugin-dir ./plugins/regrid-research`) check on `0.9.10` verified native HTTP MCP `GET /usage` (1 request, 0 parcels) and `/regrid-research:address-map` end-to-end (1 lookup, 18 Esri tiles, 2 `unpkg.com` assets, 1 parcel outline, 7 info-panel fields, 0 console/page/network errors, 0 token leaks). HTML `render()` output is unchanged in `0.9.12`; see `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` and `map-hosts-0.9.12.json`.
-- **Not run for `0.8.0` / `0.9.12`:** fresh `make live-full` against `0.8.0` (`tile`/`grid` still returned `HTTP 403` on `2026-12-15`), fresh `0.9.12` Claude Code / Claude apps / Cowork host UI/map checks, fresh offline model evaluations against `0.9.12`, Enterprise typeahead, and Cowork acceptance.
+- **Map render & prior Claude Code host check (`2026-12-21` browser QA on `0.9.13`; `2026-12-13` Claude Code on `0.9.10`):** automated headless Chromium/Chrome QA (`make browser-qa`, offline + `--live-cdn`) verified Leaflet init, subject + neighbours outlines, `--all-candidates`, null-geometry markers, area-mismatch banners, adversarial XSS neutralization, SRI enforcement, and 0 console/pageerror logs on `2026-12-21`. Earlier Claude Code (`2.1.346`, `--plugin-dir ./plugins/regrid-research`) check on `0.9.10` verified native HTTP MCP `GET /usage` (1 request, 0 parcels) and `/regrid-research:address-map` end-to-end (1 lookup, 18 Esri tiles, 2 `unpkg.com` assets, 1 parcel outline, 7 info-panel fields, 0 console/page/network errors, 0 token leaks). HTML template and Leaflet rendering are unchanged since `0.9.10`; see `plugins/regrid-research/evals/results/map-hosts-0.9.10.json` and `map-hosts-0.9.13.json`.
+- **Not run for `0.9.0` / `0.9.13`:** fresh `make live-full` against `0.9.0` (`tile`/`grid` returned `HTTP 403` on `2026-12-13` and `2026-12-15`), fresh `0.9.13` Claude Code / Claude apps / Cowork host UI/map checks, fresh offline model evaluations against `0.9.13`, Enterprise typeahead, and Cowork acceptance.
 
 For earlier release verification history and retained reports (`composability-0.5.0-report.json`, `authoring-0.4.0-report.json`, `final-report.json`, `forward-report.json`), see [changelog.md](changelog.md) and [plugins/regrid-research/evals/README.md](plugins/regrid-research/evals/README.md#historical-verification).
 
@@ -369,9 +369,9 @@ Output contains only status and aggregate counts, not credentials, addresses, ow
 The [Regrid Research guide](plugins/regrid-research/README.md) covers separate
 Cowork and Claude Code packages built from one canonical research skill:
 
-- `dist/regrid-research-cowork-0.9.12.zip`: remote connector declaration and skills.
-- `dist/regrid-research-claude-code-0.9.12.zip`: native HTTP MCP connection and skills.
-- `dist/regrid-property-research-skill-0.9.12.zip`: standalone skill with references.
+- `dist/regrid-research-cowork-0.9.13.zip`: remote connector declaration and skills.
+- `dist/regrid-research-claude-code-0.9.13.zip`: native HTTP MCP connection and skills.
+- `dist/regrid-property-research-skill-0.9.13.zip`: standalone skill with references.
 
 Build with `.venv/bin/python scripts/build_claude_plugins.py`. For Cowork,
 configure `x-regrid-token` privately in the custom web connector's Request headers
@@ -386,11 +386,11 @@ records observed MCP schemas and a successful authenticated usage-only call.
 using synthetic saved responses. Neither proves Cowork import or account-specific
 header availability; those remain unverified. No credentials enter the packages.
 
-Regrid Research 0.6.0 to 0.9.12 add:
+Regrid Research 0.6.0 to 0.9.13 add:
 - **Maps:** an interactive satellite parcel map (`scripts/map.py`, also `regrid map`) and the `/regrid-research:address-map` command for the address → data → map flow. Neighbouring outlines are opt-in.
-- **Owner portfolios:** `/regrid-research:owner-portfolio` command (scoped `/parcels/query` `fields[owner][ilike]` count → budget approval → bounded paging → offline CSV export) and `.claude-plugin/icon.png` in plugin archives.
-- **Export:** CSV and GeoJSON (`map.py export`, also `regrid export`).
-- **Field catalogs:** `scripts/fields.py --schema ...`, with `references/fields.json` and addon catalogs `references/{zoning,building,address,enhanced_ownership}_fields.json`.
+- **Owner portfolios:** `/regrid-research:owner-portfolio` command (scoped `/parcels/query` `fields[owner][ilike]` count → budget approval → bounded paging → offline `map.py merge` & CSV export) and `.claude-plugin/icon.png` in plugin archives.
+- **Export & merge:** CSV and GeoJSON (`map.py export`, also `regrid export`) plus offline multi-page response merging (`map.py merge`, also `regrid merge`).
+- **Field catalogs:** `scripts/fields.py --schema ...` (with grounded `units` and local search `aliases`), backed by `references/fields.json` and addon catalogs `references/{zoning,building,address,enhanced_ownership}_fields.json`.
 - **County freshness:** pull dates via the CLI (`regrid freshness`).
 - **Guidance:** premium datasets, address suggestions, refresh by Regrid path, count before pulling, and paging.
 - **CLI path:** `references/cli.md` lets Claude Code run lookups through the `regrid` CLI under the same request budget.

@@ -8,7 +8,7 @@ billable or credentialed call.
 Ranked highest to lowest priority across verification gaps (`P0`–`P1`) and optional
 features/polish (`P2`–`P3`).
 
-## Open (Regrid Research 0.9.12 / SDK 0.8.0)
+## Open (Regrid Research 0.9.13 / SDK 0.9.0)
 
 *No open P0 items.*
 
@@ -19,10 +19,11 @@ features/polish (`P2`–`P3`).
    Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
    (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
    record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.12.json` (plain-browser QA passed
-   5/5 offline + 5/5 `--live-cdn` on `2026-12-15` via `make browser-qa`; last verified
+   `plugins/regrid-research/evals/results/map-hosts-0.9.13.json` (plain-browser QA passed
+   5/5 offline + 5/5 `--live-cdn` on `2026-12-21` via `make browser-qa`; last verified
    `claude_code` host check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`, with
-   HTML `render()` unchanged in `0.9.12`; `claude_apps` and `cowork` remain `not_run`).
+   HTML template and Leaflet rendering unchanged in `0.9.13`; `claude_apps` and `cowork`
+   remain `not_run`).
 2. [ ] **Confirm Tileserver entitlement / tile quota after `2026-12-13` and `2026-12-15` `HTTP 403` on `tile` and `grid`** *(account check; **authorization** before re-running `make live-full`)*:
    during both the `2026-12-13` `make live-full` run (SDK `0.6.1`) and the `2026-12-15`
    4-request Tileserver probe (SDK `0.8.0`, 0 parcel charges), `tilejson` returned HTTP 200
@@ -40,6 +41,17 @@ features/polish (`P2`–`P3`).
 *No open P3 items.*
 
 ## Recently completed
+
+- [x] **Released SDK `0.9.0` (`sdk-v0.9.0`) and Regrid Research `0.9.13` (`regrid-research-v0.9.13`)** (2026-12-21, PR #53–#54):
+  published wheel (33 files) + 34-file allowlisted sdist and 3 deterministic plugin/skill
+  ZIPs with zero-token `make schema-check` passing all 5 public US `/schemas/*` endpoints
+  (0 drift, 0 parcel charges), authorized `make doctor` and `make live` passing end-to-end
+  on `x-regrid-token` header auth (`169` schema definitions, `0` type differences, geometry
+  present, delta `1`), `make check` (`2640 passed`, `99.41%` coverage, `>= 95.00%` across
+  all 22 `src/regrid` modules, `mypy --strict`, expanded Ruff), `make e2e` (`64 passed`),
+  `make browser-qa` (`5/5` offline + `5/5` `--live-cdn`), `evals/run.py validate --suite
+  all` (`27` fixtures/rubrics, normal + `python -O`), `claude plugin validate --strict`
+  (`0` warnings), and `scripts/verify_dist.py --smoke-install` (`PASS`).
 
 - [x] **Released SDK `0.8.0` (`sdk-v0.8.0`) and Regrid Research `0.9.12` (`regrid-research-v0.9.12`)** (2026-12-15, PR #50–#52):
   published wheel + 33-file allowlisted sdist and 3 deterministic plugin/skill ZIPs with
