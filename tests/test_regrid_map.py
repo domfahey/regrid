@@ -1713,6 +1713,73 @@ def test_export_geojson_recursion_error_is_map_error(tmp_path, monkeypatch):
     assert not gj.exists()
 
 
+def _write_surrogate_response(path: Path) -> Path:
+    path.write_text(
+        '{"parcels": {"type": "FeatureCollection", "features": '
+        '[{"type": "Feature", "geometry": null, '
+        '"properties": {"path": "/us/nj/camden/haddonfield/1", '
+        '"headline": "\\ud800", "fields": {"owner": "Owner \\ud800"}}}]}}',
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_export_csv_lone_surrogate_is_map_error(tmp_path):
+    surrogate_path = _write_surrogate_response(tmp_path / "surrogate.json")
+    csv_out = tmp_path / "out.csv"
+    with pytest.raises(
+        MapError, match="^CSV output contains characters that cannot be encoded as UTF-8$"
+    ) as exc_info:
+        parcel_map.export(surrogate_path, csv_path=csv_out)
+    assert exc_info.value.__context__ is None
+    assert exc_info.value.__cause__ is None
+    assert not csv_out.exists()
+
+
+def test_export_geojson_lone_surrogate_is_map_error(tmp_path):
+    surrogate_path = _write_surrogate_response(tmp_path / "surrogate.json")
+    gj_out = tmp_path / "out.geojson"
+    with pytest.raises(
+        MapError, match="^GeoJSON output contains characters that cannot be encoded as UTF-8$"
+    ) as exc_info:
+        parcel_map.export(surrogate_path, geojson_path=gj_out)
+    assert exc_info.value.__context__ is None
+    assert exc_info.value.__cause__ is None
+    assert not gj_out.exists()
+
+
+def test_export_combined_lone_surrogate_writes_neither_file(tmp_path):
+    surrogate_path = _write_surrogate_response(tmp_path / "surrogate.json")
+    csv_out = tmp_path / "out.csv"
+    gj_out = tmp_path / "out.geojson"
+    with pytest.raises(MapError) as exc_info:
+        parcel_map.export(surrogate_path, csv_path=csv_out, geojson_path=gj_out)
+    assert exc_info.value.__context__ is None
+    assert not csv_out.exists()
+    assert not gj_out.exists()
+
+
+def test_export_main_lone_surrogate_writes_clean_stderr(tmp_path, capsys):
+    surrogate_path = _write_surrogate_response(tmp_path / "surrogate.json")
+    csv_out = tmp_path / "out.csv"
+    assert parcel_map.main(["export", str(surrogate_path), "--csv", str(csv_out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == "error: CSV output contains characters that cannot be encoded as UTF-8\n"
+    assert captured.out == ""
+    assert not csv_out.exists()
+
+
+def test_write_atomic_lone_surrogate_is_map_error(tmp_path):
+    out = tmp_path / "map.html"
+    with pytest.raises(
+        MapError, match="^Map output contains characters that cannot be encoded as UTF-8$"
+    ) as exc_info:
+        parcel_map._write_atomic(out, "bad\ud800", replace=False)
+    assert exc_info.value.__context__ is None
+    assert exc_info.value.__cause__ is None
+    assert not out.exists()
+
+
 def test_main_catches_recursion_error_and_writes_utf8_non_nan_summary(
     tmp_path, monkeypatch, capsys
 ):
