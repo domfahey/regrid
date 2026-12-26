@@ -684,3 +684,29 @@ def test_client_validate_query_rejects_max_limit_as_invalid_option(recording_cli
     with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
         client.validate_query({"geoid": {"eq": "48113"}}, max_limit=5)
     assert requests == []
+
+
+def test_validate_query_offline_bounds_offset_id():
+    assert validate_query_offline({"owner": {"eq": "a"}}, offset_id=(1 << 63) - 1) is None
+    for bad_offset in (1 << 63, 10**5000):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+            validate_query_offline({"owner": {"eq": "a"}}, offset_id=bad_offset)
+        assert excinfo.value.__context__ is None
+        assert excinfo.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("query", ({"owner": {"eq": "a"}},)),
+        ("point", (30, -90)),
+        ("area", (POINT,)),
+    ],
+)
+def test_endpoints_reject_oversized_offset_id_without_context(recording_client, method, args):
+    client, requests = recording_client
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+        getattr(client, method)(*args, offset_id=10**5000)
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+    assert requests == []
