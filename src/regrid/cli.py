@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import UTC, datetime
@@ -38,13 +39,24 @@ def _max_age_days(value: str) -> float:
         ) from None
 
 
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Non-finite JSON number")
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError("Nonstandard JSON number")
+
+
 def _object(value: str) -> dict[str, Any]:
     """Load an object without including possibly sensitive input in errors."""
     valid = True
     result: Any = None
     try:
         raw = Path(value[1:]).read_text(encoding="utf-8") if value.startswith("@") else value
-        result = json.loads(raw)
+        result = json.loads(raw, parse_float=_finite_float, parse_constant=_reject_json_constant)
     except (OSError, ValueError, UnicodeError, RecursionError):
         valid = False
     # Raise outside the except block: __context__ would retain the raw input.
@@ -58,7 +70,7 @@ def _object(value: str) -> dict[str, Any]:
 _MAX_JSON_DEPTH = 1_000
 
 
-def _dumps_indented(value: Any) -> str:
+def _dumps_indented(value: Any, *, ensure_ascii: bool = False) -> str:
     """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
     stack: list[tuple[Any, int]] = [(value, 0)] if isinstance(value, (dict, list, tuple)) else []
     while stack:
@@ -70,7 +82,27 @@ def _dumps_indented(value: Any) -> str:
         for item in children:
             if isinstance(item, (dict, list, tuple)):
                 stack.append((item, next_depth))
-    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+    text = json.dumps(value, indent=2, ensure_ascii=ensure_ascii, allow_nan=False)
+    valid_utf8 = True
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        valid_utf8 = False
+    # Raise outside the except block: __context__ would retain the serialized payload.
+    if not valid_utf8:
+        raise ValueError("Output contains characters that cannot be encoded as UTF-8")
+    return text
+
+
+def _print_json(value: Any) -> None:
+    """Print indented JSON to stdout, falling back to ASCII escapes on narrow codepages."""
+    text = _dumps_indented(value, ensure_ascii=False)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        text = _dumps_indented(value, ensure_ascii=True)
+    print(text)
 
 
 def _run_map(args: dict[str, Any]) -> None:
@@ -90,7 +122,7 @@ def _run_map(args: dict[str, Any]) -> None:
         replace=args["replace"],
         neighbours_path=Path(neighbours) if neighbours is not None else None,
     )
-    print(_dumps_indented(summary))
+    _print_json(summary)
 
 
 def _run_export(args: dict[str, Any]) -> None:
@@ -107,7 +139,7 @@ def _run_export(args: dict[str, Any]) -> None:
         all_fields=args["all_fields"],
         replace=args["replace"],
     )
-    print(_dumps_indented(summary))
+    _print_json(summary)
 
 
 def _run_merge(args: dict[str, Any]) -> None:
@@ -116,7 +148,7 @@ def _run_merge(args: dict[str, Any]) -> None:
         args["output"],
         replace=args["replace"],
     )
-    print(_dumps_indented(summary))
+    _print_json(summary)
 
 
 _VALIDATE_QUERY_RESERVED: frozenset[str] = frozenset(
@@ -137,15 +169,13 @@ def _run_validate_query(args: dict[str, Any]) -> None:
         allow_unknown_fields=args["allow_unknown_fields"],
         **options,
     )
-    print(
-        _dumps_indented(
-            {
-                "valid": True,
-                "country": args["country"],
-                "paging": args["paging"],
-                "validate_fields": args["validate_fields"],
-            }
-        )
+    _print_json(
+        {
+            "valid": True,
+            "country": args["country"],
+            "paging": args["paging"],
+            "validate_fields": args["validate_fields"],
+        }
     )
 
 
@@ -171,7 +201,7 @@ def _run_fields(args: dict[str, Any]) -> None:
         result: dict[str, Any] = parcel_fields.explain(catalog, args["names"])
     else:
         result = {"matches": parcel_fields.search(catalog, args["term"])}
-    print(_dumps_indented(result))
+    _print_json(result)
 
 
 def _client(args: dict[str, Any]) -> RegridClient:
@@ -312,14 +342,12 @@ def _address_map(
         replace=replace,
         neighbours_path=neighbours_file,
     )
-    print(
-        _dumps_indented(
-            {
-                "response": str(response_path),
-                **({"neighbours_response": str(neighbours_file)} if neighbours_file else {}),
-                **summary,
-            }
-        )
+    _print_json(
+        {
+            "response": str(response_path),
+            **({"neighbours_response": str(neighbours_file)} if neighbours_file else {}),
+            **summary,
+        }
     )
 
 
@@ -450,7 +478,7 @@ def _freshness(args: dict[str, Any], sent: list[int]) -> None:
                 "County not found in cached verse response; use --refresh to refetch"
             ) from exc
         raise
-    print(_dumps_indented({**dates, "verse_retrieved_at": retrieved_at, "cache": state}))
+    _print_json({**dates, "verse_retrieved_at": retrieved_at, "cache": state})
 
 
 def _run_freshness(args: dict[str, Any]) -> int:
@@ -840,7 +868,7 @@ def main(argv: list[str] | None = None) -> int:
         if output_path is not None:
             parcel_map.write_atomic_bytes(output_path, result, replace=replace)
         else:
-            print(_dumps_indented(result))
+            _print_json(result)
     except (RegridError, ValueError, TypeError, OSError, RecursionError) as exc:
         # SDK messages are sanitized; local messages may contain supplied option names/paths.
         generic = "Invalid input or output file"
@@ -853,11 +881,9 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(exc, (RegridError, PagingError)) and progress.get("pages"):
             partial = partial_paged_result(progress, on_note=_cli_paging_note)
             try:
-                text = _dumps_indented(partial)
+                _print_json(partial)
             except (ValueError, RecursionError):
-                text = None
-            if text is not None:
-                print(text)
+                pass
         print(f"regrid: {message}", file=sys.stderr)
         print(f"regrid: requests made: {count}", file=sys.stderr)
         return 1

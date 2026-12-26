@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 
 import httpx
 import pytest
@@ -216,3 +218,155 @@ def test_cli_indented_output_caps_nesting_depth_before_quadratic_indent(monkeypa
     assert cli.main(POINT) == 1
     _assert_clean_failure(capsys, 1, DEEP)
     assert len(seen) == 1
+
+
+HAWAIIAN_ADDRESS = "123 Hawai\u02bbi Kai Dr, K\u0101ne\u02bbohe"
+
+
+def _install_cp1252_stdout(monkeypatch):
+    buf = io.BytesIO()
+    stream = io.TextIOWrapper(buf, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stream)
+    return buf, stream
+
+
+def test_lone_surrogate_partial_recovery_fails_cleanly(monkeypatch, capsys):
+    page1 = (
+        b'{"parcels":{"type":"FeatureCollection","features":'
+        b'[{"type":"Feature","id":1,"properties":{"address":"bad \\ud800"}}]}}'
+    )
+    calls = 0
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(200, content=page1)
+        return httpx.Response(500, json={"message": "boom"})
+
+    seen = _install(monkeypatch, handle)
+    code = cli.main([*POINT, "--max-records", "2", "--options", '{"limit":1}'])
+    assert code == 1
+    assert len(seen) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "Traceback" not in err and "secret" not in err
+    assert "\ud800" not in err and "\\ud800" not in err
+    lines = err.splitlines()
+    assert lines.count("regrid: Regrid returned HTTP 500") == 1
+    assert lines.count("regrid: requests made: 2") == 1
+    assert sum("requests made" in line for line in lines) == 1
+
+
+def test_lone_surrogate_plain_stdout_fails_cleanly(monkeypatch, capsys):
+    body = (
+        b'{"parcels":{"type":"FeatureCollection","features":'
+        b'[{"type":"Feature","id":1,"properties":{"address":"bad \\ud800"}}]}}'
+    )
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, content=body))
+    assert cli.main(POINT) == 1
+    _assert_clean_failure(capsys, 1, BAD_INPUT)
+    assert len(seen) == 1
+    with pytest.raises(ValueError) as info:
+        cli._dumps_indented({"address": "bad \ud800"})
+    assert info.value.__context__ is None
+
+
+def test_cp1252_stdout_online_point_preserves_unicode(monkeypatch, capsys):
+    seen = _install(
+        monkeypatch,
+        lambda r: httpx.Response(
+            200,
+            json={
+                "parcels": {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {"type": "Feature", "id": 1, "properties": {"address": HAWAIIAN_ADDRESS}}
+                    ],
+                }
+            },
+        ),
+    )
+    buf, stream = _install_cp1252_stdout(monkeypatch)
+    code = cli.main(POINT)
+    stream.flush()
+    err = capsys.readouterr().err
+    assert code == 0
+    assert len(seen) == 1
+    data = json.loads(buf.getvalue().decode("cp1252"))
+    assert data["parcels"]["features"][0]["properties"]["address"] == HAWAIIAN_ADDRESS
+    assert err.splitlines() == ["regrid: requests made: 1"]
+
+
+def test_cp1252_stdout_partial_recovery_preserves_unicode(monkeypatch, capsys):
+    calls = 0
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "id": 1,
+                                "properties": {"address": HAWAIIAN_ADDRESS},
+                            }
+                        ],
+                    }
+                },
+            )
+        return httpx.Response(500, json={"message": "boom"})
+
+    seen = _install(monkeypatch, handle)
+    buf, stream = _install_cp1252_stdout(monkeypatch)
+    code = cli.main([*POINT, "--max-records", "2", "--options", '{"limit":1}'])
+    stream.flush()
+    err = capsys.readouterr().err
+    assert code == 1
+    assert len(seen) == 2
+    data = json.loads(buf.getvalue().decode("cp1252"))
+    assert data["parcels"]["features"][0]["properties"]["address"] == HAWAIIAN_ADDRESS
+    assert data["complete"] is False
+    lines = err.splitlines()
+    assert lines.count("regrid: Regrid returned HTTP 500") == 1
+    assert lines.count("regrid: requests made: 2") == 1
+
+
+def test_cp1252_stdout_offline_fields_preserves_unicode(monkeypatch, capsys):
+    buf, stream = _install_cp1252_stdout(monkeypatch)
+    code = cli.main(["fields", "explain", "ll_uuid", HAWAIIAN_ADDRESS])
+    stream.flush()
+    err = capsys.readouterr().err
+    assert code == 0
+    assert err == ""
+    data = json.loads(buf.getvalue().decode("cp1252"))
+    assert [entry["name"] for entry in data["found"]] == ["ll_uuid"]
+    assert data["unknown"] == [HAWAIIAN_ADDRESS]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"grids": [NaN]}',
+        '{"grids": [Infinity]}',
+        '{"grids": [-Infinity]}',
+        '{"grids": [1e400]}',
+    ],
+)
+@pytest.mark.parametrize("as_file", [False, True], ids=["inline", "file"])
+def test_nonfinite_json_metadata_makes_no_request(monkeypatch, capsys, tmp_path, raw, as_file):
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
+    if as_file:
+        path = tmp_path / "metadata.json"
+        path.write_text(raw, encoding="utf-8")
+        arg = f"@{path}"
+    else:
+        arg = raw
+    assert cli.main(["grid", "10", "1", "2", "--metadata", arg]) == 1
+    _assert_clean_failure(capsys, 0, BAD_INPUT)
+    assert seen == []
