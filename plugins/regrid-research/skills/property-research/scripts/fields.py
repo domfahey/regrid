@@ -1,4 +1,4 @@
-"""Offline US parcel and addon field catalog: explain and search field definitions.
+"""Offline US parcel and addon field catalog: explain, search, and validate query filters.
 
 Uses only the standard library, makes no network requests, and never reads credentials.
 Accepts compact skill catalogs (references/fields.json, references/*_fields.json)
@@ -9,12 +9,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 _MAX_JSON_DEPTH = 1_000
+_FIELD_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+_OPERATOR_RE = re.compile(r"[a-z_]+", re.ASCII)
+
+_TEXT: frozenset[str] = frozenset({"eq", "ne", "isnull", "in", "nin", "ilike"})
+_ORDERED: frozenset[str] = frozenset(
+    {"eq", "ne", "isnull", "in", "nin", "between", "gt", "gte", "lt", "lte", "order"}
+)
+_BOOLEAN: frozenset[str] = frozenset({"eq", "ne", "isnull"})
+_NUMERIC: frozenset[str] = frozenset(
+    {"serial primary key", "integer", "bigint", "double precision", "numeric"}
+)
 
 SCHEMAS: tuple[str, ...] = ("parcel", "zoning", "building", "address", "enhanced_ownership")
 SCHEMA_CHOICES: tuple[str, ...] = (*SCHEMAS, "all")
@@ -165,9 +178,185 @@ def search(catalog: list[dict[str, Any]], term: str) -> list[dict[str, Any]]:
     return sorted(hits, key=lambda entry: (str(entry["name"]), str(entry.get("schema") or "")))
 
 
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Non-finite JSON number")
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError("Nonstandard JSON number")
+
+
+def _load_json_object(value: str) -> dict[str, Any]:
+    """Load a JSON object string or @file without echoing raw input or retaining context."""
+    valid = True
+    result: Any = None
+    try:
+        raw = Path(value[1:]).read_text(encoding="utf-8") if value.startswith("@") else value
+        result = json.loads(raw, parse_float=_finite_float, parse_constant=_reject_json_constant)
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        valid = False
+    # Raise outside the except block: __context__ would retain the raw input.
+    if not valid:
+        raise ValueError("Expected valid JSON or @file containing JSON")
+    if not isinstance(result, dict):
+        raise ValueError("JSON input must be an object")
+    return result
+
+
+def validate_filter_structure(fields: Any) -> dict[str, dict[str, Any]]:
+    """Validate /parcels/query filter structure, ASCII names, depth, finiteness, and UTF-8."""
+    if not isinstance(fields, Mapping) or not (1 <= len(fields) <= 4):
+        raise ValueError("Invalid Regrid request parameters")
+    normalized: dict[str, dict[str, Any]] = {}
+    for name, operators in fields.items():
+        if not isinstance(name, str) or _FIELD_NAME_RE.fullmatch(name) is None:
+            raise ValueError("Invalid Regrid request parameters")
+        if not isinstance(operators, Mapping) or not operators:
+            raise ValueError("Invalid Regrid request parameters")
+        op_map: dict[str, Any] = {}
+        for operator, operand in operators.items():
+            if not isinstance(operator, str) or _OPERATOR_RE.fullmatch(operator) is None:
+                raise ValueError("Invalid Regrid request parameters")
+            op_map[operator] = operand
+        normalized[name] = op_map
+    valid = True
+    try:
+        _check_json_depth(normalized)
+        json.dumps(normalized, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
+        valid = False
+    # Raise outside the except block: __context__ must not retain raw input.
+    if not valid:
+        raise ValueError("Invalid Regrid request parameters")
+    return normalized
+
+
+def _catalog_index(
+    catalog: Mapping[str, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
+) -> Mapping[str, Mapping[str, Any]]:
+    if isinstance(catalog, Mapping):
+        return catalog
+    if isinstance(catalog, Sequence) and not isinstance(catalog, (str, bytes, bytearray)):
+        index: dict[str, Mapping[str, Any]] = {}
+        for entry in catalog:
+            if not isinstance(entry, Mapping):
+                raise ValueError("Unrecognized field catalog format")
+            name = entry.get("name")
+            if not isinstance(name, str) or not name:
+                raise ValueError("Each field catalog entry needs a non-empty string name")
+            if name in index:
+                raise ValueError("Duplicate field name in catalog")
+            index[name] = entry
+        return index
+    raise ValueError("Unrecognized field catalog format")
+
+
+def validate_catalog_filters(
+    fields: Mapping[str, Mapping[str, Any]],
+    *,
+    catalog: Mapping[str, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
+    country: str = "us",
+    allow_unknown: bool = False,
+    paging: bool = False,
+) -> None:
+    """Validate US parcel query filters against a field catalog without echoing filter values."""
+    if type(allow_unknown) is not bool or type(paging) is not bool:
+        raise ValueError("Catalog validation flags must be booleans")
+    if country != "us":
+        raise ValueError("The field catalog currently covers US queries only")
+    by_name = _catalog_index(catalog)
+    for name, filters in fields.items():
+        field = by_name.get(name)
+        if field is not None and not isinstance(field, Mapping):
+            raise ValueError("Unrecognized field catalog format")
+        queryable = field.get("queryable") if field is not None else None
+        if field is None or queryable is not True:
+            if allow_unknown and (field is None or queryable is None):
+                continue
+            raise ValueError("Field is not queryable in the local catalog")
+        datatype = field.get("datatype")
+        if not isinstance(datatype, str) or not datatype.strip():
+            raise ValueError("Catalog field is missing a valid datatype")
+        boolean_like = name in {"usps_vacancy", "rdi"}
+        numeric = datatype in _NUMERIC
+        ordered = numeric or datatype in {"date", "timestamp with time zone"}
+        operators = (
+            _BOOLEAN if boolean_like or datatype == "boolean" else (_ORDERED if ordered else _TEXT)
+        )
+        # Regrid's text table omits these, but its zoning example explicitly supports them.
+        if name == "zoning":
+            operators = operators | {"between", "order"}
+        for operator, value in filters.items():
+            if operator not in operators:
+                raise ValueError("Operator is not supported for this catalog field")
+            if operator == "isnull":
+                valid = type(value) is bool
+            elif operator == "order":
+                valid = isinstance(value, str) and value in {"ASC", "DESC"} and not paging
+            else:
+                values = value if operator in {"in", "nin", "between"} else [value]
+                valid = isinstance(values, (list, tuple)) and bool(values)
+                if operator == "between":
+                    valid = valid and len(values) == 2
+                if valid:
+                    for item in values:
+                        if numeric:
+                            valid = type(item) is int or (
+                                type(item) is float and math.isfinite(item)
+                            )
+                        elif datatype == "boolean":
+                            valid = type(item) is bool
+                        else:
+                            valid = isinstance(item, str)
+                        if not valid:
+                            break
+            if not valid:
+                raise ValueError("Invalid value or pagination combination for catalog operator")
+
+
+def validate_query_filters(
+    fields: Any,
+    *,
+    catalog: Mapping[str, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
+    allow_unknown: bool = False,
+    paging: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """Validate US /parcels/query filters structurally, against the catalog, and for paging."""
+    if type(paging) is not bool:
+        raise ValueError("paging must be a boolean")
+    if type(allow_unknown) is not bool:
+        raise ValueError("Catalog validation flags must be booleans")
+    normalized = validate_filter_structure(fields)
+    validate_catalog_filters(
+        normalized,
+        catalog=catalog,
+        country="us",
+        allow_unknown=allow_unknown,
+        paging=False,
+    )
+    if paging:
+        paging_ok = True
+        try:
+            validate_catalog_filters(
+                normalized,
+                catalog=catalog,
+                country="us",
+                allow_unknown=allow_unknown,
+                paging=True,
+            )
+        except ValueError:
+            paging_ok = False
+        if not paging_ok or any("order" in operators for operators in normalized.values()):
+            raise ValueError("Query filters are incompatible with offset_id paging")
+    return normalized
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Explain or search Regrid US parcel and addon fields offline."
+        description="Explain, search, or validate Regrid US parcel and addon fields offline."
     )
     parser.add_argument(
         "--schema",
@@ -201,10 +390,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         "search", parents=[common], help="Find fields by name, description, category or alias"
     )
     search_parser.add_argument("term")
+    validate_parser = commands.add_parser(
+        "validate-query",
+        parents=[common],
+        help="Validate US /parcels/query filters against the parcel field catalog",
+    )
+    validate_parser.add_argument(
+        "--fields",
+        required=True,
+        help='JSON object or @file: {"field":{"operator":"value"}}',
+    )
+    validate_parser.add_argument(
+        "--allow-unknown-fields",
+        action="store_true",
+        help="Allow fields absent from the catalog or with null queryability",
+    )
+    validate_parser.add_argument(
+        "--paging",
+        action="store_true",
+        help="Also check offset_id paging compatibility (rejects order filters)",
+    )
     args = parser.parse_args(argv)
     try:
         if args.catalog is not None and args.schema is not None:
             raise ValueError("Cannot combine --catalog with --schema")
+        if args.command == "validate-query" and args.schema is not None and args.schema != "parcel":
+            raise ValueError("Query validation applies to the US parcel schema only")
         if args.catalog is not None:
             if args.catalog == "":
                 raise ValueError("Catalog path cannot be empty")
@@ -218,8 +429,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         _check_json_depth(catalog)
         if args.command == "explain":
             result: dict[str, Any] = explain(catalog, args.names)
-        else:
+        elif args.command == "search":
             result = {"matches": search(catalog, args.term)}
+        else:
+            raw_fields = _load_json_object(args.fields)
+            validate_query_filters(
+                raw_fields,
+                catalog=catalog,
+                allow_unknown=args.allow_unknown_fields,
+                paging=args.paging,
+            )
+            result = {
+                "valid": True,
+                "country": "us",
+                "paging": args.paging,
+                "validate_fields": True,
+            }
         text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
         text.encode("utf-8")
     except (ValueError, RecursionError) as exc:

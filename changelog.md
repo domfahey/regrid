@@ -8,7 +8,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Added
 
-- **Proposal 022 (`docs/proposals/022-stdlib-offline-query-validation.md`)**: documented maintainer options (Option A recommended: stdlib filter/catalog validator in `regrid.offline.fields` shared with `regrid.query_catalog` for Cowork/standalone-skill parity; Option B: also duplicate basic query options; Option C: defer) for offline `fields.py validate-query`.
+- **Stdlib offline query-filter validation (`regrid.offline.fields`, synced `scripts/fields.py`, `Proposal 022` Option A)**: added `validate_filter_structure()`, `validate_catalog_filters()`, `validate_query_filters()`, and the `fields.py validate-query` subcommand (`--fields JSON|@FILE`, `--allow-unknown-fields`, `--paging`, `--catalog FILE`, rejecting non-parcel `--schema`) so Cowork and standalone-skill installs can validate US `/parcels/query` filters offline without third-party dependencies, matching `regrid validate-query` 4-key stdout JSON and sanitized zero-value-echo error invariants; refactored `regrid.query_catalog.validate_catalog_filters()` to delegate to `regrid.offline.fields.validate_catalog_filters()` via a precomputed read-only `PARCEL_FIELDS` index so SDK, CLI, and skill share one canonical rule table.
+- **Proposal 022 (`docs/proposals/022-stdlib-offline-query-validation.md`)**: documented maintainer options and recorded acceptance/implementation of Option A for offline `fields.py validate-query`.
 
 ### Fixed
 

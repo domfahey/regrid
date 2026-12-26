@@ -122,15 +122,14 @@ Never call `/report` (a POST that files a data issue), `/client_token/typeahead`
 **Field filter (`/parcels/query`).** Send 1-4 filters as `fields[<field>][<op>]`, e.g.
 `fields[owner][ilike]=smith` or `fields[geoid][eq]=48113`. Find queryable fields offline first:
 `python3 "<skill>/scripts/fields.py" search TEXT` / `explain FIELD` (reports `queryable`,
-`standardized`, `preferred_alternatives`, `units`, and `aliases` where populated). Full operator
-and operand validation comes from offline `regrid validate-query` (`--validate-fields`) or
-`regrid query --validate-fields`, which check the SDK catalog:
-text fields take `eq`, `ne`, `isnull`, `in`, `nin`, `ilike`; numeric and date fields
-take `eq`, `ne`, `isnull`, `in`, `nin`, `between` (two values, e.g. `[2000,2999]`),
-`gt`, `gte`, `lt`, `lte`, `order` (`ASC` or `DESC`, not with paging);
-boolean fields only `eq`, `ne`, `isnull`.
-The boolean-like text fields `usps_vacancy` and `rdi` also take only `eq`, `ne`, `isnull`.
-Exception: `zoning` additionally allows `between` and `order`.
+`standardized`, `preferred_alternatives`, `units`, and `aliases` where populated). Validate
+filters offline before sending a request (zero requests, stdlib-only):
+`python3 "<skill>/scripts/fields.py" validate-query --fields '{"geoid":{"eq":"48113"}}'`
+(add `--paging` when paging with `offset_id`, or `--allow-unknown-fields` for absent or
+null-queryable fields; `regrid validate-query` also checks query options and GeoJSON when the
+CLI is available). Operator summary: text uses `eq/ne/isnull/in/nin/ilike`, numeric/date uses
+`eq/ne/isnull/in/nin/between/gt/gte/lt/lte/order` (no `order` with paging), boolean plus
+`usps_vacancy`/`rdi` use `eq/ne/isnull`, and `zoning` adds `between`/`order`.
 Scope with `path` or `geojson`, and run a `return_count` first.
 
 **Area (`/parcels/area`).** `geojson` is a Polygon, MultiPolygon, Point, MultiPoint,

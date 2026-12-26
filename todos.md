@@ -35,14 +35,22 @@ features/polish (`P2`–`P3`).
 
 1. [ ] **County-level parcel attribute coverage helper (`Proposal 021`)** *(**decision**)*:
    choose Option A (bounded single-state/county live fetcher after verifying Regrid's current external coverage URL), Option B (offline-only CSV parser `regrid coverage FILE --path /us/<st>/<county> --field FIELD` over a user-downloaded Regrid coverage CSV), or Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) in [docs/proposals/021-county-coverage-helper.md](docs/proposals/021-county-coverage-helper.md).
-2. [ ] **Stdlib offline query-filter validation in `regrid.offline.fields` (`Proposal 022`)** *(**decision**)*:
-   choose Option A (recommended — add stdlib `fields.py validate-query` filter + US catalog validator shared with `regrid.query_catalog` via `make sync` for Cowork/standalone-skill parity), Option B (also duplicate basic `/parcels/query` option checks in `fields.py`), or Option C (defer — keep `validate-query` SDK-CLI-only) in [docs/proposals/022-stdlib-offline-query-validation.md](docs/proposals/022-stdlib-offline-query-validation.md).
 
 ### P3 — Optional directory polish
 
 *No open P3 items.*
 
 ## Recently completed
+
+- [x] **Stdlib offline US query-filter validation (`Proposal 022` Phase B, Option A)** (2026-12-26):
+  implemented stdlib-only `validate_filter_structure()`, `validate_catalog_filters()`,
+  `validate_query_filters()`, and `fields.py validate-query` (`--fields JSON|@FILE`,
+  `--allow-unknown-fields`, `--paging`, `--catalog FILE`, rejecting non-parcel `--schema`) in
+  `src/regrid/offline/fields.py` (synced to `plugins/regrid-research/skills/property-research/scripts/fields.py`),
+  refactored `src/regrid/query_catalog.py` to delegate via a precomputed read-only `PARCEL_FIELDS`
+  index (one canonical rule table under ADR 0005), updated `references/mcp-tools.md`, `SKILL.md`,
+  `references/cli.md`, ADR 0005, `architecture.md`, and `README.md`, and added unit, parity, and
+  extracted-archive `python -I` regression tests.
 
 - [x] **Released SDK `0.9.0` (`sdk-v0.9.0`) and Regrid Research `0.9.13` (`regrid-research-v0.9.13`)** (2026-12-21, PR #53–#54):
   published wheel (33 files) + 34-file allowlisted sdist and 3 deterministic plugin/skill

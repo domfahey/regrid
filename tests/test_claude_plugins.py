@@ -411,8 +411,11 @@ def test_cli_paging_schema_usage_and_export_guidance():
         assert re.search(rf'"{flag}"\s*:\s*false\b', cli)
     assert "/usage/detailed" in tools and "never per-token" in tools
     assert "fields.py" in tools and "one request each" in tools
+    assert 'fields.py" validate-query' in tools
+    assert 'fields.py" validate-query' in cli
     assert 'map.py" export' in (refs / "map.md").read_text(encoding="utf-8")
     skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert "validate-query --fields" in skill
     assert 'map.py" export' in skill and "return_count" in (refs / "batch.md").read_text(
         encoding="utf-8"
     )

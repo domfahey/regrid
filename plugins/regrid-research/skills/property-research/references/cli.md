@@ -107,7 +107,7 @@ Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `que
 - `query --allow-unknown-fields` only has an effect together with `--validate-fields`; it
   lets through fields absent from the catalog or with unknown (`null`) queryability (fields it marks non-queryable still fail).
 - `validate-query --fields JSON|@FILE [--options JSON|@FILE] [--validate-fields] [--allow-unknown-fields] [--paging] [--country us|ca]`:
-  offline check of `query` filters and options (same option keys as `query`, no request); `--paging` also checks `offset_id` paging compatibility (rejecting `order` filters).
+  offline check of `query` filters and options (same option keys as `query`, no request); `--paging` also checks `offset_id` paging compatibility (rejecting `order` filters). Without the CLI, `python3 "<skill>/scripts/fields.py" validate-query --fields JSON|@FILE [--allow-unknown-fields] [--paging]` validates US parcel filters offline.
 - Raw `regrid verse [--options '{"return_geometry":true}']` is one request returning the full
   payload. County pull dates go through `regrid freshness` (cached, dates only); use raw
   `verse` only when the user explicitly asks for the full payload.

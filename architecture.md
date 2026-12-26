@@ -16,12 +16,12 @@ but not extended, and the Global and Batch APIs are intentionally absent.
 | `config.py` | Client settings, HTTPS base URLs, limits, tile coordinates, and token storage |
 | `catalog.py`, `data/*_fields.json` | Versioned, immutable US parcel (`parcel_fields.json`, with grounded `units` and local-search `aliases`) and addon (`zoning`, `building`, `address`, `enhanced_ownership`) field definitions and evidence-backed metadata |
 | `parcel_fields.py` | Generated opt-in strict parcel attributes, preserving JSON representations |
-| `query_catalog.py` | Optional US query field/operator validation before transport |
+| `query_catalog.py` | Optional US query field/operator validation before transport (delegates to `regrid.offline.fields.validate_catalog_filters()` using a precomputed read-only `PARCEL_FIELDS` index) |
 | `models.py` | Response envelopes, discriminated GeoJSON models, usage, metadata, and serialization |
 | `typed.py` | `TypedRegridClient`, which validates raw responses into endpoint-specific models and mirrors read-only client config/count properties |
 | `paging.py` | Explicit opt-in bounded cursor pagination (`paged_search`, `paged_search_typed`, `partial_paged_result`, `PagingError`) |
 | `cli.py` | Argument parsing, JSON or `@file` input, command dispatch, and output formatting |
-| `offline/` (`map.py`, `fields.py`, `freshness.py`) | Standard-library-only offline helpers for satellite map rendering/export/multi-page response merging, field catalog lookup, and cached `/verse` freshness; source of the skill's bundled scripts |
+| `offline/` (`map.py`, `fields.py`, `freshness.py`) | Standard-library-only offline helpers for satellite map rendering/export/multi-page response merging, field catalog lookup and US query-filter validation (`validate-query`), and cached `/verse` freshness; source of the skill's bundled scripts |
 | `doctor.py` | Local `.env` and `REGRID_TOKEN` configuration check without contacting the API |
 | `schema_check.py` | Zero-token live drift check comparing all five public US `/schemas/*` endpoints against bundled catalogs (`make schema-check`) |
 | `live.py`, `live_full.py` | Opt-in, bounded live-service smoke tests (`make live`, `make live-full`) reporting status and aggregate counts only |
