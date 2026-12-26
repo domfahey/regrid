@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import io
 import json
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -303,6 +305,7 @@ def test_smoke_install_wheel_succeeds_with_expected_command(
             stderr="",
         )
 
+    monkeypatch.setenv("REGRID_TOKEN", "rg_fake_env_token_1234")
     monkeypatch.setattr(subprocess, "run", fake_run)
     verify_dist.smoke_install_wheel(wheel, uv_executable="custom-uv")
     assert recorded["cmd"] == [
@@ -311,7 +314,7 @@ def test_smoke_install_wheel_succeeds_with_expected_command(
         "--isolated",
         "--no-project",
         "--with",
-        str(wheel),
+        str(wheel.resolve()),
         "regrid",
         "fields",
         "--schema",
@@ -319,7 +322,14 @@ def test_smoke_install_wheel_succeeds_with_expected_command(
         "explain",
         "ll_uuid",
     ]
-    assert recorded["kwargs"] == {"capture_output": True, "text": True, "check": False}
+    kwargs = recorded["kwargs"]
+    assert kwargs["capture_output"] is True
+    assert kwargs["text"] is True
+    assert kwargs["encoding"] == "utf-8"
+    assert kwargs["check"] is False
+    assert kwargs["timeout"] == verify_dist.SMOKE_INSTALL_TIMEOUT_SECONDS
+    assert isinstance(kwargs["env"], dict)
+    assert "REGRID_TOKEN" not in kwargs["env"]
 
 
 def test_smoke_install_wheel_rejects_nonzero_exit_without_leaking_output(
@@ -578,22 +588,22 @@ def test_verify_wheel_rejects_symlink_entry(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "bad_dist_info",
+    ("bad_dist_info", "expected_error"),
     [
-        ".dist-info",
-        "other_pkg-0.8.0.dist-info",
-        "regrid_sdk-0.9.0.dist-info",
+        (".dist-info", "Forbidden path in wheel"),
+        ("other_pkg-0.8.0.dist-info", "Unexpected path in wheel"),
+        ("regrid_sdk-0.9.0.dist-info", "Unexpected path in wheel"),
     ],
 )
 def test_verify_wheel_rejects_bare_or_mismatched_dist_info(
-    tmp_path: Path, bad_dist_info: str
+    tmp_path: Path, bad_dist_info: str, expected_error: str
 ) -> None:
     members: dict[str, bytes] = dict.fromkeys(verify_dist.REQUIRED_WHEEL_FILES, b"ok\n")
     members[f"{bad_dist_info}/METADATA"] = b"Metadata-Version: 2.3\n"
     members[f"{bad_dist_info}/WHEEL"] = b"Wheel-Version: 1.0\n"
     members[f"{bad_dist_info}/RECORD"] = b""
     wheel = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", members)
-    with pytest.raises(ValueError, match="Unexpected path in wheel"):
+    with pytest.raises(ValueError, match=expected_error):
         verify_dist.verify_wheel(wheel)
 
 
@@ -604,3 +614,277 @@ def test_verify_wheel_requires_dist_info_metadata_files(tmp_path: Path, missing_
     wheel = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", members)
     with pytest.raises(ValueError, match=f"regrid_sdk-0\\.8\\.0\\.dist-info/{missing_meta}"):
         verify_dist.verify_wheel(wheel)
+
+
+@pytest.mark.parametrize(
+    "forbidden_name",
+    [
+        ".env.local",
+        ".ENV",
+        "dev.pem",
+        "dev.key",
+        "secrets_dev.json",
+        "credentials.json",
+        ".DS_Store",
+        ".hidden",
+        "._metadata",
+        "notes.swp",
+        "notes.swo",
+        ".gitignore",
+    ],
+)
+def test_verify_sdist_rejects_hardened_forbidden_filenames(
+    tmp_path: Path, forbidden_name: str
+) -> None:
+    _write_pyproject(tmp_path)
+    members = _valid_sdist_members()
+    members[f"src/regrid/{forbidden_name}"] = b"leaked\n"
+    sdist = _make_sdist(tmp_path / "regrid_sdk-0.8.0.tar.gz", members)
+    with pytest.raises(ValueError, match="Forbidden path in sdist"):
+        verify_dist.verify_sdist(sdist, tmp_path)
+
+
+def test_verify_sdist_allows_top_level_gitignore_and_rejects_uppercase_top_level_dir(
+    tmp_path: Path,
+) -> None:
+    _write_pyproject(tmp_path)
+    members = _valid_sdist_members()
+    sdist = _make_sdist(tmp_path / "regrid_sdk-0.8.0.tar.gz", members)
+    verified = verify_dist.verify_sdist(sdist, tmp_path)
+    assert ".gitignore" in verified
+
+    upper_members = _valid_sdist_members()
+    upper_members["TESTS/leak.py"] = b"x = 1\n"
+    bad_sdist = _make_sdist(tmp_path / "upper.tar.gz", upper_members)
+    with pytest.raises(ValueError, match="Forbidden path in sdist"):
+        verify_dist.verify_sdist(bad_sdist, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "forbidden_name",
+    [
+        ".env.local",
+        ".ENV",
+        "dev.pem",
+        "dev.key",
+        "secrets_dev.json",
+        "credentials.json",
+        ".DS_Store",
+        ".hidden",
+        "._metadata",
+        "notes.swp",
+        "notes.swo",
+    ],
+)
+def test_verify_wheel_rejects_hardened_forbidden_filenames(
+    tmp_path: Path, forbidden_name: str
+) -> None:
+    members = _valid_wheel_members()
+    members[f"regrid/{forbidden_name}"] = b"leaked\n"
+    wheel = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", members)
+    with pytest.raises(ValueError, match="Forbidden path in wheel"):
+        verify_dist.verify_wheel(wheel)
+
+
+@pytest.mark.parametrize(
+    ("secret_bytes", "secret_fragment"),
+    [
+        (b"TOKEN = 'rg_1234567890'\n", "rg_1234567890"),
+        (
+            b"-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----\n",
+            "BEGIN PRIVATE KEY",
+        ),
+        (
+            b"-----BEGIN RSA PRIVATE KEY-----\nabc123\n-----END RSA PRIVATE KEY-----\n",
+            "BEGIN RSA PRIVATE KEY",
+        ),
+    ],
+)
+def test_verify_sdist_and_wheel_reject_embedded_credentials_without_echo(
+    tmp_path: Path, secret_bytes: bytes, secret_fragment: str
+) -> None:
+    _write_pyproject(tmp_path)
+    sdist_members = _valid_sdist_members()
+    sdist_members["src/regrid/__init__.py"] = secret_bytes
+    sdist = _make_sdist(tmp_path / "regrid_sdk-0.8.0.tar.gz", sdist_members)
+    with pytest.raises(
+        ValueError, match=r"Possible credential in sdist member: src/regrid/__init__\.py"
+    ) as sdist_exc:
+        verify_dist.verify_sdist(sdist, tmp_path)
+    assert secret_fragment not in str(sdist_exc.value)
+
+    wheel_members = _valid_wheel_members()
+    wheel_members["regrid/__init__.py"] = secret_bytes
+    wheel = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", wheel_members)
+    with pytest.raises(
+        ValueError, match=r"Possible credential in wheel member: regrid/__init__\.py"
+    ) as wheel_exc:
+        verify_dist.verify_wheel(wheel)
+    assert secret_fragment not in str(wheel_exc.value)
+
+
+@pytest.mark.parametrize(
+    "unix_type",
+    [
+        stat.S_IFIFO,
+        stat.S_IFCHR,
+        stat.S_IFBLK,
+        stat.S_IFSOCK,
+        stat.S_IFDIR,
+    ],
+)
+def test_verify_wheel_rejects_non_regular_file_unix_modes(tmp_path: Path, unix_type: int) -> None:
+    wheel_path = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in _valid_wheel_members().items():
+            archive.writestr(name, data)
+        special = zipfile.ZipInfo("regrid/special_entry")
+        special.create_system = 3
+        special.external_attr = (unix_type | 0o644) << 16
+        archive.writestr(special, b"")
+    with pytest.raises(ValueError, match="Non-regular entry not allowed in wheel"):
+        verify_dist.verify_wheel(wheel_path)
+
+
+@pytest.mark.parametrize("unix_type", [stat.S_IFREG, stat.S_IFIFO])
+def test_verify_wheel_rejects_non_directory_mode_on_directory_entry(
+    tmp_path: Path, unix_type: int
+) -> None:
+    wheel_path = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in _valid_wheel_members().items():
+            archive.writestr(name, data)
+        bad_dir = zipfile.ZipInfo("regrid/sub/")
+        bad_dir.create_system = 3
+        bad_dir.external_attr = (unix_type | 0o755) << 16
+        archive.writestr(bad_dir, b"")
+    with pytest.raises(ValueError, match="Non-directory Unix mode not allowed for wheel directory"):
+        verify_dist.verify_wheel(wheel_path)
+
+
+def test_verify_wheel_accepts_unset_and_regular_unix_modes(tmp_path: Path) -> None:
+    wheel_path = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
+    members = _valid_wheel_members()
+    with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        dir_unset = zipfile.ZipInfo("regrid/")
+        dir_unset.external_attr = 0
+        archive.writestr(dir_unset, b"")
+        dir_unix = zipfile.ZipInfo("regrid/offline/")
+        dir_unix.create_system = 3
+        dir_unix.external_attr = (stat.S_IFDIR | 0o755) << 16
+        archive.writestr(dir_unix, b"")
+        for idx, (name, data) in enumerate(members.items()):
+            info = zipfile.ZipInfo(name)
+            if idx % 2 == 0:
+                info.external_attr = 0
+            else:
+                info.create_system = 3
+                info.external_attr = (stat.S_IFREG | 0o644) << 16
+            archive.writestr(info, data)
+    assert verify_dist.verify_wheel(wheel_path) == sorted(members)
+
+
+def test_verify_sdist_rejects_corrupt_gzip_trailer_and_truncated_stream(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_pyproject(tmp_path)
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    sdist_path = dist_dir / "regrid_sdk-0.8.0.tar.gz"
+    _make_sdist(sdist_path, _valid_sdist_members())
+    _make_wheel(dist_dir / "regrid_sdk-0.8.0-py3-none-any.whl", _valid_wheel_members())
+    valid_bytes = sdist_path.read_bytes()
+
+    # Flip a byte in the gzip CRC-32 trailer (last 8 bytes are CRC32 + ISIZE).
+    bad_crc = bytearray(valid_bytes)
+    bad_crc[-5] ^= 0xFF
+    sdist_path.write_bytes(bytes(bad_crc))
+    with pytest.raises(ValueError, match="Invalid sdist archive") as crc_exc:
+        verify_dist.verify_sdist(sdist_path, tmp_path)
+    assert isinstance(crc_exc.value.__cause__, gzip.BadGzipFile)
+    assert verify_dist.main(["--dist-dir", str(dist_dir), "--project-root", str(tmp_path)]) == 1
+    assert "Invalid sdist archive" in capsys.readouterr().err
+
+    # Truncate the gzip trailer to trigger EOFError.
+    sdist_path.write_bytes(valid_bytes[:-4])
+    with pytest.raises(ValueError, match="Invalid sdist archive") as eof_exc:
+        verify_dist.verify_sdist(sdist_path, tmp_path)
+    assert isinstance(eof_exc.value.__cause__, EOFError)
+    assert verify_dist.main(["--dist-dir", str(dist_dir), "--project-root", str(tmp_path)]) == 1
+    assert "Invalid sdist archive" in capsys.readouterr().err
+
+
+def test_verify_wheel_converts_zlib_error_to_value_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_pyproject(tmp_path)
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    _make_sdist(dist_dir / "regrid_sdk-0.8.0.tar.gz", _valid_sdist_members())
+    wheel_path = dist_dir / "regrid_sdk-0.8.0-py3-none-any.whl"
+    members = _valid_wheel_members()
+    members["regrid/payload.py"] = b"value = '" + (b"abcdef0123456789" * 64) + b"'\n"
+    _make_wheel(wheel_path, members)
+
+    with zipfile.ZipFile(wheel_path, "r") as archive:
+        info = archive.getinfo("regrid/payload.py")
+        data_offset = info.header_offset + 30 + len(info.filename.encode("utf-8")) + len(info.extra)
+        compress_size = info.compress_size
+    assert compress_size >= 8
+
+    corrupt = bytearray(wheel_path.read_bytes())
+    corrupt[data_offset : data_offset + compress_size] = b"\xff" * compress_size
+    wheel_path.write_bytes(bytes(corrupt))
+
+    with pytest.raises(ValueError, match="Invalid wheel archive") as exc_info:
+        verify_dist.verify_wheel(wheel_path)
+    assert isinstance(exc_info.value.__cause__, zlib.error)
+    assert verify_dist.main(["--dist-dir", str(dist_dir), "--project-root", str(tmp_path)]) == 1
+    assert "Invalid wheel archive" in capsys.readouterr().err
+
+
+def test_smoke_install_wheel_resolves_dash_prefixed_relative_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dash_dir = tmp_path / "-dist"
+    dash_dir.mkdir()
+    wheel = dash_dir / "regrid_sdk-0.8.0-py3-none-any.whl"
+    recorded: dict[str, Any] = {}
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        recorded["cmd"] = cmd
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0,
+            stdout=json.dumps(_smoke_payload()),
+            stderr="",
+        )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    rel_wheel = Path("-dist") / wheel.name
+    verify_dist.smoke_install_wheel(rel_wheel)
+    with_arg = recorded["cmd"][recorded["cmd"].index("--with") + 1]
+    assert with_arg == str(wheel.resolve())
+    assert not with_arg.startswith("-")
+
+
+def test_smoke_install_wheel_timeout_without_context_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(
+            cmd=cmd,
+            timeout=kwargs["timeout"],
+            output="rg_secret_partial_stdout",
+            stderr="rg_secret_partial_stderr",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(ValueError, match="timed out") as exc_info:
+        verify_dist.smoke_install_wheel(wheel, timeout=5)
+    assert "rg_secret_" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None

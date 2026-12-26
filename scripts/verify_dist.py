@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
+import os
 import re
 import stat
 import subprocess
@@ -11,6 +13,7 @@ import sys
 import tarfile
 import tomllib
 import zipfile
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -21,6 +24,9 @@ ADDON_SCHEMAS: frozenset[str] = frozenset({"zoning", "building", "address", "enh
 STANDARD_SDIST_FILES: frozenset[str] = frozenset({".gitignore", "PKG-INFO"})
 FORBIDDEN_TOP_LEVEL_DIRS: frozenset[str] = frozenset({"tests", "plans", "plugins", "dist", ".git"})
 FORBIDDEN_ANYWHERE_PARTS: frozenset[str] = frozenset({".env", ".git", "__pycache__"})
+TOKEN_PATTERN = re.compile(rb"(?<![A-Za-z0-9_])rg_[A-Za-z0-9_-]{8,}")
+PRIVATE_KEY_PATTERN = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
+SMOKE_INSTALL_TIMEOUT_SECONDS = 120
 
 REQUIRED_SDIST_FILES: tuple[str, ...] = (
     "src/regrid/py.typed",
@@ -118,11 +124,28 @@ def _load_pyproject_metadata(project_root: Path) -> tuple[str, str, tuple[str, .
 
 def _is_forbidden_path(relative: str) -> bool:
     parts = relative.split("/")
-    if parts[0] in FORBIDDEN_TOP_LEVEL_DIRS:
+    if parts[0].lower() in FORBIDDEN_TOP_LEVEL_DIRS:
         return True
-    if any(part in FORBIDDEN_ANYWHERE_PARTS for part in parts):
-        return True
-    return relative.endswith((".pyc", ".pyo"))
+    for part in parts:
+        low = part.lower()
+        if low in FORBIDDEN_ANYWHERE_PARTS:
+            return True
+        if low.startswith(".env.") and low != ".env.sample":
+            return True
+        if low in {".ds_store", ".appledouble"} or low.startswith("._"):
+            return True
+        if low.endswith((".pyc", ".pyo", ".pem", ".key", ".swp", ".swo")):
+            return True
+        if low.startswith(("credentials", "secrets")) and low.endswith(".json"):
+            return True
+        if low.startswith(".") and relative != ".gitignore":
+            return True
+    return False
+
+
+def _check_member_bytes(data: bytes, *, archive_kind: str, member_name: str) -> None:
+    if TOKEN_PATTERN.search(data) or PRIVATE_KEY_PATTERN.search(data):
+        raise ValueError(f"Possible credential in {archive_kind} member: {member_name}")
 
 
 def _is_allowed_sdist_path(
@@ -144,6 +167,12 @@ def _is_allowed_sdist_dir(relative: str, only_include: tuple[str, ...], project_
     return any(entry.startswith(f"{relative}/") for entry in only_include)
 
 
+def _verify_gzip_stream(sdist_path: Path) -> None:
+    with gzip.open(sdist_path, "rb") as stream:
+        while stream.read(65536):
+            pass
+
+
 def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
     """Verify sdist archive root, allowlist compliance, forbidden paths, and required files."""
     dist_name, version, only_include = _load_pyproject_metadata(project_root)
@@ -153,6 +182,7 @@ def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
     members: list[str] = []
     seen: set[str] = set()
     try:
+        _verify_gzip_stream(sdist_path)
         with tarfile.open(sdist_path, "r:gz") as archive:
             for member in archive.getmembers():
                 if member.issym() or member.islnk():
@@ -189,9 +219,16 @@ def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
                     )
                 if stripped in seen:
                     raise ValueError(f"Duplicate member in sdist: {stripped}")
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    raise ValueError(f"Unable to read sdist member: {stripped}")
+                with extracted:
+                    _check_member_bytes(
+                        extracted.read(), archive_kind="sdist", member_name=stripped
+                    )
                 seen.add(stripped)
                 members.append(stripped)
-    except tarfile.TarError as exc:
+    except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error) as exc:
         raise ValueError(f"Invalid sdist archive {sdist_path.name}: {exc}") from exc
 
     missing = [required for required in REQUIRED_SDIST_FILES if required not in seen]
@@ -239,9 +276,15 @@ def verify_wheel(
             allowed_roots = {"regrid", expected_dist_info}
             for info in archive.infolist():
                 name = info.filename
-                if stat.S_ISLNK(info.external_attr >> 16):
+                unix_mode = info.external_attr >> 16
+                file_type = stat.S_IFMT(unix_mode)
+                if file_type == stat.S_IFLNK:
                     raise ValueError(f"Symlink entry not allowed in wheel: {name}")
                 if info.is_dir():
+                    if file_type not in (0, stat.S_IFDIR):
+                        raise ValueError(
+                            f"Non-directory Unix mode not allowed for wheel directory: {name}"
+                        )
                     rel_dir = name.removesuffix("/")
                     _validate_relative_path(rel_dir, label="wheel directory")
                     if _is_forbidden_path(rel_dir):
@@ -251,6 +294,8 @@ def verify_wheel(
                         raise ValueError(f"Unexpected path in wheel: {rel_dir}")
                     continue
 
+                if file_type not in (0, stat.S_IFREG):
+                    raise ValueError(f"Non-regular entry not allowed in wheel: {name}")
                 _validate_relative_path(name, label="wheel member")
                 if _is_forbidden_path(name):
                     raise ValueError(f"Forbidden path in wheel: {name}")
@@ -259,9 +304,10 @@ def verify_wheel(
                     raise ValueError(f"Unexpected path in wheel: {name}")
                 if name in seen:
                     raise ValueError(f"Duplicate member in wheel: {name}")
+                _check_member_bytes(archive.read(info), archive_kind="wheel", member_name=name)
                 seen.add(name)
                 members.append(name)
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
         raise ValueError(f"Invalid wheel archive {wheel_path.name}: {exc}") from exc
 
     required_files = (
@@ -275,27 +321,45 @@ def verify_wheel(
     return sorted(members)
 
 
-def smoke_install_wheel(wheel_path: Path, *, uv_executable: str = "uv") -> None:
+def smoke_install_wheel(
+    wheel_path: Path,
+    *,
+    uv_executable: str = "uv",
+    timeout: float = SMOKE_INSTALL_TIMEOUT_SECONDS,
+) -> None:
     """Install the built wheel in an isolated uv environment and run an offline CLI check."""
-    completed = subprocess.run(
-        [
-            uv_executable,
-            "run",
-            "--isolated",
-            "--no-project",
-            "--with",
-            str(wheel_path),
-            "regrid",
-            "fields",
-            "--schema",
-            "all",
-            "explain",
-            "ll_uuid",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    resolved_wheel = str(wheel_path.resolve())
+    child_env = {k: v for k, v in os.environ.items() if k != "REGRID_TOKEN"}
+    timed_out = False
+    completed: subprocess.CompletedProcess[str] | None = None
+    try:
+        completed = subprocess.run(
+            [
+                uv_executable,
+                "run",
+                "--isolated",
+                "--no-project",
+                "--with",
+                resolved_wheel,
+                "regrid",
+                "fields",
+                "--schema",
+                "all",
+                "explain",
+                "ll_uuid",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            env=child_env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    # Raise outside the except block so __cause__/__context__ cannot retain partial output.
+    if timed_out or completed is None:
+        raise ValueError("Isolated wheel smoke install timed out")
     if completed.returncode != 0:
         raise ValueError(f"Isolated wheel smoke install failed (exit code {completed.returncode})")
 
