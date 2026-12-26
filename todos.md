@@ -35,6 +35,8 @@ features/polish (`P2`–`P3`).
 
 1. [ ] **County-level parcel attribute coverage helper (`Proposal 021`)** *(**decision**)*:
    choose Option A (bounded single-state/county live fetcher after verifying Regrid's current external coverage URL), Option B (offline-only CSV parser `regrid coverage FILE --path /us/<st>/<county> --field FIELD` over a user-downloaded Regrid coverage CSV), or Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) in [docs/proposals/021-county-coverage-helper.md](docs/proposals/021-county-coverage-helper.md).
+2. [ ] **Stdlib offline query-filter validation in `regrid.offline.fields` (`Proposal 022`)** *(**decision**)*:
+   choose Option A (recommended — add stdlib `fields.py validate-query` filter + US catalog validator shared with `regrid.query_catalog` via `make sync` for Cowork/standalone-skill parity), Option B (also duplicate basic `/parcels/query` option checks in `fields.py`), or Option C (defer — keep `validate-query` SDK-CLI-only) in [docs/proposals/022-stdlib-offline-query-validation.md](docs/proposals/022-stdlib-offline-query-validation.md).
 
 ### P3 — Optional directory polish
 

@@ -6,6 +6,17 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Added
+
+- **Proposal 022 (`docs/proposals/022-stdlib-offline-query-validation.md`)**: documented maintainer options (Option A recommended: stdlib filter/catalog validator in `regrid.offline.fields` shared with `regrid.query_catalog` for Cowork/standalone-skill parity; Option B: also duplicate basic query options; Option C: defer) for offline `fields.py validate-query`.
+
+### Fixed
+
+- **Distribution verification hardening (`scripts/verify_dist.py`)**: expanded `_is_forbidden_path()` to reject case-insensitive `.env*`, `*.pem`, `*.key`, `secrets*.json`, `credentials*.json`, `.DS_Store`, and hidden dotfiles (preserving top-level `.gitignore`), added `rg_` token and PEM private-key byte scans across sdist and wheel members, rejected non-regular Unix file modes in wheels (`S_IFIFO`/`S_IFCHR`/`S_IFBLK`/`S_IFSOCK`/`S_IFDIR`), drained sdist gzip streams to EOF to verify CRC-32/ISIZE trailers and catch `EOFError`/`zlib.error`, and hardened `smoke_install_wheel()` (`wheel_path.resolve()`, explicit UTF-8, stripping `REGRID_TOKEN` from child `env`, and a 120s timeout without context leakage).
+- **CLI JSON stdout encoding & finite JSON parsing (`src/regrid/cli.py`)**: validated UTF-8 inside `_dumps_indented()` (raising outside `except` so `__context__` never retains payloads), routed all CLI JSON stdout (including `--max-records` partial recovery) through `_print_json()` with ASCII-escape fallback on narrow codepages such as Windows `cp1252`, and rejected non-finite JSON numbers (`NaN`, `Infinity`, `-Infinity`, `1e400`) inside `_object()`.
+- **Offline map export UTF-8 error wrapping (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: wrapped `UnicodeEncodeError` in `export()` (CSV and GeoJSON), `_write_atomic()`, and `_encode_merged_json()` as fixed-invariant `MapError` with `__context__ is None`.
+- **Bounded `offset_id` request validation (`src/regrid/requests.py`)**: capped `Offset` (`offset_id`) at signed 64-bit PostgreSQL `bigint` max (`MAX_OFFSET_ID = (1 << 63) - 1`) so oversized integers such as `10**5000` fail deterministically in `safe_validate` and `validate_query_offline` instead of crashing inside `httpx.QueryParams`.
+
 ## [SDK 0.9.0][sdk-v0.9.0] and [Regrid Research 0.9.13][regrid-research-v0.9.13] - 2026-12-21
 
 Minor SDK/CLI release adding offline multi-page response merging (`regrid merge`, `regrid.offline.map.merge_responses`), stateless offline query validation (`regrid validate-query`, `regrid.endpoints.validate_query_offline`), zero-token 5-catalog public schema-drift checking (`regrid.schema_check`, `make schema-check`), grounded parcel catalog `units` (26 fields) and local-search `aliases` (48 fields), 9 additive typed addon response fields, `mypy --strict`, expanded Ruff lint checks, CI distribution/smoke-install verification (`scripts/verify_dist.py`), and a dedicated Ubuntu `browser-qa` CI job (PR #53–#54), paired with Regrid Research `0.9.13` syncing `scripts/map.py merge`, `scripts/fields.py` alias lookup, iterative `workflow.py` cloning (~3.6× faster batch loops), `/regrid-research:owner-portfolio` Step 1/4 fixes, and documentation/reference alignment. Verified at release:
