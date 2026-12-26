@@ -950,7 +950,7 @@ def test_validate_query_cli_rejects_invalid_inputs_without_value_echo(
     assert "secret" not in captured.err
 
 
-def test_validate_query_cli_rejects_missing_or_deep_fields_files(tmp_path, capsys):
+def test_validate_query_cli_rejects_missing_or_deep_fields_files(tmp_path, monkeypatch, capsys):
     missing = tmp_path / "missing-secret-path.json"
     assert fields.main(["validate-query", "--fields", f"@{missing}"]) == 1
     captured = capsys.readouterr()
@@ -972,7 +972,7 @@ def test_validate_query_cli_rejects_missing_or_deep_fields_files(tmp_path, capsy
     assert fields.main(["validate-query", "--fields", f"@{bad_utf8}"]) == 1
     assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
 
-    # Depth 999 passes json.loads but triggers _check_json_depth inside validate_filter_structure.
+    # Depth 999 hits json.loads RecursionError on Python 3.11 and _check_json_depth on 3.12+.
     depth_999 = tmp_path / "depth_999.json"
     depth_999.write_text(
         '{"future":{"eq":' + "[" * 999 + "]" * 999 + "}}",
@@ -981,7 +981,12 @@ def test_validate_query_cli_rejects_missing_or_deep_fields_files(tmp_path, capsy
     assert (
         fields.main(["validate-query", "--fields", f"@{depth_999}", "--allow-unknown-fields"]) == 1
     )
-    assert capsys.readouterr().err == "fields: Invalid Regrid request parameters\n"
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err in {
+        "fields: Expected valid JSON or @file containing JSON\n",
+        "fields: Invalid Regrid request parameters\n",
+    }
 
     deep_file = tmp_path / "deep.json"
     deep_file.write_text(
@@ -990,6 +995,16 @@ def test_validate_query_cli_rejects_missing_or_deep_fields_files(tmp_path, capsy
     )
     assert fields.main(["validate-query", "--fields", f"@{deep_file}"]) == 1
     assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
+
+    # Deterministically exercise _check_json_depth via CLI validate-query on all Python versions.
+    deep_obj: list[object] = []
+    for _ in range(1_050):
+        deep_obj = [deep_obj]
+    monkeypatch.setattr(fields, "_load_json_object", lambda _raw: {"future": {"eq": deep_obj}})
+    assert fields.main(["validate-query", "--fields", "{}", "--allow-unknown-fields"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "fields: Invalid Regrid request parameters\n"
 
 
 def test_validate_filter_structure_direct_edge_cases_and_no_context():
