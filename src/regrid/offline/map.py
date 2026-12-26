@@ -717,8 +717,21 @@ def _temp_file(directory: Path) -> tuple[int, Path]:
             continue
 
 
+def _encode_utf8(text: str, *, encoding: str, label: str) -> bytes:
+    try:
+        return text.encode(encoding)
+    except UnicodeEncodeError:
+        pass
+    # Raise outside the except block so __context__ cannot retain the raw output text.
+    raise MapError(f"{label} contains characters that cannot be encoded as UTF-8")
+
+
 def _write_atomic(path: Path, content: str, *, replace: bool) -> None:
-    _write_atomic_bytes(path, content.encode("utf-8"), replace=replace)
+    _write_atomic_bytes(
+        path,
+        _encode_utf8(content, encoding="utf-8", label="Map output"),
+        replace=replace,
+    )
 
 
 def write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
@@ -1007,7 +1020,7 @@ def export(
         for feature in features:
             fields = _fields(feature)
             writer.writerow(_csv_cell(_feature_column(feature, name, fields)) for name in columns)
-        csv_data = buffer.getvalue().encode("utf-8-sig")
+        csv_data = _encode_utf8(buffer.getvalue(), encoding="utf-8-sig", label="CSV output")
     if geojson_path is not None:
         geojson_features: list[dict[str, Any]] = []
         for feature in features:
@@ -1030,7 +1043,7 @@ def export(
             ) from error
         except RecursionError as error:
             raise MapError(_TOO_DEEP_ERROR) from error
-        geojson_data = (text + "\n").encode("utf-8")
+        geojson_data = _encode_utf8(text + "\n", encoding="utf-8", label="GeoJSON output")
     if csv_path is not None and csv_data is not None:
         _write_atomic_bytes(Path(csv_path), csv_data, replace=replace)
     if geojson_path is not None and geojson_data is not None:
@@ -1167,17 +1180,13 @@ def _merge_other_keys(
 def _encode_merged_json(document: dict[str, Any]) -> bytes:
     try:
         text = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False)
-        return (text + "\n").encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise MapError(
-            "Merged response contains characters that cannot be encoded as UTF-8"
-        ) from error
     except ValueError as error:
         raise MapError(
             "Merged response contains a value that is not JSON (NaN or Infinity)"
         ) from error
     except RecursionError as error:
         raise MapError(_TOO_DEEP_ERROR) from error
+    return _encode_utf8(text + "\n", encoding="utf-8", label="Merged response")
 
 
 def merge_responses(

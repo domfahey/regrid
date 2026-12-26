@@ -11,6 +11,7 @@ from .client import RegridClient
 from .config import validate_limit
 from .endpoints import QueryPagingError, _area_request, _point_request
 from .models import ParcelResponse
+from .requests import MAX_OFFSET_ID
 from .typed import TypedRegridClient, _validate
 
 _SUPPORTED_OPERATIONS = frozenset({"point", "area", "query"})
@@ -495,7 +496,7 @@ def _paged_search(
             _emit_note(on_note, "paging stopped: record budget reached")
             break
         last = _cursor(page[-1])
-        if last is None:
+        if last is None or last > MAX_OFFSET_ID:
             _emit_note(on_note, "paging stopped: no cursor in response")
             break
         cursor = last

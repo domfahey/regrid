@@ -81,6 +81,32 @@ def test_limits_are_strict_and_bounded(client, value, accepted):
         assert calls == []
 
 
+@pytest.mark.parametrize(
+    "value,accepted",
+    [
+        (0, True),
+        ((1 << 63) - 1, True),
+        (-1, False),
+        (1 << 63, False),
+        pytest.param(10**5000, False, id="10**5000"),
+        (True, False),
+        ("0", False),
+        (1.0, False),
+    ],
+)
+def test_offset_ids_are_strict_and_bounded(client, value, accepted):
+    sdk, calls = client
+    if accepted:
+        assert sdk.point(30, -90, offset_id=value) == {"ok": True}
+        assert len(calls) == 1
+        assert calls[0].url.params["offset_id"] == str(value)
+    else:
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as exc_info:
+            sdk.point(30, -90, offset_id=value)
+        assert exc_info.value.__context__ is None
+        assert calls == []
+
+
 @pytest.mark.parametrize("value", [1, "true", [], {}])
 def test_flags_do_not_coerce(value):
     with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):

@@ -1302,3 +1302,47 @@ def test_paged_search_trims_overrun_siblings_with_top_level_ll_uuid() -> None:
     assert [f["id"] for f in out["parcels"]["features"]] == [1, 2, 3]
     assert [f["id"] for f in out["buildings"]["features"]] == ["b1", "b2", "b3", "straddle"]
     assert "paging stopped: page exceeded requested limit" in notes
+
+
+@pytest.mark.parametrize("oversized_id", [1 << 63, str(1 << 63)])
+def test_paged_search_stops_cleanly_when_next_cursor_exceeds_max_offset_id(
+    oversized_id: int | str,
+) -> None:
+    page1 = _body([1, oversized_id])
+    notes: list[str] = []
+    with _client_for_bodies([page1]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+        assert client.request_count == 1
+    assert out["pages"] == 1 and out["complete"] is False
+    assert [f["id"] for f in out["parcels"]["features"]] == [1, oversized_id]
+    assert notes == [
+        "up to 2 requests for 4 records",
+        "paging stopped: no cursor in response",
+    ]
+
+
+def test_paged_search_still_detects_non_ascending_order_with_oversized_id() -> None:
+    page1 = _body([1 << 63, 10])
+    notes: list[str] = []
+    with _client_for_bodies([page1]) as client:
+        out = paged_search(
+            client,
+            "point",
+            max_records=4,
+            limit=2,
+            args={"lat": 30.0, "lon": -90.0},
+            on_note=notes.append,
+        )
+        assert client.request_count == 1
+    assert out["pages"] == 1 and out["complete"] is False
+    assert notes == [
+        "up to 2 requests for 4 records",
+        "paging stopped: results not in cursor order",
+    ]

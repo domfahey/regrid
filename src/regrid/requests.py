@@ -44,7 +44,8 @@ Latitude = Annotated[Number, Field(ge=-90, le=90)]
 Longitude = Annotated[Number, Field(ge=-180, le=180)]
 Limit = Annotated[int, Field(strict=True, ge=1, le=1000)]
 Radius = Annotated[int, Field(strict=True, ge=0, le=32000)]
-Offset = Annotated[int, Field(strict=True, ge=0)]
+MAX_OFFSET_ID = (1 << 63) - 1  # signed 64-bit PostgreSQL bigint max (9_223_372_036_854_775_807)
+Offset = Annotated[int, Field(strict=True, ge=0, le=MAX_OFFSET_ID)]
 FieldName = Annotated[str, StringConstraints(strict=True, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 Operator = Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z_]+$")]
 
