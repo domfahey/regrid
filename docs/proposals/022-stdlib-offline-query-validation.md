@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | **Proposal ID** | 022 |
-| **Status** | Proposed — awaiting maintainer decision |
-| **Maintainer Decision Required** | Select Option A (stdlib filter + catalog validation in `fields.py` with `query_catalog.py` delegation), Option B (also duplicate query-option validation in `fields.py`), or Option C (defer — keep `validate-query` SDK-CLI-only) |
+| **Status** | Accepted & Implemented — Option A with defaults (`2026-12-26`) |
+| **Maintainer Decision** | Option A selected (`2026-12-26`): stdlib filter + catalog validation in `src/regrid/offline/fields.py` with `src/regrid/query_catalog.py` delegation and Open Questions #1–#4 defaults accepted |
 | **Scope** | Offline US `/parcels/query` filter validation in stdlib `src/regrid/offline/fields.py` (synced to the skill via `make sync`) for Cowork and standalone-skill parity with `regrid validate-query` |
 
 ---
@@ -13,8 +13,8 @@
 
 | Decision Gate | Options / Recommendation | Maintainer Choice |
 |---|---|---|
-| **1. Stdlib Query Validation Scope** | **Option A *(Recommended)***: Add `validate-query` subcommand to `src/regrid/offline/fields.py` (stdlib-only: full filter structural + US catalog validation + `--paging` + `--allow-unknown-fields`, accepting `--fields JSON\|@FILE` and optional `--catalog FILE`, rejecting non-parcel `--schema`); have `src/regrid/query_catalog.py` delegate directly to `regrid.offline.fields.validate_catalog_filters()` so SDK and skill share one canonical rule table (ADR 0005); sync via `make sync`; keep full HTTP option/GeoJSON/CA validation in Pydantic `regrid validate-query`.<br>**Option B**: Option A plus duplicate basic `/parcels/query` option validation (`path`, `limit`, `return_count`, `return_geometry`, `return_parcels`, `offset_id` including `MAX_OFFSET_ID = (1 << 63) - 1`) in stdlib `fields.py`.<br>**Option C**: Defer — keep `validate-query` SDK-CLI-only and continue maintaining the prose operator matrix in `references/mcp-tools.md`.<br>**Recommendation**: **Option A** — closes the Cowork/standalone-skill gap with one canonical rule table and zero Pydantic option-validation drift. | `[ ] Option A`<br>`[ ] Option B`<br>`[ ] Option C` |
-| **2. CLI, Defaults & Docs Details *(Option A/B)*** | Confirm Open Questions #1–#4 below (whether `regrid fields` stays `explain\|search`-only, whether `fields.py validate-query` enables catalog validation by default, stdout JSON key parity, and prose retention in `references/mcp-tools.md`). | `[ ] Accept defaults`<br>`[ ] Specify overrides` |
+| **1. Stdlib Query Validation Scope** | **Option A *(Recommended)***: Add `validate-query` subcommand to `src/regrid/offline/fields.py` (stdlib-only: full filter structural + US catalog validation + `--paging` + `--allow-unknown-fields`, accepting `--fields JSON\|@FILE` and optional `--catalog FILE`, rejecting non-parcel `--schema`); have `src/regrid/query_catalog.py` delegate directly to `regrid.offline.fields.validate_catalog_filters()` so SDK and skill share one canonical rule table (ADR 0005); sync via `make sync`; keep full HTTP option/GeoJSON/CA validation in Pydantic `regrid validate-query`.<br>**Option B**: Option A plus duplicate basic `/parcels/query` option validation (`path`, `limit`, `return_count`, `return_geometry`, `return_parcels`, `offset_id` including `MAX_OFFSET_ID = (1 << 63) - 1`) in stdlib `fields.py`.<br>**Option C**: Defer — keep `validate-query` SDK-CLI-only and continue maintaining the prose operator matrix in `references/mcp-tools.md`.<br>**Recommendation**: **Option A** — closes the Cowork/standalone-skill gap with one canonical rule table and zero Pydantic option-validation drift. | `[x] Option A`<br>`[ ] Option B`<br>`[ ] Option C` |
+| **2. CLI, Defaults & Docs Details *(Option A/B)*** | Confirm Open Questions #1–#4 below (whether `regrid fields` stays `explain\|search`-only, whether `fields.py validate-query` enables catalog validation by default, stdout JSON key parity, and prose retention in `references/mcp-tools.md`). | `[x] Accept defaults`<br>`[ ] Specify overrides` |
 
 ---
 
@@ -27,7 +27,7 @@
 
 ### B. Why Filter Validation Is Uniquely Suited for Stdlib Parity
 - **MCP schemas cannot express filter rules**: In `plugins/regrid-research/skills/property-research/references/endpoints.json:510-636`, all 16 US `/parcels/query` query options (`limit`, `radius`, `offset_id`, `path`, `geojson`, `return_*`) already have explicit OpenAPI parameter definitions, whereas field filters appear only as the wildcard pattern `fields[:field_name][:operator]` (`endpoints.json:515, 635`).
-- **`src/regrid/query_catalog.py` is already stdlib-only at runtime**: The entire module (`src/regrid/query_catalog.py:1-66`) uses zero Pydantic; its only non-stdlib dependency is importing `PARCEL_FIELDS` from `src/regrid/catalog.py:149-151`.
+- **`src/regrid/query_catalog.py` is already stdlib-only at runtime**: Prior to Phase B delegation it used zero Pydantic (`66` lines; now `45` lines delegating to `regrid.offline.fields.validate_catalog_filters()` via a precomputed read-only `PARCEL_FIELDS` index from `src/regrid/catalog.py:149-151`).
 - **Exact data parity already exists in `references/fields.json`**: Auditing all 169 US parcel fields across `src/regrid/data/parcel_fields.json` and `plugins/regrid-research/skills/property-research/references/fields.json` confirms identical `name` sets, identical `datatype` values (across all 10 `SQLDatatype` values in `src/regrid/catalog.py:12-23`), and full 3-state `queryable` parity (`34` `true`, `132` `false`, `3` `null`/omitted: `census_elementary_school_district`, `census_secondary_school_district`, `census_unified_school_district`).
 
 ---
@@ -53,7 +53,7 @@
 |---|---|---|---|---|
 | **Filter envelope & cardinality** | Top-level mapping/dict with `1 <= len(fields) <= 4`; each value is a non-empty mapping/dict of `{operator: value}` | `src/regrid/requests.py:56, 152-160`; `src/regrid/endpoints.py:237-242` | **Enforced (stdlib)** | Enforced (`QueryRequest`) |
 | **Field & operator name syntax** | Strict ASCII strings: field `^[A-Za-z_][A-Za-z0-9_]*$`, operator `^[a-z_]+$` (no trailing `\n`) | `src/regrid/requests.py:49-50, 153` | **Enforced (stdlib `re.fullmatch(..., re.ASCII)`)** | Enforced (`StringConstraints`) |
-| **Finite UTF-8 JSON & depth** | Rejects `NaN`, `Infinity`, `-Infinity`, `1e400`, lone UTF-8 surrogates (`\ud800`), non-JSON values, oversized ints, nesting `>= 1_000` | `src/regrid/requests.py:66, 161-164`; `src/regrid/cli.py:42-67, 70-94`; `src/regrid/offline/fields.py:17, 41-52, 223-224` | **Enforced (stdlib)** | Enforced (`_object` + `QueryRequest` + `_dumps_indented`) |
+| **Finite UTF-8 JSON & depth** | Rejects `NaN`, `Infinity`, `-Infinity`, `1e400`, lone UTF-8 surrogates (`\ud800`), non-JSON values, oversized ints, nesting `>= 1_000` (offline `fields.py`) | `src/regrid/requests.py:66, 161-164`; `src/regrid/cli.py:42-67, 70-94`; `src/regrid/offline/fields.py:17, 41-52, 223-224` | **Enforced (stdlib, including `_MAX_JSON_DEPTH = 1_000`)** | Enforced (`_object` + `QueryRequest`; C recursion limit on input, `_dumps_indented` on stdout) |
 | **US parcel catalog 3-state `queryable`** | `True` allowed; `False` always rejected; `None` (3 `census_*_school_district` fields) or absent field rejected unless `--allow-unknown-fields`; US-only | `src/regrid/query_catalog.py:24-31`; `src/regrid/catalog.py:36, 149-151`; `scripts/generate_skill_fields.py:49-52` | **Canonical owner (stdlib)** | Delegates via `query_catalog.py` |
 | **Catalog operator matrix & exceptions** | `_TEXT` (`eq, ne, isnull, in, nin, ilike`); `_ORDERED` (`numeric` + `date` + `timestamp with time zone`: `eq, ne, isnull, in, nin, between, gt, gte, lt, lte, order`, replacing `ilike`); `_BOOLEAN` (`eq, ne, isnull`); `usps_vacancy` & `rdi` restricted to `_BOOLEAN` with `str` operands; `zoning` adds `between, order` | `src/regrid/query_catalog.py:9-12, 32-45` | **Canonical owner (stdlib)** | Delegates via `query_catalog.py` |
 | **Catalog operand types & shapes** | `isnull` -> strict `bool`; `order` -> `"ASC" \| "DESC"` (disallowed with paging); `in`/`nin` -> non-empty list/tuple; `between` -> 2-item list/tuple; element types: `type(x) in {int, float}` (rejects `bool`) for numeric, `type(x) is bool` for `boolean`, `isinstance(x, str)` otherwise | `src/regrid/query_catalog.py:46-66` | **Canonical owner (stdlib)** | Delegates via `query_catalog.py` |
@@ -125,7 +125,7 @@
 - **ASCII-strict regex parity**: Using `re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name, re.ASCII)` and `re.fullmatch(r"[a-z_]+", op, re.ASCII)` avoids Python's `$`-matches-trailing-newline discrepancy relative to Pydantic's Rust regex engine.
 
 ### E. `SKILL.md` Word-Count & Plugin Doc Impact
-- Current `plugins/regrid-research/skills/property-research/SKILL.md` length: **814 words** (`tests/test_claude_plugins.py:435-436` enforces `< 950` words; **135 words** of headroom).
+- `plugins/regrid-research/skills/property-research/SKILL.md` length: **814 words** before Phase B -> **824 words** after adding `validate-query` routing on line `36` (`tests/test_claude_plugins.py:438-439` enforces `< 950` words; **125 words** of headroom).
 - Updating `references/mcp-tools.md:122-134` to route `/parcels/query` filter checks to `python3 "<skill>/scripts/fields.py" validate-query --fields ...` adds **0 words** to `SKILL.md` (keeping every non-table line in `references/mcp-tools.md` `<= 100` chars per `tests/test_claude_plugins.py:400-401`, and preserving `python3 "<skill>/scripts/fields.py"` quoting per `tests/test_claude_plugins.py:612-626`).
 - Optionally noting `validate-query` on the existing `fields.py` bullet (`SKILL.md:36`) adds **+6–10 words** (`~820–824` words total, still `> 125` words below the cap).
 
@@ -143,16 +143,16 @@
 ## 7. Phase B Implementation Checklist (Contingent on Maintainer Decision)
 
 ### If Option A (Recommended) is selected
-- [ ] Implement `validate_filter_structure()`, `validate_catalog_filters()`, `validate_query_filters()`, and the `validate-query` subcommand in `src/regrid/offline/fields.py` (stdlib-only, zero `regrid` imports, strict `re.fullmatch(..., re.ASCII)`, finite JSON parsing, `_MAX_JSON_DEPTH`, UTF-8 surrogate checks, sanitized `fields:` errors, `__context__ is None`, non-parcel `--schema` rejection).
-- [ ] Refactor `src/regrid/query_catalog.py` to delegate directly to `regrid.offline.fields.validate_catalog_filters()` using a precomputed read-only index from `PARCEL_FIELDS` (preserving exact signature, messages, and zero runtime disk I/O).
-- [ ] Run `make sync` (`scripts/sync_skill_helpers.py`) to mirror `src/regrid/offline/fields.py` byte-identically into `plugins/regrid-research/skills/property-research/scripts/fields.py`.
-- [ ] Update `plugins/regrid-research/skills/property-research/references/mcp-tools.md` (lines `122-134`, keeping all non-table lines `<= 100` chars and using `python3 "<skill>/scripts/fields.py"` convention), and optionally `SKILL.md:36` (staying `< 950` words) and `references/cli.md` (noting Cowork/skill parity).
-- [ ] Add regression & parity tests:
+- [x] Implement `validate_filter_structure()`, `validate_catalog_filters()`, `validate_query_filters()`, and the `validate-query` subcommand in `src/regrid/offline/fields.py` (stdlib-only, zero `regrid` imports, strict `re.fullmatch(..., re.ASCII)`, finite JSON parsing, `_MAX_JSON_DEPTH`, UTF-8 surrogate checks, sanitized `fields:` errors, `__context__ is None`, non-parcel `--schema` rejection).
+- [x] Refactor `src/regrid/query_catalog.py` to delegate directly to `regrid.offline.fields.validate_catalog_filters()` using a precomputed read-only index from `PARCEL_FIELDS` (preserving exact signature, messages, and zero runtime disk I/O).
+- [x] Run `make sync` (`scripts/sync_skill_helpers.py`) to mirror `src/regrid/offline/fields.py` byte-identically into `plugins/regrid-research/skills/property-research/scripts/fields.py`.
+- [x] Update `plugins/regrid-research/skills/property-research/references/mcp-tools.md` (lines `122-134`, keeping all non-table lines `<= 100` chars and using `python3 "<skill>/scripts/fields.py"` convention), and optionally `SKILL.md:36` (staying `< 950` words) and `references/cli.md` (noting Cowork/skill parity).
+- [x] Add regression & parity tests:
   - `tests/test_offline_fields.py`: `validate-query` CLI happy paths (inline JSON, `@file`, `--catalog`, `--allow-unknown-fields`, `--paging`), 3-state `queryable` parity (`true` / `false` / `null`-omitted `census_*_school_district`), `usps_vacancy`/`rdi` and `zoning` exceptions, 1–4 field limits, trailing-newline field/op names, `NaN`/`Infinity`/`-Infinity`/`1e400`, lone surrogates, deep nesting (`_MAX_JSON_DEPTH`), zero value echo on stderr, non-parcel `--schema` rejection, `--catalog` + `--schema` conflict, and extracted standalone skill archive `python -I` isolated smoke test (`test_fields_helper_runs_from_extracted_archive`).
   - `tests/test_query_catalog.py`: cross-check parity between `regrid.query_catalog.validate_catalog_filters()`, `regrid.endpoints.validate_query_offline()`, and `regrid.offline.fields.validate_query_filters()` across valid, invalid, `allow_unknown`, and `paging` cases (including `{"custom_unknown": {"order": "ASC"}}` with `paging=True`).
   - `tests/test_claude_plugins.py`: assert `mcp-tools.md` routes to `scripts/fields.py` `validate-query`, `SKILL.md` `< 950` words, and `test_skill_helper_sync.py` (`python -I -S` + zero `regrid` imports) stays green.
-- [ ] Update `README.md`, `architecture.md`, `docs/adr/0005-stdlib-offline-helpers-single-source.md`, `changelog.md`, and `todos.md` (plus plugin version bump & `evals/results/map-hosts-<version>.json` if releasing a plugin version).
-- [ ] Run verification gates:
+- [x] Update `README.md`, `architecture.md`, `docs/adr/0005-stdlib-offline-helpers-single-source.md`, `changelog.md`, and `todos.md` (plus plugin version bump & `evals/results/map-hosts-<version>.json` if releasing a plugin version).
+- [x] Run verification gates:
   - `make sync` / `.venv/bin/python scripts/sync_skill_helpers.py --check`
   - `make check` (expanded Ruff lint, format-check, `mypy --strict`, pytest with `>= 95%` per-module line+branch coverage)
   - `make e2e`

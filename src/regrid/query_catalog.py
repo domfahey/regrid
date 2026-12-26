@@ -2,18 +2,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from .catalog import PARCEL_FIELDS
+from .offline.fields import validate_catalog_filters as _validate_catalog_filters
 
-_TEXT = {"eq", "ne", "isnull", "in", "nin", "ilike"}
-_ORDERED = {"eq", "ne", "isnull", "in", "nin", "between", "gt", "gte", "lt", "lte", "order"}
-_BOOLEAN = {"eq", "ne", "isnull"}
-_NUMERIC = {"serial primary key", "integer", "bigint", "double precision", "numeric"}
+_CATALOG_INDEX: Mapping[str, Mapping[str, Any]] = MappingProxyType(
+    {
+        name: MappingProxyType(
+            {
+                "name": field.name,
+                "datatype": field.datatype,
+                "queryable": field.queryable,
+            }
+        )
+        for name, field in PARCEL_FIELDS.items()
+    }
+)
 
 
 def validate_catalog_filters(
-    fields: dict[str, dict[str, Any]], *, country: str, allow_unknown: bool, paging: bool
+    fields: Mapping[str, Mapping[str, Any]],
+    *,
+    country: str,
+    allow_unknown: bool,
+    paging: bool,
 ) -> None:
     """Validate known filters without echoing potentially sensitive filter values.
 
@@ -21,46 +36,10 @@ def validate_catalog_filters(
     snapshot. Explicitly nonqueryable fields still fail. Existing structural
     validation (including the four-field maximum) always runs first.
     """
-    if country != "us":
-        raise ValueError("The field catalog currently covers US queries only")
-    for name, filters in fields.items():
-        field = PARCEL_FIELDS.get(name)
-        if field is None or field.queryable is not True:
-            if allow_unknown and (field is None or field.queryable is None):
-                continue
-            raise ValueError("Field is not queryable in the local catalog")
-        boolean_like = name in {"usps_vacancy", "rdi"}
-        numeric = field.datatype in _NUMERIC
-        ordered = numeric or field.datatype in {"date", "timestamp with time zone"}
-        operators = (
-            _BOOLEAN
-            if boolean_like or field.datatype == "boolean"
-            else (_ORDERED if ordered else _TEXT)
-        )
-        # Regrid's text table omits these, but its zoning example explicitly supports them.
-        if name == "zoning":
-            operators = operators | {"between", "order"}
-        for operator, value in filters.items():
-            if operator not in operators:
-                raise ValueError("Operator is not supported for this catalog field")
-            if operator == "isnull":
-                valid = type(value) is bool
-            elif operator == "order":
-                valid = isinstance(value, str) and value in {"ASC", "DESC"} and not paging
-            else:
-                values = value if operator in {"in", "nin", "between"} else [value]
-                valid = isinstance(values, (list, tuple)) and bool(values)
-                if operator == "between":
-                    valid = valid and len(values) == 2
-                if valid:
-                    for item in values:
-                        if numeric:
-                            valid = type(item) in {int, float}
-                        elif field.datatype == "boolean":
-                            valid = type(item) is bool
-                        else:
-                            valid = isinstance(item, str)
-                        if not valid:
-                            break
-            if not valid:
-                raise ValueError("Invalid value or pagination combination for catalog operator")
+    _validate_catalog_filters(
+        fields,
+        catalog=_CATALOG_INDEX,
+        country=country,
+        allow_unknown=allow_unknown,
+        paging=paging,
+    )

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import MappingProxyType
 from zipfile import ZipFile
 
 import pytest
@@ -258,6 +259,63 @@ def test_fields_helper_runs_from_extracted_archive(tmp_path):
         "enhanced_ownership",
         "parcel",
     ]
+    valid_query = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(helper),
+            "validate-query",
+            "--fields",
+            '{"geoid":{"eq":"48113"}}',
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert valid_query.returncode == 0, valid_query.stderr
+    assert valid_query.stderr == ""
+    assert json.loads(valid_query.stdout) == {
+        "valid": True,
+        "country": "us",
+        "paging": False,
+        "validate_fields": True,
+    }
+    bad_paging = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(helper),
+            "validate-query",
+            "--fields",
+            '{"ll_gisacre":{"order":"ASC"}}',
+            "--paging",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert bad_paging.returncode == 1
+    assert bad_paging.stdout == ""
+    assert bad_paging.stderr == "fields: Query filters are incompatible with offset_id paging\n"
+    bad_schema = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(helper),
+            "validate-query",
+            "--schema",
+            "zoning",
+            "--fields",
+            '{"geoid":{"eq":"48113"}}',
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert bad_schema.returncode == 1
+    assert bad_schema.stdout == ""
+    assert bad_schema.stderr == "fields: Query validation applies to the US parcel schema only\n"
 
 
 @pytest.mark.parametrize(
@@ -646,3 +704,459 @@ def test_search_ignores_none_in_aliases(tmp_path):
     loaded = fields.load_catalog(custom)
     assert fields.search(loaded, "none") == []
     assert [entry["name"] for entry in fields.search(loaded, "apn")] == ["parcelnumb"]
+
+
+def test_validate_query_cli_happy_paths_and_file_input(tmp_path, capsys):
+    assert fields.main(["validate-query", "--fields", '{"geoid":{"eq":"48113"}}']) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "valid": True,
+        "country": "us",
+        "paging": False,
+        "validate_fields": True,
+    }
+
+    filters_file = tmp_path / "filters.json"
+    filters_file.write_text(
+        json.dumps(
+            {
+                "geoid": {"eq": "48113"},
+                "ll_gisacre": {"between": [1, 2.5]},
+                "struct": {"eq": False, "isnull": True},
+                "zoning": {"between": ["RS-1", "RS-9"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        fields.main(
+            [
+                "--schema",
+                "parcel",
+                "validate-query",
+                "--fields",
+                f"@{filters_file}",
+                "--paging",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "valid": True,
+        "country": "us",
+        "paging": True,
+        "validate_fields": True,
+    }
+
+    # --catalog works before or after validate-query against compact references/fields.json
+    for argv in (
+        [
+            "validate-query",
+            "--catalog",
+            str(SKILL_FIELDS),
+            "--fields",
+            '{"zoning":{"order":"DESC"},"usps_vacancy":{"eq":"Y"},"rdi":{"ne":"N"}}',
+        ],
+        [
+            "--catalog",
+            str(SKILL_FIELDS),
+            "validate-query",
+            "--fields",
+            '{"zoning":{"order":"DESC"},"usps_vacancy":{"eq":"Y"},"rdi":{"ne":"N"}}',
+        ],
+    ):
+        assert fields.main(argv) == 0
+        assert json.loads(capsys.readouterr().out)["valid"] is True
+
+
+@pytest.mark.parametrize(
+    "school_field",
+    [
+        "census_elementary_school_district",
+        "census_secondary_school_district",
+        "census_unified_school_district",
+    ],
+)
+def test_validate_query_three_state_queryable_parity_on_both_catalogs(school_field, capsys):
+    sdk_catalog = ROOT / "src/regrid/data/parcel_fields.json"
+    for catalog_path in (SKILL_FIELDS, sdk_catalog):
+        payload = json.dumps({school_field: {"eq": "District 1"}})
+        # queryable: null / omitted fails by default
+        assert (
+            fields.main(["validate-query", "--catalog", str(catalog_path), "--fields", payload])
+            == 1
+        )
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "fields: Field is not queryable in the local catalog\n"
+        # allowed with --allow-unknown-fields
+        assert (
+            fields.main(
+                [
+                    "validate-query",
+                    "--catalog",
+                    str(catalog_path),
+                    "--fields",
+                    payload,
+                    "--allow-unknown-fields",
+                ]
+            )
+            == 0
+        )
+        assert json.loads(capsys.readouterr().out)["valid"] is True
+        # still rejects order with --paging even when --allow-unknown-fields is set
+        order_payload = json.dumps({school_field: {"order": "ASC"}})
+        assert (
+            fields.main(
+                [
+                    "validate-query",
+                    "--catalog",
+                    str(catalog_path),
+                    "--fields",
+                    order_payload,
+                    "--allow-unknown-fields",
+                    "--paging",
+                ]
+            )
+            == 1
+        )
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "fields: Query filters are incompatible with offset_id paging\n"
+
+    # Explicitly non-queryable fields ALWAYS fail even with --allow-unknown-fields.
+    for non_queryable in ("usecode", "ogc_fid", "tax_id"):
+        assert (
+            fields.main(
+                [
+                    "validate-query",
+                    "--catalog",
+                    str(SKILL_FIELDS),
+                    "--fields",
+                    json.dumps({non_queryable: {"eq": "secret-val"}}),
+                    "--allow-unknown-fields",
+                ]
+            )
+            == 1
+        )
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "fields: Field is not queryable in the local catalog\n"
+        assert "secret-val" not in captured.err
+
+
+@pytest.mark.parametrize(
+    "bad_schema", ["zoning", "building", "address", "enhanced_ownership", "all"]
+)
+def test_validate_query_rejects_non_parcel_schemas_and_catalog_conflicts(bad_schema, capsys):
+    for argv in (
+        ["--schema", bad_schema, "validate-query", "--fields", '{"geoid":{"eq":"48113"}}'],
+        ["validate-query", "--schema", bad_schema, "--fields", '{"geoid":{"eq":"48113"}}'],
+    ):
+        assert fields.main(argv) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "fields: Query validation applies to the US parcel schema only\n"
+
+    assert (
+        fields.main(
+            [
+                "--schema",
+                bad_schema,
+                "--catalog",
+                str(SKILL_FIELDS),
+                "validate-query",
+                "--fields",
+                '{"geoid":{"eq":"48113"}}',
+            ]
+        )
+        == 1
+    )
+    assert capsys.readouterr().err == "fields: Cannot combine --catalog with --schema\n"
+
+    with pytest.raises(SystemExit) as exc:
+        fields.main(["validate-query"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("raw_json", "expected_err"),
+    [
+        ("not-json", "fields: Expected valid JSON or @file containing JSON\n"),
+        ("[]", "fields: JSON input must be an object\n"),
+        ('{"geoid":{"eq":NaN}}', "fields: Expected valid JSON or @file containing JSON\n"),
+        ('{"geoid":{"eq":Infinity}}', "fields: Expected valid JSON or @file containing JSON\n"),
+        ('{"geoid":{"eq":-Infinity}}', "fields: Expected valid JSON or @file containing JSON\n"),
+        ('{"ll_gisacre":{"eq":1e400}}', "fields: Expected valid JSON or @file containing JSON\n"),
+        (
+            '{"ll_gisacre":{"eq":' + ("9" * 5000) + "}}",
+            "fields: Expected valid JSON or @file containing JSON\n",
+        ),
+        (
+            '\ufeff{"geoid":{"eq":"48113"}}',
+            "fields: Expected valid JSON or @file containing JSON\n",
+        ),
+        ('{"owner":{"eq":"secret-\\ud800"}}', "fields: Invalid Regrid request parameters\n"),
+        ("{}", "fields: Invalid Regrid request parameters\n"),
+        ('{"owner":{}}', "fields: Invalid Regrid request parameters\n"),
+        ('{"owner\\n":{"eq":"secret"}}', "fields: Invalid Regrid request parameters\n"),
+        ('{"owner":{"eq\\n":"secret"}}', "fields: Invalid Regrid request parameters\n"),
+        ('{"1bad":{"eq":"secret"}}', "fields: Invalid Regrid request parameters\n"),
+        ('{"owner":{"EQ":"secret"}}', "fields: Invalid Regrid request parameters\n"),
+        (
+            json.dumps({f"f_{i}": {"eq": "secret"} for i in range(5)}),
+            "fields: Invalid Regrid request parameters\n",
+        ),
+        (
+            '{"owner":{"ilike":"secret"},"rdi":{"ilike":"R"}}',
+            "fields: Operator is not supported for this catalog field\n",
+        ),
+        (
+            '{"usps_vacancy":{"eq":true}}',
+            "fields: Invalid value or pagination combination for catalog operator\n",
+        ),
+        (
+            '{"ll_gisacre":{"eq":true}}',
+            "fields: Invalid value or pagination combination for catalog operator\n",
+        ),
+        (
+            '{"ll_gisacre":{"between":[1]}}',
+            "fields: Invalid value or pagination combination for catalog operator\n",
+        ),
+        (
+            '{"owner":{"in":[]}}',
+            "fields: Invalid value or pagination combination for catalog operator\n",
+        ),
+        (
+            '{"struct":{"eq":"true"}}',
+            "fields: Invalid value or pagination combination for catalog operator\n",
+        ),
+        (
+            '{"ll_gisacre":{"order":"UP"}}',
+            "fields: Invalid value or pagination combination for catalog operator\n",
+        ),
+    ],
+)
+def test_validate_query_cli_rejects_invalid_inputs_without_value_echo(
+    raw_json, expected_err, capsys
+):
+    assert fields.main(["validate-query", "--fields", raw_json]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == expected_err
+    assert "secret" not in captured.err
+
+
+def test_validate_query_cli_rejects_missing_or_deep_fields_files(tmp_path, capsys):
+    missing = tmp_path / "missing-secret-path.json"
+    assert fields.main(["validate-query", "--fields", f"@{missing}"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "fields: Expected valid JSON or @file containing JSON\n"
+    assert "missing-secret-path" not in captured.err
+
+    assert fields.main(["validate-query", "--fields", "@"]) == 1
+    assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
+
+    assert fields.main(["validate-query", "--fields", f"@{tmp_path}"]) == 1
+    assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
+
+    assert fields.main(["validate-query", "--fields", "@bad\x00path.json"]) == 1
+    assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
+
+    bad_utf8 = tmp_path / "bad-utf8.json"
+    bad_utf8.write_bytes(b"\xff\xfe")
+    assert fields.main(["validate-query", "--fields", f"@{bad_utf8}"]) == 1
+    assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
+
+    # Depth 999 passes json.loads but triggers _check_json_depth inside validate_filter_structure.
+    depth_999 = tmp_path / "depth_999.json"
+    depth_999.write_text(
+        '{"future":{"eq":' + "[" * 999 + "]" * 999 + "}}",
+        encoding="utf-8",
+    )
+    assert (
+        fields.main(["validate-query", "--fields", f"@{depth_999}", "--allow-unknown-fields"]) == 1
+    )
+    assert capsys.readouterr().err == "fields: Invalid Regrid request parameters\n"
+
+    deep_file = tmp_path / "deep.json"
+    deep_file.write_text(
+        '{"owner":{"eq":' + "[" * DEEP_LOADS_DEPTH + "]" * DEEP_LOADS_DEPTH + "}}",
+        encoding="utf-8",
+    )
+    assert fields.main(["validate-query", "--fields", f"@{deep_file}"]) == 1
+    assert capsys.readouterr().err == "fields: Expected valid JSON or @file containing JSON\n"
+
+
+def test_validate_filter_structure_direct_edge_cases_and_no_context():
+    # MappingProxyType at top two levels normalizes to plain dicts without mutating caller input.
+    proxy = MappingProxyType({"owner": MappingProxyType({"eq": "SMITH"})})
+    assert fields.validate_filter_structure(proxy) == {"owner": {"eq": "SMITH"}}
+
+    deep: list[object] = []
+    for _ in range(1_050):
+        deep = [deep]
+    cyclic: list[object] = []
+    cyclic.append(cyclic)
+    for bad in (
+        None,
+        "owner",
+        [],
+        {},
+        {1: {"eq": "x"}},
+        {"owner": "eq"},
+        {"owner": {1: "x"}},
+        {"owner\n": {"eq": "x"}},
+        {"owner": {"eq\n": "x"}},
+        {"owner\u00e9": {"eq": "x"}},
+        {"owner": {"eq": float("nan")}},
+        {"owner": {"eq": float("inf")}},
+        {"owner": {"eq": "secret-\ud800"}},
+        {"owner": {"eq": 10**5000}},
+        {"owner": {"eq": object()}},
+        {"owner": {"eq": MappingProxyType({"nested": "x"})}},
+        {"owner": {"eq": deep}},
+        {"owner": {"eq": cyclic}},
+        {f"f_{i}": {"eq": "x"} for i in range(5)},
+    ):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as caught:
+            fields.validate_filter_structure(bad)
+        assert "secret" not in str(caught.value)
+        assert caught.value.__context__ is None
+        assert caught.value.__cause__ is None
+
+
+def test_validate_catalog_and_query_filters_malformed_catalogs_and_flags(tmp_path, capsys):
+    catalog = fields.load_catalog(SKILL_FIELDS)
+    with pytest.raises(ValueError, match="^The field catalog currently covers US queries only$"):
+        fields.validate_catalog_filters({"owner": {"eq": "x"}}, catalog=catalog, country="ca")
+    with pytest.raises(ValueError, match="^Catalog validation flags must be booleans$"):
+        fields.validate_catalog_filters(
+            {"owner": {"eq": "x"}},
+            catalog=catalog,
+            allow_unknown="true",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="^Catalog validation flags must be booleans$"):
+        fields.validate_catalog_filters(
+            {"owner": {"eq": "x"}},
+            catalog=catalog,
+            paging=1,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="^Catalog validation flags must be booleans$"):
+        fields.validate_query_filters(
+            {"owner": {"eq": "x"}},
+            catalog=catalog,
+            allow_unknown=1,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="^paging must be a boolean$"):
+        fields.validate_query_filters(
+            {"owner": {"eq": "x"}},
+            catalog=catalog,
+            allow_unknown="true",  # type: ignore[arg-type]
+            paging="true",  # type: ignore[arg-type]
+        )
+    # Direct non-finite float rejected even when validate_catalog_filters is called directly.
+    for bad_float in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(
+            ValueError, match="^Invalid value or pagination combination for catalog operator$"
+        ):
+            fields.validate_catalog_filters({"ll_gisacre": {"eq": bad_float}}, catalog=catalog)
+
+    # Malformed catalogs rejected cleanly
+    for bad_catalog in ("not-a-catalog", 42, ["not-a-mapping"], {"owner": "not-a-mapping"}):
+        with pytest.raises(ValueError, match="^Unrecognized field catalog format$"):
+            fields.validate_catalog_filters(
+                {"owner": {"eq": "x"}},
+                catalog=bad_catalog,  # type: ignore[arg-type]
+            )
+    with pytest.raises(
+        ValueError, match="^Each field catalog entry needs a non-empty string name$"
+    ):
+        fields.validate_catalog_filters({"owner": {"eq": "x"}}, catalog=[{"name": ""}])
+    with pytest.raises(ValueError, match="^Duplicate field name in catalog$"):
+        fields.validate_catalog_filters(
+            {"dup_f": {"eq": "x"}},
+            catalog=[
+                {"name": "dup_f", "datatype": "text", "queryable": False},
+                {"name": "dup_f", "datatype": "text", "queryable": True},
+            ],
+        )
+
+    # Duplicate field names in custom catalog JSON fail via CLI too.
+    dup_path = tmp_path / "dup.json"
+    dup_path.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {"name": "dup_f", "datatype": "text", "queryable": False},
+                    {"name": "dup_f", "datatype": "text", "queryable": True},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        fields.main(
+            ["validate-query", "--catalog", str(dup_path), "--fields", '{"dup_f":{"eq":"x"}}']
+        )
+        == 1
+    )
+    assert capsys.readouterr().err == "fields: Duplicate field name in catalog\n"
+
+    # Non-boolean truthy queryable values in custom catalogs never pass as queryable or unknown.
+    for bad_queryable in (1, "true"):
+        custom = tmp_path / "truthy.json"
+        custom.write_text(
+            json.dumps(
+                {"fields": [{"name": "custom_f", "datatype": "text", "queryable": bad_queryable}]}
+            ),
+            encoding="utf-8",
+        )
+        assert (
+            fields.main(
+                [
+                    "validate-query",
+                    "--catalog",
+                    str(custom),
+                    "--fields",
+                    '{"custom_f":{"eq":"x"}}',
+                    "--allow-unknown-fields",
+                ]
+            )
+            == 1
+        )
+        assert capsys.readouterr().err == "fields: Field is not queryable in the local catalog\n"
+
+    # Custom catalog with timestamp with time zone accepts ordered string operators and rejects ilike.
+    tz_catalog = [{"name": "custom_ts", "datatype": "timestamp with time zone", "queryable": True}]
+    fields.validate_query_filters(
+        {"custom_ts": {"gte": "2026-01-01T00:00:00Z", "order": "DESC"}},
+        catalog=tz_catalog,
+    )
+    with pytest.raises(ValueError, match="^Operator is not supported for this catalog field$"):
+        fields.validate_query_filters({"custom_ts": {"ilike": "2026"}}, catalog=tz_catalog)
+
+    # Missing, blank, or non-string datatype on a queryable: true custom catalog entry fails cleanly.
+    for bad_dt in (None, "", "   ", "\t\n", 123):
+        bad_dt_path = tmp_path / "bad_dt.json"
+        bad_dt_path.write_text(
+            json.dumps({"fields": [{"name": "custom_f", "datatype": bad_dt, "queryable": True}]}),
+            encoding="utf-8",
+        )
+        assert (
+            fields.main(
+                [
+                    "validate-query",
+                    "--catalog",
+                    str(bad_dt_path),
+                    "--fields",
+                    '{"custom_f":{"eq":"x"}}',
+                ]
+            )
+            == 1
+        )
+        assert capsys.readouterr().err == "fields: Catalog field is missing a valid datatype\n"
