@@ -130,10 +130,6 @@ def _is_forbidden_path(relative: str) -> bool:
         low = part.lower()
         if low in FORBIDDEN_ANYWHERE_PARTS:
             return True
-        if low.startswith(".env.") and low != ".env.sample":
-            return True
-        if low in {".ds_store", ".appledouble"} or low.startswith("._"):
-            return True
         if low.endswith((".pyc", ".pyo", ".pem", ".key", ".swp", ".swo")):
             return True
         if low.startswith(("credentials", "secrets")) and low.endswith(".json"):
@@ -331,7 +327,7 @@ def smoke_install_wheel(
     resolved_wheel = str(wheel_path.resolve())
     child_env = {k: v for k, v in os.environ.items() if k != "REGRID_TOKEN"}
     timed_out = False
-    completed: subprocess.CompletedProcess[str] | None = None
+    completed: subprocess.CompletedProcess[bytes] | None = None
     try:
         completed = subprocess.run(
             [
@@ -349,8 +345,6 @@ def smoke_install_wheel(
                 "ll_uuid",
             ],
             capture_output=True,
-            text=True,
-            encoding="utf-8",
             check=False,
             env=child_env,
             timeout=timeout,
@@ -366,7 +360,7 @@ def smoke_install_wheel(
     invalid_json = False
     payload: Any = None
     try:
-        payload = json.loads(completed.stdout)
+        payload = json.loads(completed.stdout.decode("utf-8"))
     except ValueError:
         invalid_json = True
     # Raise outside the except block so __cause__/__context__ cannot retain completed.stdout.

@@ -97,7 +97,7 @@ _OFFLINE = {
 ```
 
 Settled architectural constraints to honor in the proposal:
-- **ADR 0005**: `src/regrid/offline/fields.py` MUST remain a single standard-library-only file that never imports `regrid` and runs under `python -I` from an extracted skill archive. (`src/regrid/query_catalog.py` MAY import from `regrid.offline.fields`, just as `src/regrid/paging.py` imports from `regrid.offline.map`.)
+- **ADR 0005**: `src/regrid/offline/fields.py` MUST remain a single standard-library-only file that never imports `regrid` and runs under `python -I` from an extracted skill archive. (`src/regrid/query_catalog.py` MAY import from `regrid.offline.fields`, just as `src/regrid/cli.py` and `src/regrid/live_full.py` import from `regrid.offline.*`.)
 - **ADR 0001**: US parcel catalog only (`country="us"`); do not extend Canadian query validation.
 - **ADR 0007**: Keep `SKILL.md` strictly under its 950-word cap (currently 814 words; aim for 0–10 words added to `SKILL.md`, putting CLI examples in `references/mcp-tools.md` / `references/cli.md`).
 - **Sanitized errors**: Never echo potentially sensitive filter values (owner names, addresses, parcel IDs) in validation error messages (`src/regrid/query_catalog.py:18`).

@@ -190,7 +190,7 @@ In `src/regrid/cli.py`:
          raise ValueError("Output contains characters that cannot be encoded as UTF-8")
      return text
      ```
-   - Note: `_save_json()` in `_address_map()` (`cli.py:290,301`) calls `_dumps_indented(...)` before writing UTF-8 files, so validating UTF-8 inside `_dumps_indented()` also protects saved JSON files without leaking payload bytes in `__context__`.
+   - Note: `_save_json()` in `_address_map()` (`cli.py:272,301`) calls `_dumps_indented(...)` before writing UTF-8 files, so validating UTF-8 inside `_dumps_indented()` also protects saved JSON files without leaking payload bytes in `__context__`.
 2. Add `_print_json(value: Any) -> None` right below `_dumps_indented()`:
    ```python
    def _print_json(value: Any) -> None:

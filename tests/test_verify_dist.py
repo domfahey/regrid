@@ -295,14 +295,14 @@ def test_smoke_install_wheel_succeeds_with_expected_command(
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
     recorded: dict[str, Any] = {}
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         recorded["cmd"] = cmd
         recorded["kwargs"] = kwargs
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=0,
-            stdout=json.dumps(_smoke_payload()),
-            stderr="",
+            stdout=json.dumps(_smoke_payload()).encode("utf-8"),
+            stderr=b"",
         )
 
     monkeypatch.setenv("REGRID_TOKEN", "rg_fake_env_token_1234")
@@ -324,8 +324,8 @@ def test_smoke_install_wheel_succeeds_with_expected_command(
     ]
     kwargs = recorded["kwargs"]
     assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["encoding"] == "utf-8"
+    assert "text" not in kwargs
+    assert "encoding" not in kwargs
     assert kwargs["check"] is False
     assert kwargs["timeout"] == verify_dist.SMOKE_INSTALL_TIMEOUT_SECONDS
     assert isinstance(kwargs["env"], dict)
@@ -337,12 +337,12 @@ def test_smoke_install_wheel_rejects_nonzero_exit_without_leaking_output(
 ) -> None:
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=2,
-            stdout="rg_secret_stdout_token",
-            stderr="rg_secret_stderr_token",
+            stdout=b"rg_secret_stdout_token\xff",
+            stderr=b"rg_secret_stderr_token\x80\xff",
         )
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -356,20 +356,24 @@ def test_smoke_install_wheel_rejects_invalid_json_without_leaking_output(
 ) -> None:
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(
-            args=cmd,
-            returncode=0,
-            stdout="not-json rg_secret_token",
-            stderr="",
-        )
+    for bad_stdout in (b"not-json rg_secret_token", b"\xff\xfe rg_secret_bytes"):
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    with pytest.raises(ValueError, match="invalid JSON") as exc_info:
-        verify_dist.smoke_install_wheel(wheel)
-    assert "rg_secret_" not in str(exc_info.value)
-    assert exc_info.value.__cause__ is None
-    assert exc_info.value.__context__ is None
+        def fake_run(
+            cmd: list[str], _out: bytes = bad_stdout, **kwargs: Any
+        ) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=0,
+                stdout=_out,
+                stderr=b"\xff",
+            )
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        with pytest.raises(ValueError, match="invalid JSON") as exc_info:
+            verify_dist.smoke_install_wheel(wheel)
+        assert "rg_secret_" not in str(exc_info.value)
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
 
 
 @pytest.mark.parametrize(
@@ -408,12 +412,12 @@ def test_smoke_install_wheel_rejects_incomplete_schema_payload(
 ) -> None:
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=0,
-            stdout=json.dumps(payload),
-            stderr="",
+            stdout=json.dumps(payload).encode("utf-8"),
+            stderr=b"",
         )
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -620,6 +624,7 @@ def test_verify_wheel_requires_dist_info_metadata_files(tmp_path: Path, missing_
     "forbidden_name",
     [
         ".env.local",
+        ".env.sample",
         ".ENV",
         "dev.pem",
         "dev.key",
@@ -664,6 +669,7 @@ def test_verify_sdist_allows_top_level_gitignore_and_rejects_uppercase_top_level
     "forbidden_name",
     [
         ".env.local",
+        ".env.sample",
         ".ENV",
         "dev.pem",
         "dev.key",
@@ -851,13 +857,13 @@ def test_smoke_install_wheel_resolves_dash_prefixed_relative_path(
     wheel = dash_dir / "regrid_sdk-0.8.0-py3-none-any.whl"
     recorded: dict[str, Any] = {}
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         recorded["cmd"] = cmd
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=0,
-            stdout=json.dumps(_smoke_payload()),
-            stderr="",
+            stdout=json.dumps(_smoke_payload()).encode("utf-8"),
+            stderr=b"",
         )
 
     monkeypatch.chdir(tmp_path)
@@ -874,12 +880,12 @@ def test_smoke_install_wheel_timeout_without_context_leak(
 ) -> None:
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
 
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         raise subprocess.TimeoutExpired(
             cmd=cmd,
             timeout=kwargs["timeout"],
-            output="rg_secret_partial_stdout",
-            stderr="rg_secret_partial_stderr",
+            output=b"rg_secret_partial_stdout\xff",
+            stderr=b"rg_secret_partial_stderr\x80",
         )
 
     monkeypatch.setattr(subprocess, "run", fake_run)

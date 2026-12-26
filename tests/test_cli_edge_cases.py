@@ -352,10 +352,10 @@ def test_cp1252_stdout_offline_fields_preserves_unicode(monkeypatch, capsys):
 @pytest.mark.parametrize(
     "raw",
     [
-        '{"grids": [NaN]}',
-        '{"grids": [Infinity]}',
-        '{"grids": [-Infinity]}',
-        '{"grids": [1e400]}',
+        '{"grids": ["https://tiles.regrid.com/grid/{z}/{x}/{y}.json"], "extra": NaN}',
+        '{"grids": ["https://tiles.regrid.com/grid/{z}/{x}/{y}.json"], "extra": Infinity}',
+        '{"grids": ["https://tiles.regrid.com/grid/{z}/{x}/{y}.json"], "extra": -Infinity}',
+        '{"grids": ["https://tiles.regrid.com/grid/{z}/{x}/{y}.json"], "extra": 1e400}',
     ],
 )
 @pytest.mark.parametrize("as_file", [False, True], ids=["inline", "file"])
@@ -367,6 +367,71 @@ def test_nonfinite_json_metadata_makes_no_request(monkeypatch, capsys, tmp_path,
         arg = f"@{path}"
     else:
         arg = raw
+    with pytest.raises(ValueError, match="^Expected valid JSON or @file containing JSON$") as info:
+        cli._object(arg)
+    assert info.value.__context__ is None
+    assert info.value.__cause__ is None
     assert cli.main(["grid", "10", "1", "2", "--metadata", arg]) == 1
     _assert_clean_failure(capsys, 0, BAD_INPUT)
     assert seen == []
+
+
+def test_cli_paging_stops_cleanly_on_oversized_cursor_id(monkeypatch, capsys):
+    page1 = {
+        "parcels": {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "id": 1, "properties": {}},
+                {"type": "Feature", "id": 1 << 63, "properties": {}},
+            ],
+        }
+    }
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, json=page1))
+    code = cli.main([*POINT, "--max-records", "4", "--options", '{"limit":2}'])
+    assert code == 0
+    assert len(seen) == 1
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    assert data["pages"] == 1 and data["complete"] is False
+    assert [f["id"] for f in data["parcels"]["features"]] == [1, 1 << 63]
+    assert err.splitlines() == [
+        "regrid: up to 2 requests for 4 records",
+        "regrid: paging stopped: no cursor in response",
+        "regrid: requests made: 1",
+    ]
+
+
+def test_partial_recovery_broken_pipe_still_reports_stderr_accounting(monkeypatch, capsys):
+    calls = 0
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "parcels": {
+                        "type": "FeatureCollection",
+                        "features": [{"type": "Feature", "id": 1, "properties": {}}],
+                    }
+                },
+            )
+        return httpx.Response(500, json={"message": "boom"})
+
+    seen = _install(monkeypatch, handle)
+
+    def broken_print(_value):
+        raise BrokenPipeError("broken pipe")
+
+    monkeypatch.setattr(cli, "_print_json", broken_print)
+    code = cli.main([*POINT, "--max-records", "2", "--options", '{"limit":1}'])
+    assert code == 1
+    assert len(seen) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        "regrid: up to 2 requests for 2 records",
+        "regrid: Regrid returned HTTP 500",
+        "regrid: requests made: 2",
+    ]

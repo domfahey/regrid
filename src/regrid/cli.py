@@ -882,7 +882,7 @@ def main(argv: list[str] | None = None) -> int:
             partial = partial_paged_result(progress, on_note=_cli_paging_note)
             try:
                 _print_json(partial)
-            except (ValueError, RecursionError):
+            except (ValueError, RecursionError, OSError):
                 pass
         print(f"regrid: {message}", file=sys.stderr)
         print(f"regrid: requests made: {count}", file=sys.stderr)
