@@ -92,6 +92,51 @@ def test_custom_origin_relative_path_query_values_and_empty_grid():
     assert len(seen) == 1
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "grid/{z}/{x}/{y}",
+        "/service/grid/{z}/{x}/{y}",
+        "https://tiles.example.test/service/grid/{z}/{x}/{y}",
+    ],
+)
+def test_path_prefixed_base_accepts_templates_inside_service(template):
+    seen = []
+    with RegridClient(
+        TOKEN,
+        tiles_base_url="https://tiles.example.test/service",
+        transport=response_transport([GRID], seen=seen),
+    ) as client:
+        assert client.grid(10, 1, 0, metadata={"grid": template}) == GRID
+    (request,) = seen
+    assert request.url.path == "/service/grid/10/1/0"
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "/internal-app/{z}/{x}/{y}",
+        "/service-other/{z}/{x}/{y}",
+        "/service",
+        "../internal-app/{z}/{x}/{y}",
+        "/service/../internal-app/{z}/{x}/{y}",
+        "/service/%2e%2e/internal-app/{z}/{x}/{y}",
+        "/service/grid%2F..%2F..%2Finternal-app/{z}/{x}/{y}",
+        "https://tiles.example.test/internal-app/{z}/{x}/{y}",
+    ],
+)
+def test_path_prefixed_base_rejects_templates_outside_service(template):
+    with RegridClient(
+        TOKEN,
+        tiles_base_url="https://tiles.example.test/service",
+        transport=response_transport([]),
+    ) as client:
+        with pytest.raises(ValueError, match="^Unsafe UTFGrid endpoint in TileJSON$") as caught:
+            client.grid(10, 0, 0, metadata={"grid": template})
+        assert client.request_count == 0
+    assert caught.value.__context__ is None
+
+
 MISSING = "TileJSON must advertise a UTFGrid endpoint"
 UNSAFE = "Unsafe UTFGrid endpoint in TileJSON"
 NOT_OBJECT = "UTFGrid metadata must be a TileJSON object"
