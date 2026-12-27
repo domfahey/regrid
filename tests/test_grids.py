@@ -112,6 +112,20 @@ def test_path_prefixed_base_accepts_templates_inside_service(template):
     assert request.url.path == "/service/grid/10/1/0"
 
 
+def test_path_prefixed_base_accepts_singly_encoded_characters():
+    seen = []
+    with RegridClient(
+        TOKEN,
+        tiles_base_url="https://tiles.example.test/service",
+        transport=response_transport([GRID], seen=seen),
+    ) as client:
+        template = "/service/100%25%20grid/{z}/{x}/{y}?label=a%252fb"
+        assert client.grid(10, 1, 0, metadata={"grid": template}) == GRID
+    (request,) = seen
+    assert request.url.path == "/service/100% grid/10/1/0"
+    assert request.url.params["label"] == "a%2fb"
+
+
 @pytest.mark.parametrize(
     "template",
     [
@@ -122,6 +136,11 @@ def test_path_prefixed_base_accepts_templates_inside_service(template):
         "/service/../internal-app/{z}/{x}/{y}",
         "/service/%2e%2e/internal-app/{z}/{x}/{y}",
         "/service/grid%2F..%2F..%2Finternal-app/{z}/{x}/{y}",
+        "/service/%252e%252e/internal-app/{z}/{x}/{y}",
+        "/service/%25252E%25252E/internal-app/{z}/{x}/{y}",
+        "/service/%25%32%65%25%32%65/internal-app/{z}/{x}/{y}",
+        "/service/..%252finternal-app/{z}/{x}/{y}",
+        "/service/..%255cinternal-app/{z}/{x}/{y}",
         "https://tiles.example.test/internal-app/{z}/{x}/{y}",
     ],
 )

@@ -52,8 +52,11 @@ def _within_base_path(base: httpx.URL, url: httpx.URL) -> bool:
         return True
     raw_path = url.raw_path.split(b"?", 1)[0].decode("ascii")
     path = unquote(raw_path)
+    # An escape surviving one decode is ambiguous: a proxy that decodes again could
+    # turn it into a dot segment or separator and leave the prefix.
     return (
         "%2f" not in raw_path.lower()
+        and unquote(path) == path
         and not any(segment in {".", ".."} for segment in path.split("/"))
         and path.startswith(prefix + "/")
     )
