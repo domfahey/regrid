@@ -1246,6 +1246,37 @@ def test_export_non_finite_reports_one_line_and_writes_nothing(tmp_path, capsys)
     assert not gj.exists() and not csv_out.exists()
 
 
+def _with_gisacre_literal(tmp_path, literal):
+    placeholder = 987654.321
+    parcels = {"type": "FeatureCollection", "features": [good_feature(ll_gisacre=placeholder)]}
+    text = json.dumps({"parcels": parcels})
+    assert text.count(str(placeholder)) == 1
+    response = tmp_path / "r.json"
+    response.write_text(text.replace(str(placeholder), literal), encoding="utf-8")
+    return response
+
+
+@pytest.mark.parametrize("literal", ["1e999", "-1e999"])
+@pytest.mark.parametrize("operation", ["render", "export", "merge"])
+def test_overflowing_json_number_is_rejected(tmp_path, literal, operation):
+    response = _with_gisacre_literal(tmp_path, literal)
+    out = tmp_path / "out"
+    with pytest.raises(MapError, match="not JSON"):
+        if operation == "render":
+            parcel_map.render(response, out)
+        elif operation == "export":
+            parcel_map.export(response, csv_path=out)
+        else:
+            parcel_map.merge_responses([response], out)
+    assert not out.exists()
+
+
+def test_finite_exponent_json_number_is_accepted(tmp_path):
+    response = _with_gisacre_literal(tmp_path, "1.5e2")
+    parcel_map.render(response, tmp_path / "m.html")
+    assert ["GIS acres", "150.0"] in embedded_data(tmp_path / "m.html")[0]["facts"]
+
+
 @pytest.mark.parametrize("replace", [False, True])
 def test_export_refuses_output_equal_to_response(tmp_path, replace):
     response = write_response(tmp_path / "r.json", good_feature())

@@ -49,11 +49,19 @@ def _reject_non_finite(_token: str) -> NoReturn:
     raise MapError("Response contains a value that is not JSON (NaN or Infinity)")
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        _reject_non_finite(token)
+    return value
+
+
 def _load_json(path: Path, invalid_message: str) -> Any:
     try:
         return json.loads(
             Path(path).read_text(encoding="utf-8"),
             parse_constant=_reject_non_finite,
+            parse_float=_finite_float,
         )
     except MapError:
         raise
