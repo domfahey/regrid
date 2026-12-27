@@ -432,11 +432,12 @@ def _check_us_paths(feature: dict[str, Any], *, prefix: str = "") -> None:
 
 
 def feature_uuid(feature: Any) -> str | None:
-    """The parcel's ll_uuid: a non-empty ``properties.ll_uuid``, else ``properties.fields.ll_uuid``."""
-    properties = feature.get("properties") if isinstance(feature, dict) else None
-    if not isinstance(properties, dict):
+    """The parcel's non-empty ll_uuid from ``properties``, ``properties.fields``, or the root."""
+    if not isinstance(feature, dict):
         return None
-    for source in (properties, properties.get("fields")):
+    properties = feature.get("properties")
+    fields = properties.get("fields") if isinstance(properties, dict) else None
+    for source in (properties, fields, feature):
         value = source.get("ll_uuid") if isinstance(source, dict) else None
         if isinstance(value, str) and value:
             return value
@@ -996,7 +997,7 @@ def _core_value(feature: dict[str, Any], name: str, fields: dict[str, Any] | Non
     if name == "ll_uuid":
         properties = feature.get("properties")
         empty = None
-        for source in (properties, resolved_fields):
+        for source in (properties, resolved_fields, feature):
             value = source.get("ll_uuid") if isinstance(source, dict) else None
             if value == "":
                 empty = value

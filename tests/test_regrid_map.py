@@ -1468,6 +1468,49 @@ def test_export_reads_fields_only_ll_uuid(tmp_path):
     assert props["ll_uuid"] == "00000000-0000-4000-8000-0000000000aa"
 
 
+def _root_only(uuid="abc"):
+    item = good_feature()
+    del item["properties"]["ll_uuid"]
+    item["properties"]["fields"].pop("ll_uuid", None)
+    item["ll_uuid"] = uuid
+    return item
+
+
+def test_feature_uuid_falls_back_to_feature_root():
+    uuid = parcel_map.feature_uuid
+    assert uuid({"ll_uuid": "root", "properties": {}}) == "root"
+    assert uuid({"ll_uuid": "root", "properties": {"fields": {"ll_uuid": "b"}}}) == "b"
+    assert uuid({"ll_uuid": "root", "properties": {"ll_uuid": "a"}}) == "a"
+    assert uuid({"ll_uuid": "root"}) == "root"
+    assert uuid({"ll_uuid": ""}) is None
+
+
+def test_export_reads_root_only_ll_uuid(tmp_path):
+    response = write_response(tmp_path / "r.json", _root_only())
+    parcel_map.export(response, csv_path=tmp_path / "o.csv", geojson_path=tmp_path / "o.geojson")
+    assert _rows(tmp_path / "o.csv")[1][CORE_COLUMNS.index("ll_uuid")] == "abc"
+    props = json.loads((tmp_path / "o.geojson").read_text(encoding="utf-8"))["features"][0][
+        "properties"
+    ]
+    assert props["ll_uuid"] == "abc"
+
+
+def test_export_prefers_nested_ll_uuid_over_root(tmp_path):
+    item = _root_only("root")
+    item["properties"]["fields"]["ll_uuid"] = "nested"
+    response = write_response(tmp_path / "r.json", item)
+    parcel_map.export(response, csv_path=tmp_path / "o.csv")
+    assert _rows(tmp_path / "o.csv")[1][CORE_COLUMNS.index("ll_uuid")] == "nested"
+
+
+def test_root_only_ll_uuid_subject_excluded_from_neighbours(tmp_path):
+    subject = _root_only()
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", subject)
+    summary = parcel_map.render(response, tmp_path / "m.html", neighbours_path=near)
+    assert summary["neighbours"] == 0
+
+
 def test_export_keeps_numeric_properties_ll_uuid_as_given(tmp_path):
     item = good_feature()
     item["properties"]["ll_uuid"] = 12345
