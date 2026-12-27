@@ -2,9 +2,21 @@
 
 User-visible changes are grouped by release using the categories from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbering follows [Semantic Versioning](https://semver.org/); the current `0.x` API remains under development.
 
-The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.9.0` (`sdk-v0.9.0`) and Regrid Research `0.9.13` (`regrid-research-v0.9.13`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
+The Python SDK/CLI and the Regrid Research plugin are versioned independently. The latest tagged releases are SDK `0.10.0` (`sdk-v0.10.0`) and Regrid Research `0.9.14` (`regrid-research-v0.9.14`); the first were SDK `0.3.0` and Regrid Research `0.8.0`. Keep pending changes under Unreleased until the next release is prepared.
 
 ## Unreleased
+
+## [SDK 0.10.0][sdk-v0.10.0] and [Regrid Research 0.9.14][regrid-research-v0.9.14] - 2026-12-26
+
+Minor SDK/CLI release adding stdlib offline US `/parcels/query` filter validation (`regrid.offline.fields.validate_filter_structure()`, `validate_catalog_filters()`, `validate_query_filters()`, and `fields.py validate-query`) shared as the single source of truth with `regrid.query_catalog` (Proposal 022 Option A, PR #57), alongside Cycle 3 hardening across `scripts/verify_dist.py`, CLI JSON stdout encoding and finite JSON parsing (`src/regrid/cli.py`), offline map export UTF-8 `MapError` wrapping (`src/regrid/offline/map.py`), and bounded signed-64-bit `offset_id` validation & paging cursor guards (`src/regrid/requests.py`, `src/regrid/paging.py`) (PR #56), paired with Regrid Research `0.9.14` shipping synced `scripts/fields.py validate-query`, `scripts/map.py` UTF-8 export hardening, and updated `mcp-tools.md`/`SKILL.md`/`cli.md` routing. Verified at release:
+- zero-token live `make schema-check` on `2026-12-26` (0 credentials, 0 parcel charges): all 5 public US `/schemas/*` catalogs passed with `0` missing, `0` extra, and `0` type differences (`parcel` 169, `zoning` 26, `building` 19, `address` 37, `enhanced_ownership` 60)
+- authorized `make doctor` and `make live` on `2026-12-26` against SDK `0.10.0` using `x-regrid-token` header auth (`169` schema definitions, `0` type differences, geometry present, observed record delta `1`)
+- `make check` (`2,785` mocked tests, `99.43%` combined coverage, all 22 module gates `>= 95.00%`, `mypy --strict` on 36 files, expanded Ruff on 163 files), `make e2e` (`64` passed), `make browser-qa` (`5/5` passed offline using SRI-verified Leaflet `1.9.4` fixtures and `5/5` passed with `--live-cdn` against live `unpkg.com` and Esri World_Imagery), `make eval-validate` (`27` fixtures/rubrics, normal and `python -O`), `claude plugin validate --strict` (`0` warnings), and `scripts/verify_dist.py --smoke-install` (`34`-file sdist, `33`-file wheel, isolated wheel install PASS)
+
+Unverified at release:
+- fresh `make live-full` against `0.10.0` (`tile`/`grid` returned `HTTP 403` during the `2026-12-13` `make live-full` run on `0.6.1` and the `2026-12-15` 4-request Tileserver probe on `0.8.0`; prior `2026-11-29` `0.6.0` run passed all 24 active checks)
+- fresh Claude Code, Claude apps, and Cowork host UI/map checks against `0.9.14` (HTML template and Leaflet rendering are unchanged since `0.9.10` and `make browser-qa` verified plain-browser rendering offline and `--live-cdn` on `2026-12-26`; last verified Claude Code host check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`; `claude_apps` and `cowork` remain `not_run`)
+- Enterprise typeahead (`/parcels/typeahead`) and fresh offline model evaluations against `0.9.14` (last real Claude CLI model evals were recorded for `0.9.7`/`0.9.8` on `2026-11-24`)
 
 ### Added
 
@@ -560,3 +572,5 @@ Describe user-facing changes rather than copying commit logs. Add repository com
 [regrid-research-v0.9.12]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.12
 [sdk-v0.9.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.9.0
 [regrid-research-v0.9.13]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.13
+[sdk-v0.10.0]: https://github.com/domfahey/regrid/releases/tag/sdk-v0.10.0
+[regrid-research-v0.9.14]: https://github.com/domfahey/regrid/releases/tag/regrid-research-v0.9.14
