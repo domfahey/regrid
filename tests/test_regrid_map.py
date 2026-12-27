@@ -2587,3 +2587,88 @@ def test_merge_responses_matches_paged_search_parity(tmp_path):
         key: value for key, value in paged_overlap.items() if key not in {"pages", "complete"}
     }
     assert overlap_merged == overlap_expected
+
+
+def test_antimeridian_all_candidates_shifts_both_sides_coherently(tmp_path):
+    west_geom = square(lon=179.8, lat=52.0, size=0.1)
+    east_geom = square(lon=-179.9, lat=52.0, size=0.1)
+    west = feature(west_geom, ll_uuid="00000000-0000-4000-8000-000000000011")
+    east = feature(east_geom, ll_uuid="00000000-0000-4000-8000-000000000012")
+    source = write_response(tmp_path / "r.json", west, east)
+    output = tmp_path / "m.html"
+
+    parcel_map.render(source, output, all_candidates=True)
+    embedded = embedded_data(output)
+    west_lons = [p[0] for p in embedded[0]["geometry"]["coordinates"][0]]
+    east_lons = [p[0] for p in embedded[1]["geometry"]["coordinates"][0]]
+    assert min(west_lons) == pytest.approx(179.8) and max(west_lons) == pytest.approx(179.9)
+    assert min(east_lons) == pytest.approx(180.1) and max(east_lons) == pytest.approx(180.2)
+
+    geojson_out = tmp_path / "out.geojson"
+    parcel_map.export(source, geojson_path=geojson_out)
+    exported = json.loads(geojson_out.read_text(encoding="utf-8"))["features"]
+    assert exported[0]["geometry"] == west_geom
+    assert exported[1]["geometry"] == east_geom
+
+
+def test_antimeridian_subject_and_neighbour_shift_coherently(tmp_path):
+    crossing = _ring([[179.95, 52.0], [-179.95, 52.0], [-179.95, 52.1], [179.95, 52.1]])
+    east_neighbour_geom = square(lon=-179.9, lat=52.0, size=0.1)
+    subject = feature(crossing)
+    subject["properties"]["ll_uuid"] = "00000000-0000-4000-8000-000000000021"
+    neighbour = feature(east_neighbour_geom)
+    neighbour["properties"]["ll_uuid"] = "00000000-0000-4000-8000-000000000022"
+    subject_path = write_response(tmp_path / "s.json", subject)
+    neighbours_path = write_response(tmp_path / "n.json", neighbour)
+    output = tmp_path / "m.html"
+
+    summary = parcel_map.render(subject_path, output, neighbours_path=neighbours_path)
+    assert summary["neighbours"] == 1
+    subject_lons = [p[0] for p in embedded_data(output)[0]["geometry"]["coordinates"][0]]
+    neighbour_lons = [
+        p[0] for p in embedded_data(output, "neighbour-data")[0]["geometry"]["coordinates"][0]
+    ]
+    assert min(subject_lons) == pytest.approx(179.95) and max(subject_lons) == pytest.approx(180.05)
+    assert min(neighbour_lons) == pytest.approx(180.1) and max(neighbour_lons) == pytest.approx(
+        180.2
+    )
+
+
+def test_antimeridian_shifts_fallback_point_and_preserves_caller_neighbours():
+    west_poly = feature(square(lon=179.8, lat=52.0, size=0.1))
+    east_point = feature(None, lat="52.05", lon="-179.85")
+    west_point = feature(None, lat="52.05", lon="179.85")
+    east_neighbour = {
+        "title": "East neighbour",
+        "facts": [["Address", "East neighbour"]],
+        "geometry": square(lon=-179.9, lat=52.0, size=0.1),
+    }
+    synthetic_neighbour = {"owner": "No Geometry LLC", "coords": []}
+    original_coords = json.loads(json.dumps(east_neighbour["geometry"]["coordinates"]))
+
+    page = parcel_map.render_html(
+        [west_poly, east_point, west_point],
+        candidates=True,
+        retrieved_at=None,
+        neighbours=[east_neighbour, synthetic_neighbour],
+    )
+
+    parcel_match = re.search(
+        r'<script type="application/json" id="parcel-data">(.*?)</script>', page
+    )
+    neighbour_match = re.search(
+        r'<script type="application/json" id="neighbour-data">(.*?)</script>', page
+    )
+    assert parcel_match is not None and neighbour_match is not None
+    items = json.loads(parcel_match.group(1))
+    neighbours = json.loads(neighbour_match.group(1))
+
+    assert items[1]["point"] == [52.05, pytest.approx(180.15)]
+    assert items[2]["point"] == [52.05, pytest.approx(179.85)]
+    neighbour_lons = [p[0] for p in neighbours[0]["geometry"]["coordinates"][0]]
+    assert min(neighbour_lons) == pytest.approx(180.1) and max(neighbour_lons) == pytest.approx(
+        180.2
+    )
+    assert neighbours[1] == synthetic_neighbour
+    # Caller-provided neighbour dicts must not be mutated in place.
+    assert east_neighbour["geometry"]["coordinates"] == original_coords

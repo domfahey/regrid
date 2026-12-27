@@ -128,18 +128,6 @@ def _eval_ast(expr: _MarkExpr, active: set[str]) -> bool:
     return any(_eval_ast(term, active) for term in expr.terms)
 
 
-def _eval_markexpr(markexpr: str, active: set[str]) -> bool | None:
-    if not markexpr.strip():
-        return False
-    expr = _parse_markexpr(markexpr)
-    if expr is None:
-        return None
-    try:
-        return _eval_ast(expr, active)
-    except (ValueError, RecursionError):
-        return None
-
-
 def _has_positive_var(expr: _MarkExpr, target: str, *, negated: bool = False) -> bool:
     if isinstance(expr, _Var):
         return expr.name == target and not negated

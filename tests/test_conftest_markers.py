@@ -82,8 +82,8 @@ def test_browser_selected_by_marker_false(markexpr: str) -> None:
 @pytest.mark.parametrize(
     ("markexpr", "active", "expected"),
     [
-        ("", set(), False),
-        ("   ", {"browser"}, False),
+        ("", set(), None),
+        ("   ", {"browser"}, None),
         ("foo-bar", {"foo-bar"}, True),
         ("foo-bar", {"foo"}, False),
         ("v1.2 and ns:tag", {"v1.2", "ns:tag"}, True),
@@ -101,16 +101,24 @@ def test_browser_selected_by_marker_false(markexpr: str) -> None:
         ("(" * 1500 + "browser" + ")" * 1500, {"browser"}, None),
     ],
 )
-def test_eval_markexpr(markexpr: str, active: set[str], expected: bool | None) -> None:
-    assert conftest._eval_markexpr(markexpr, active) is expected
+def test_parse_markexpr_and_eval_ast(
+    markexpr: str, active: set[str], expected: bool | None
+) -> None:
+    expr = conftest._parse_markexpr(markexpr)
+    if expected is None:
+        assert expr is None
+    else:
+        assert expr is not None
+        assert conftest._eval_ast(expr, active) is expected
 
 
-def test_parse_and_eval_catch_recursion_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*_args: Any, **_kwargs: Any) -> bool:
+def test_parse_markexpr_catches_recursion_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
         raise RecursionError("simulated stack overflow")
 
-    monkeypatch.setattr(conftest, "_eval_ast", boom)
-    assert conftest._eval_markexpr("browser", {"browser"}) is None
+    monkeypatch.setattr(conftest, "_Var", boom)
+    assert conftest._parse_markexpr("browser") is None
+    assert conftest._browser_selected_by_marker("browser") is False
 
 
 @dataclass

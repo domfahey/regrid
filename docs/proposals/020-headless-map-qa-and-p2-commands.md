@@ -35,7 +35,7 @@
 
 | Mode | Behaviour | Purpose |
 |---|---|---|
-| **Default (offline CI)** | Playwright `page.route()` fulfills `unpkg.com` Leaflet CSS/JS from vendored local `1.9.4` assets (preserving Chromium's real SHA-256 SRI checks) and fulfills `server.arcgisonline.com` tile URLs with a synthetic `image/png` tile; aborts and fails on any other external URL. | Deterministic, zero-network CI verification of HTML, JS, CSS, DOM, and XSS. |
+| **Default (offline CI)** | Playwright `context.route()` (initially `page.route()`, hardened to `context.route()` in Cycle 2) fulfills `unpkg.com` Leaflet CSS/JS from vendored local `1.9.4` assets (preserving Chromium's real SHA-256 SRI checks) and fulfills `server.arcgisonline.com` tile URLs with a synthetic `image/png` tile; aborts and fails on any other external URL. | Deterministic, zero-network CI verification of HTML, JS, CSS, DOM, and XSS. |
 | **`--live-cdn` (local release gate)** | Passes through `unpkg.com` and `server.arcgisonline.com` only (still zero Regrid API calls). | Confirms upstream SRI hashes (`LEAFLET_CSS_SRI`, `LEAFLET_JS_SRI`) and live Esri tile availability. |
 
 ### Exact Selectors & Synthetic Test Matrix
@@ -57,7 +57,7 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
 `endpoints.json` confirms `/parcels/owner` accepts only `owner`, `path`, `limit`, and `return_*` flags—it supports **neither** `return_count` **nor** `offset_id` paging (also reflected in `cli.md:29,53`). Building an `owner-portfolio` command therefore requires `/parcels/query` with `fields[owner][ilike]` (`owner` is `queryable: True`, `datatype: text`, `standardized: "some"` in `src/regrid/data/parcel_fields.json`) plus a required geographic scope (`path` or `geojson`):
 
 1. **Require inputs**: Owner search string + US geographic scope (`path`, e.g. `/us/nj/camden`, or `geojson`); stop and ask if scope is missing (never send an unfiltered `/parcels/query`).
-2. **Count check (1 request, 0 records)**: Reserve 1 `kind="diagnostic"` (`record_limit=0`) attempt in a `1.1` `batch.md` ledger and call `/parcels/query` with `fields[owner][ilike]=<owner>`, scope, `return_count=true`, `limit=1` (or CLI `regrid query --fields '{"owner":{"ilike":"<owner>"}}' --options '{"path":"/us/...","return_count":true,...}' --validate-fields`).
+2. **Count check (1 request, 0 records)**: Reserve 1 `kind="diagnostic"` (`record_limit=0`) attempt in a `1.1` `batch.md` ledger and call `/parcels/query` with `fields[owner][ilike]=<owner>`, scope, `return_count=true`, `return_parcels=false` (updated from draft `limit=1` in Cycle 2, PR #54, to match `commands/owner-portfolio.md`).
 3. **Budget gate**: Report the matched parcel count and wait for user approval of an explicit record budget `N` (enforcing `K = ceil(N / limit)` requests).
 4. **Bounded retrieval**:
    - **MCP**: Page with `offset_id=0` on page 1, advancing `offset_id` to the last feature's `id` (`mcp-tools.md:85-91`), `return_geometry=false`, `return_stacked=false`, and all 4 premium flags `false`; reserve pages `2..K` with `authorized_retry=True`.
@@ -98,10 +98,10 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
 ## Phase B Implementation Status (Completed 2026-12-15, PR #51, `0dbed67`)
 
 - **Decision 1 (Approved & implemented):**
-  - [x] Updated `pyproject.toml` (`browser` dependency group + `browser` pytest marker), `tests/conftest.py`, and `Makefile` (`make browser-qa`, keeping `make check` and non-e2e CI browser-free).
+  - [x] Updated `pyproject.toml` (`browser` dependency group + `browser` pytest marker), `tests/conftest.py`, and `Makefile` (`make browser-qa`, keeping `make check` and non-e2e CI browser-free; Cycle 2 PR #54 added the dedicated Ubuntu `browser-qa` CI job and switched `tests/test_map_browser.py` to `context.route()`).
   - [x] Added `tests/test_map_browser.py` + vendored SRI-verified offline Leaflet `1.9.4` fixture under `tests/fixtures/leaflet-1.9.4/` (marked `-text` in `.gitattributes`); kept `map-hosts-0.9.12.json` host statuses `"not_run"`.
 - **Decision 2 (Built & shipped in Regrid Research `0.9.12`):**
-  - [x] Authored `plugins/regrid-research/commands/owner-portfolio.md` obeying `tests/test_claude_plugins.py`; generalized `test_command_uses_skill_prefixed_paths_and_states_hosts` + added `test_owner_portfolio_command_is_bounded_and_scoped`.
+  - [x] Authored `plugins/regrid-research/commands/owner-portfolio.md` obeying `tests/test_claude_plugins.py`; generalized `test_command_uses_skill_prefixed_paths_and_states_hosts` + added `test_owner_portfolio_command_is_bounded_and_scoped` (Cycle 2 PR #54 updated Step 1 to `return_parcels=false` without `limit=1` and wired Step 4 to offline `map.py merge` before CSV export).
   - [x] Shipped in plugin `0.9.12` (PR #52) with `.claude-plugin/icon.png` (`0` strict validator warnings), updated `changelog.md` and `map-hosts-0.9.12.json`, and verified `make eval-validate`, `claude plugin validate ./plugins/regrid-research --strict`, `make browser-qa` (offline + `--live-cdn`), and `make check`.
 - **Decision 3 (Deferred — Option C):**
   - Left unimplemented by design; recorded in `todos.md` under `Not doing (left out on purpose)`.

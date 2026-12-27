@@ -15,7 +15,7 @@ Keep single-request client methods strictly single-request, and isolate bounded 
 - Explicit opt-in bounded paging lives in `paged_search()`, `paged_search_typed()`, `partial_paged_result()`, and `PagingError`, shared by CLI `--max-records`.
 - Paging starts at `offset_id=0`, validates incompatible options (`return_count`, `return_parcels=False`, `offset_id`, `fields[...][order]`, POST `point`, limit bounds) before page 1 is sent, and caps requests at `ceil(max_records / limit)`.
 - Every returned parcel row counts against `max_records` before deduplication. Numeric cursor IDs (int or ASCII digits) deduplicate by numeric value while retaining the first representation.
-- Paging stops with `complete: false` (never skipping silently) on missing continuation lists, provider over-returns (`len(page) > requested_limit`), non-ascending cursor IDs, missing cursors, or repeat-only pages. `paged_search_typed` validates each raw page before merging or updating `progress`.
+- Paging stops with `complete: false` (never skipping silently) on missing continuation lists, provider over-returns (`len(page) > requested_limit`), record budget exhaustion (`record budget reached`), non-ascending cursor IDs, missing or out-of-range (`> MAX_OFFSET_ID`) cursors, or repeat-only pages. `paged_search_typed` validates each raw page before merging or updating `progress`.
 
 ## Consequences
 

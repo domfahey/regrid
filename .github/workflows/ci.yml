@@ -36,7 +36,7 @@ jobs:
       - if: matrix.python == '3.12'
         run: uv build
       - if: matrix.python == '3.12'
-        run: .venv/bin/python scripts/verify_dist.py --smoke-install
+        run: .venv/bin/python scripts/verify_dist.py --smoke-install --verify-plugins
   browser-qa:
     runs-on: ubuntu-latest
     timeout-minutes: 15

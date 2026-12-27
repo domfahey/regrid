@@ -242,55 +242,35 @@ def _check_json_value(value: Any, max_depth: int = MAX_NESTING_DEPTH) -> None:
         if next_depth > max_depth:
             raise ValidationError(_NESTING_LIMIT_ERROR)
         if _type(current) is dict_t or isinstance(current, dict_t):
-            for key, item in current.items():
-                if _type(key) is str_t:
-                    if not key.isascii():
-                        _check_utf8(key)
-                elif isinstance(key, str_t):
+            for key in current:
+                if _type(key) is str_t or isinstance(key, str_t):
                     if not key.isascii():
                         _check_utf8(key)
                 else:
                     raise ValidationError(_FINITE_JSON_ERROR)
-                t = _type(item)
-                if t is str_t:
-                    if not item.isascii():
-                        _check_utf8(item)
-                elif item is None or t is bool_t:
-                    continue
-                elif t is dict_t or t is list_t:
-                    if item or next_depth >= max_depth:
-                        stack_append((item, next_depth))
-                elif t is int_t:
-                    if int_bit_threshold > 0 and item.bit_length() > int_bit_threshold:
-                        _check_int_digits(item, int_bit_threshold)
-                elif t is float_t:
-                    if not isfinite(item):
-                        raise ValidationError(_FINITE_JSON_ERROR)
-                elif isinstance(item, (dict_t, list_t, tuple)):
-                    stack_append((item, next_depth))
-                else:
-                    _check_json_scalar(item)
+            items = current.values()
         else:
-            for item in current:
-                t = _type(item)
-                if t is str_t:
-                    if not item.isascii():
-                        _check_utf8(item)
-                elif item is None or t is bool_t:
-                    continue
-                elif t is dict_t or t is list_t:
-                    if item or next_depth >= max_depth:
-                        stack_append((item, next_depth))
-                elif t is int_t:
-                    if int_bit_threshold > 0 and item.bit_length() > int_bit_threshold:
-                        _check_int_digits(item, int_bit_threshold)
-                elif t is float_t:
-                    if not isfinite(item):
-                        raise ValidationError(_FINITE_JSON_ERROR)
-                elif isinstance(item, (dict_t, list_t, tuple)):
+            items = current
+        for item in items:
+            t = _type(item)
+            if t is str_t:
+                if not item.isascii():
+                    _check_utf8(item)
+            elif item is None or t is bool_t:
+                continue
+            elif t is dict_t or t is list_t:
+                if item or next_depth >= max_depth:
                     stack_append((item, next_depth))
-                else:
-                    _check_json_scalar(item)
+            elif t is int_t:
+                if int_bit_threshold > 0 and item.bit_length() > int_bit_threshold:
+                    _check_int_digits(item, int_bit_threshold)
+            elif t is float_t:
+                if not isfinite(item):
+                    raise ValidationError(_FINITE_JSON_ERROR)
+            elif isinstance(item, (dict_t, list_t, tuple)):
+                stack_append((item, next_depth))
+            else:
+                _check_json_scalar(item)
 
 
 def _clone_json(value: _T) -> _T:
@@ -349,108 +329,57 @@ def _clone_json(value: _T) -> _T:
     stack_pop = stack.pop
     while stack:
         current = stack_pop()
-        if _type(current) is dict_t:
-            for key, item in current.items():
-                item_type = _type(item)
-                if item_type in immutable:
-                    continue
-                if item_type is dict_t:
-                    if item:
-                        copied_dict = item.copy()
-                        current[key] = copied_dict
-                        stack_append(copied_dict)
+        pairs: Any = current.items() if _type(current) is dict_t else enumerate(current)
+        for slot, item in pairs:
+            item_type = _type(item)
+            if item_type in immutable:
+                continue
+            if item_type is dict_t:
+                if item:
+                    copied_dict = item.copy()
+                    current[slot] = copied_dict
+                    stack_append(copied_dict)
+                else:
+                    current[slot] = {}
+            elif item_type is list_t:
+                if item:
+                    copied_list = item.copy()
+                    current[slot] = copied_list
+                    stack_append(copied_list)
+                else:
+                    current[slot] = []
+            elif item_type is tuple_t:
+                if item:
+                    buf = list(item)
+                    current[slot] = buf
+                    stack_append(buf)
+                    if tuple_fixups is None:
+                        tuple_fixups = [(current, slot, buf)]
                     else:
-                        current[key] = {}
-                elif item_type is list_t:
-                    if item:
-                        copied_list = item.copy()
-                        current[key] = copied_list
-                        stack_append(copied_list)
+                        tuple_fixups.append((current, slot, buf))
+            elif isinstance(item, dict_t):
+                copied_sub_dict = dict(item)
+                current[slot] = copied_sub_dict
+                if copied_sub_dict:
+                    stack_append(copied_sub_dict)
+            elif isinstance(item, list_t):
+                copied_sub_list = list(item)
+                current[slot] = copied_sub_list
+                if copied_sub_list:
+                    stack_append(copied_sub_list)
+            elif isinstance(item, tuple_t):
+                if item:
+                    buf = list(item)
+                    current[slot] = buf
+                    stack_append(buf)
+                    if tuple_fixups is None:
+                        tuple_fixups = [(current, slot, buf)]
                     else:
-                        current[key] = []
-                elif item_type is tuple_t:
-                    if item:
-                        buf = list(item)
-                        current[key] = buf
-                        stack_append(buf)
-                        if tuple_fixups is None:
-                            tuple_fixups = [(current, key, buf)]
-                        else:
-                            tuple_fixups.append((current, key, buf))
-                elif isinstance(item, dict_t):
-                    copied_sub_dict = dict(item)
-                    current[key] = copied_sub_dict
-                    if copied_sub_dict:
-                        stack_append(copied_sub_dict)
-                elif isinstance(item, list_t):
-                    copied_sub_list = list(item)
-                    current[key] = copied_sub_list
-                    if copied_sub_list:
-                        stack_append(copied_sub_list)
-                elif isinstance(item, tuple_t):
-                    if item:
-                        buf = list(item)
-                        current[key] = buf
-                        stack_append(buf)
-                        if tuple_fixups is None:
-                            tuple_fixups = [(current, key, buf)]
-                        else:
-                            tuple_fixups.append((current, key, buf))
-                    else:
-                        current[key] = ()
-                elif not isinstance(item, (str, int, float)):
-                    current[key] = deepcopy(item)
-        else:
-            for index, item in enumerate(current):
-                item_type = _type(item)
-                if item_type in immutable:
-                    continue
-                if item_type is dict_t:
-                    if item:
-                        copied_dict = item.copy()
-                        current[index] = copied_dict
-                        stack_append(copied_dict)
-                    else:
-                        current[index] = {}
-                elif item_type is list_t:
-                    if item:
-                        copied_list = item.copy()
-                        current[index] = copied_list
-                        stack_append(copied_list)
-                    else:
-                        current[index] = []
-                elif item_type is tuple_t:
-                    if item:
-                        buf = list(item)
-                        current[index] = buf
-                        stack_append(buf)
-                        if tuple_fixups is None:
-                            tuple_fixups = [(current, index, buf)]
-                        else:
-                            tuple_fixups.append((current, index, buf))
-                elif isinstance(item, dict_t):
-                    copied_sub_dict = dict(item)
-                    current[index] = copied_sub_dict
-                    if copied_sub_dict:
-                        stack_append(copied_sub_dict)
-                elif isinstance(item, list_t):
-                    copied_sub_list = list(item)
-                    current[index] = copied_sub_list
-                    if copied_sub_list:
-                        stack_append(copied_sub_list)
-                elif isinstance(item, tuple_t):
-                    if item:
-                        buf = list(item)
-                        current[index] = buf
-                        stack_append(buf)
-                        if tuple_fixups is None:
-                            tuple_fixups = [(current, index, buf)]
-                        else:
-                            tuple_fixups.append((current, index, buf))
-                    else:
-                        current[index] = ()
-                elif not isinstance(item, (str, int, float)):
-                    current[index] = deepcopy(item)
+                        tuple_fixups.append((current, slot, buf))
+                else:
+                    current[slot] = ()
+            elif not isinstance(item, (str, int, float)):
+                current[slot] = deepcopy(item)
 
     if tuple_fixups is not None:
         for parent, key_or_index, buf in reversed(tuple_fixups):

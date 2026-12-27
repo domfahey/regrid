@@ -59,6 +59,41 @@ REQUIRED_WHEEL_FILES: tuple[str, ...] = (
 
 REQUIRED_DIST_INFO_FILES: tuple[str, ...] = ("METADATA", "WHEEL", "RECORD")
 
+PLUGIN_MANIFEST_REL = Path("plugins/regrid-research/.claude-plugin/plugin.json")
+PLUGIN_MCP_URL = "https://support.regrid.com/mcp"
+PLUGIN_ALLOWED_DOTFILES: frozenset[str] = frozenset(
+    {".claude-plugin/plugin.json", ".claude-plugin/icon.png", ".mcp.json"}
+)
+PLUGIN_REQUIRED_FILES: tuple[str, ...] = (
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/icon.png",
+    ".mcp.json",
+    "README.md",
+    "PRIVACY.md",
+    "LICENSE",
+    "skills/property-research/SKILL.md",
+    "skills/setup/SKILL.md",
+    "skills/property-research/scripts/workflow.py",
+    "skills/property-research/scripts/map.py",
+    "skills/property-research/scripts/fields.py",
+    "skills/property-research/scripts/freshness.py",
+    "commands/address-map.md",
+    "commands/owner-portfolio.md",
+)
+SKILL_REQUIRED_FILES: tuple[str, ...] = (
+    "property-research/SKILL.md",
+    "property-research/LICENSE",
+    "property-research/scripts/workflow.py",
+    "property-research/scripts/map.py",
+    "property-research/scripts/fields.py",
+    "property-research/scripts/freshness.py",
+)
+PLUGIN_VARIANTS: tuple[tuple[str, str], ...] = (
+    ("regrid-research-cowork", "cowork"),
+    ("regrid-research-claude-code", "claude-code"),
+    ("regrid-property-research-skill", "skill"),
+)
+
 _WHEEL_FILENAME_RE = re.compile(
     r"^(?P<dist>[A-Za-z0-9](?:[A-Za-z0-9._]*[A-Za-z0-9])?)"
     r"-(?P<version>[A-Za-z0-9_.+!]+)"
@@ -122,7 +157,7 @@ def _load_pyproject_metadata(project_root: Path) -> tuple[str, str, tuple[str, .
     )
 
 
-def _is_forbidden_path(relative: str) -> bool:
+def _is_forbidden_path(relative: str, *, allow_gitignore: bool = False) -> bool:
     parts = relative.split("/")
     if parts[0].lower() in FORBIDDEN_TOP_LEVEL_DIRS:
         return True
@@ -134,7 +169,7 @@ def _is_forbidden_path(relative: str) -> bool:
             return True
         if low.startswith(("credentials", "secrets")) and low.endswith(".json"):
             return True
-        if low.startswith(".") and relative != ".gitignore":
+        if low.startswith(".") and not (allow_gitignore and relative == ".gitignore"):
             return True
     return False
 
@@ -207,7 +242,7 @@ def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
                     raise ValueError(f"Non-file entry not allowed in sdist: {raw_name}")
 
                 _validate_relative_path(stripped, label="sdist member")
-                if _is_forbidden_path(stripped):
+                if _is_forbidden_path(stripped, allow_gitignore=True):
                     raise ValueError(f"Forbidden path in sdist: {stripped}")
                 if not _is_allowed_sdist_path(stripped, only_include, project_root):
                     raise ValueError(
@@ -393,18 +428,120 @@ def smoke_install_wheel(
         raise ValueError("Isolated wheel smoke install output is missing addon schema entries")
 
 
+def _load_plugin_version(project_root: Path) -> str:
+    manifest_path = project_root / PLUGIN_MANIFEST_REL
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    version = raw.get("version") if isinstance(raw, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Plugin manifest version must be three numeric components")
+    return version
+
+
+def verify_plugin_archive(
+    zip_path: Path, *, variant: str, expected_version: str | None = None
+) -> list[str]:
+    """Verify a built Claude plugin or standalone skill ZIP for integrity, layout, and secrets."""
+    if variant not in {"cowork", "claude-code", "skill"}:
+        raise ValueError(f"Unknown plugin archive variant: {variant}")
+    members: list[str] = []
+    seen: set[str] = set()
+    manifest_bytes: bytes | None = None
+    mcp_bytes: bytes | None = None
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            bad_member = archive.testzip()
+            if bad_member is not None:
+                raise ValueError(f"Corrupt plugin archive member in {zip_path.name}: {bad_member}")
+            for info in archive.infolist():
+                name = info.filename
+                unix_mode = info.external_attr >> 16
+                file_type = stat.S_IFMT(unix_mode)
+                if file_type == stat.S_IFLNK:
+                    raise ValueError(f"Symlink entry not allowed in plugin archive: {name}")
+                if info.is_dir():
+                    raise ValueError(f"Directory entry not allowed in plugin archive: {name}")
+                if file_type not in (0, stat.S_IFREG):
+                    raise ValueError(f"Non-regular entry not allowed in plugin archive: {name}")
+                _validate_relative_path(name, label="plugin archive member")
+                if name not in PLUGIN_ALLOWED_DOTFILES and _is_forbidden_path(name):
+                    raise ValueError(f"Forbidden path in plugin archive: {name}")
+                if variant == "skill" and not name.startswith("property-research/"):
+                    raise ValueError(f"Unexpected path in standalone skill archive: {name}")
+                if name in seen:
+                    raise ValueError(f"Duplicate member in plugin archive: {name}")
+                data = archive.read(info)
+                _check_member_bytes(data, archive_kind="plugin archive", member_name=name)
+                if name == ".claude-plugin/plugin.json":
+                    manifest_bytes = data
+                elif name == ".mcp.json":
+                    mcp_bytes = data
+                seen.add(name)
+                members.append(name)
+    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+        raise ValueError(f"Invalid plugin archive {zip_path.name}: {exc}") from exc
+
+    required = SKILL_REQUIRED_FILES if variant == "skill" else PLUGIN_REQUIRED_FILES
+    missing = [entry for entry in required if entry not in seen]
+    if missing:
+        raise ValueError(f"Missing required plugin archive file(s): {', '.join(missing)}")
+
+    if variant in {"cowork", "claude-code"}:
+        if manifest_bytes is None:
+            raise ValueError("Missing required plugin archive file(s): .claude-plugin/plugin.json")
+        try:
+            manifest_doc: Any = json.loads(manifest_bytes.decode("utf-8"))
+        except ValueError:
+            raise ValueError(f"Invalid .claude-plugin/plugin.json in {zip_path.name}") from None
+        archived_version = manifest_doc.get("version") if isinstance(manifest_doc, dict) else None
+        if not isinstance(archived_version, str) or not re.fullmatch(
+            r"\d+\.\d+\.\d+", archived_version
+        ):
+            raise ValueError(f"Invalid plugin manifest version in {zip_path.name}")
+        if expected_version is not None and archived_version != expected_version:
+            raise ValueError(
+                f"Plugin archive {zip_path.name} manifest version {archived_version!r} "
+                f"does not match expected {expected_version!r}"
+            )
+        if mcp_bytes is None:
+            raise ValueError("Missing required plugin archive file(s): .mcp.json")
+        try:
+            mcp_doc: Any = json.loads(mcp_bytes.decode("utf-8"))
+        except ValueError:
+            raise ValueError(f"Invalid .mcp.json in {zip_path.name}") from None
+        expected_server: dict[str, Any] = {"type": "http", "url": PLUGIN_MCP_URL}
+        if variant == "claude-code":
+            expected_server["headers"] = {"x-regrid-token": "${REGRID_TOKEN}"}
+        if mcp_doc != {"mcpServers": {"regrid": expected_server}}:
+            raise ValueError(f"Unexpected .mcp.json configuration in {zip_path.name}")
+
+    return sorted(members)
+
+
+def verify_plugin_archives(dist_dir: Path, project_root: Path) -> list[tuple[str, int]]:
+    """Verify all three built plugin/skill ZIP archives in ``dist_dir``."""
+    version = _load_plugin_version(project_root)
+    results: list[tuple[str, int]] = []
+    for prefix, variant in PLUGIN_VARIANTS:
+        zip_path = dist_dir / f"{prefix}-{version}.zip"
+        if not zip_path.is_file():
+            raise FileNotFoundError(f"Expected plugin archive not found: {zip_path}")
+        members = verify_plugin_archive(zip_path, variant=variant, expected_version=version)
+        results.append((zip_path.name, len(members)))
+    return results
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Verify built sdist and wheel archives and optionally run an isolated wheel "
-            "CLI smoke test."
+            "Verify built sdist, wheel, and optionally plugin ZIP archives and an isolated "
+            "wheel CLI smoke test."
         )
     )
     parser.add_argument(
         "--dist-dir",
         type=Path,
         default=REPO_ROOT / "dist",
-        help="Directory containing built sdist and wheel archives (default: dist/)",
+        help="Directory containing built sdist, wheel, and plugin archives (default: dist/)",
     )
     parser.add_argument(
         "--project-root",
@@ -416,6 +553,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--smoke-install",
         action="store_true",
         help="Install the built wheel in an isolated uv environment and run an offline CLI check",
+    )
+    parser.add_argument(
+        "--verify-plugins",
+        action="store_true",
+        help="Also verify the built Cowork, Claude Code, and standalone skill ZIPs in dist/",
     )
     args = parser.parse_args(argv)
 
@@ -429,6 +571,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise FileNotFoundError(f"Expected wheel archive not found: {wheel_path}")
         sdist_members = verify_sdist(sdist_path, args.project_root)
         wheel_members = verify_wheel(wheel_path, dist_name=dist_name, version=version)
+        plugin_results = (
+            verify_plugin_archives(args.dist_dir, args.project_root) if args.verify_plugins else []
+        )
         if args.smoke_install:
             smoke_install_wheel(wheel_path)
     except (OSError, ValueError) as exc:
@@ -437,6 +582,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"PASS sdist {sdist_path.name} ({len(sdist_members)} files)")
     print(f"PASS wheel {wheel_path.name} ({len(wheel_members)} files)")
+    for plugin_name, file_count in plugin_results:
+        print(f"PASS plugin {plugin_name} ({file_count} files)")
     if args.smoke_install:
         print(f"PASS smoke-install {wheel_path.name}")
     return 0

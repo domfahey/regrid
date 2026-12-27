@@ -1,7 +1,7 @@
 # 0002: Synchronous Raw Dictionary Client with Opt-In Typed Facade
 
 - **Status:** Accepted
-- **Date:** 2026-10-27 (`843586a`, `297ea55`, `05fd61f`; refined through SDK `0.8.0`)
+- **Date:** 2026-10-27 (`843586a`, `297ea55`, `05fd61f`; refined through SDK `0.10.0`)
 
 ## Context
 

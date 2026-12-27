@@ -23,7 +23,7 @@ regrid = "regrid.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8", "pytest-cov>=7",
-    "ruff>=0.9",
+    "ruff>=0.13",
     "mypy>=1.10",
     "jsonschema>=4,<5",
     "ruamel.yaml>=0.19,<0.20",
