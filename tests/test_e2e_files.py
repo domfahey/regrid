@@ -2,11 +2,15 @@
 
 import csv
 import json
+import subprocess
+import sys
 import time
 
 import pytest
-from e2e_support import run_cli, run_cli_offline
+from e2e_support import e2e_env, run_cli, run_cli_offline
 from map_fixtures import feature, good_feature, square, write_response
+
+from regrid import schema_check
 
 pytestmark = pytest.mark.e2e
 
@@ -553,3 +557,56 @@ def test_merge_offline(tmp_path):
     replaced = run_cli_offline("merge", str(p1), "--output", str(out), "--replace")
     assert replaced.returncode == 0, replaced.stderr
     assert json.loads(replaced.stdout)["features"] == 2
+
+
+def test_schema_check_module_e2e_zero_token_pass_and_drift(regrid_server, tmp_path):
+    for name in schema_check.SCHEMA_NAMES:
+        defs = {
+            field: {"type": datatype}
+            for field, datatype in schema_check.expected_datatypes(name).items()
+        }
+        regrid_server.route(f"/api/v2/schemas/{name}", json={"schema": defs})
+
+    env = e2e_env(regrid_server.cert, tmp_path, token=TOKEN)
+    cmd = [sys.executable, "-m", "regrid.schema_check", "--base-url", regrid_server.api]
+    passed = subprocess.run(cmd, env=env, capture_output=True, timeout=20)
+    assert passed.returncode == 0, passed.stderr
+    assert passed.stderr == b""
+    no_token(passed)
+    assert len(regrid_server.requests) == 5
+    assert [req.path for req in regrid_server.requests] == [
+        f"/api/v2/schemas/{name}" for name in schema_check.SCHEMA_NAMES
+    ]
+    for req in regrid_server.requests:
+        assert req.method == "GET"
+        assert "x-regrid-token" not in req.headers
+        assert "authorization" not in req.headers
+        assert "token" not in req.params
+    assert passed.stdout.decode().splitlines() == [
+        f"PASS {name}: {len(schema_check.expected_datatypes(name))} definitions; "
+        "0 missing, 0 extra, 0 type differences"
+        for name in schema_check.SCHEMA_NAMES
+    ]
+
+    zoning_defs = {
+        field: {"type": datatype}
+        for field, datatype in schema_check.expected_datatypes("zoning").items()
+    }
+    dropped = next(iter(zoning_defs))
+    del zoning_defs[dropped]
+    zoning_defs["secret_upstream_col"] = {"type": "text"}
+    regrid_server.route("/api/v2/schemas/zoning", json={"schema": zoning_defs})
+
+    drifted = subprocess.run(cmd, env=env, capture_output=True, timeout=20)
+    assert drifted.returncode == 1
+    assert drifted.stderr == b""
+    no_token(drifted)
+    drift_out = drifted.stdout.decode()
+    assert dropped not in drift_out
+    assert "secret_upstream_col" not in drift_out
+    lines = drift_out.splitlines()
+    assert (
+        f"DRIFT zoning: {len(zoning_defs)} definitions; 1 missing, 1 extra, 0 type differences"
+        in lines
+    )
+    assert sum(line.startswith("PASS ") for line in lines) == 4

@@ -16,7 +16,9 @@ from typing import Any, Literal
 
 from .catalog import ADDON_SCHEMAS, load_addon_catalog, load_catalog
 from .client import RegridClient, RegridDecodeError, RegridError, RegridHTTPError
+from .config import ClientSettings
 from .models import SchemaField, SchemaResponse
+from .requests import safe_validate
 
 SchemaName = Literal["parcel", "zoning", "building", "address", "enhanced_ownership"]
 SCHEMA_NAMES: tuple[SchemaName, ...] = ("parcel", *ADDON_SCHEMAS)
@@ -161,11 +163,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
+    if args.base_url is not None:
+        try:
+            safe_validate(ClientSettings, {"base_url": args.base_url})
+        except ValueError:
+            print("FAIL schema check: invalid --base-url", file=sys.stderr)
+            return 2
     try:
         owned = _build_client(args.base_url)
-    except ValueError:
-        print("FAIL schema check: invalid --base-url", file=sys.stderr)
-        return 2
     except Exception:
         print("FAIL schema check initialization")
         return 1

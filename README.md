@@ -86,7 +86,8 @@ uv add /absolute/path/to/regrid
 | `make e2e` | Run subprocess and real local HTTPS tests |
 | `make browser-qa` | Run opt-in Playwright headless-browser QA tests for rendered HTML maps (`uv sync --group dev --group browser`; use `.venv/bin/python -m pytest -m browser --live-cdn` to check live `unpkg.com`/Esri) |
 | `make check` | Run lint, format-check, typecheck, and the coverage-gated mocked suite |
-| `uv build` | Build wheel and allowlisted source archives into `dist/` (verify with `.venv/bin/python scripts/verify_dist.py`) |
+| `uv build` | Build wheel and allowlisted source archives into `dist/` |
+| `make verify-dist` | Build sdist, wheel, and plugin ZIPs, then run `scripts/verify_dist.py --smoke-install --verify-plugins` |
 | `make plugin-build` (`.venv/bin/python scripts/build_claude_plugins.py`) | Build the Cowork, Claude Code, and standalone skill ZIPs into `dist/` |
 | `make sync` (`.venv/bin/python scripts/sync_skill_helpers.py [--check]`) | Copy `src/regrid/offline/*.py` into the skill's `scripts/` (byte-identical); `--check` fails on drift |
 | `make generate` | Regenerate `src/regrid/parcel_fields.py` and the skill's compact `references/fields.json` + addon `*_fields.json` catalogs from `src/regrid/data/` |
@@ -130,9 +131,9 @@ Every API command prints `regrid: requests made: N` on stderr. It is the last li
 
 - The cap is `ceil(N / limit)` requests. Every returned parcel row counts toward N, including duplicates. With N = 5 and a limit of 2, three full pages request 2, 2 and 1 rows.
 - The result adds `pages` and `complete` to the merged response. Numeric parcel IDs such as `42` and `"42"` count as the same ID, and the first representation survives. The CLI merges sibling lists and FeatureCollections, retains keys first seen on later pages (including metadata and nulls), and emits a paging note for incompatible collection shapes. It removes siblings associated only with parcels trimmed beyond N when their UUIDs identify them.
-- Check `complete` even on exit 0. A valid short page, including an empty features array, ends the search. Reaching N unique parcels also completes an ordered search within its limits. If repeated rows consume the budget first, the result can be incomplete.
+- Check `complete` even on exit 0. A valid short page, including an empty features array, ends the search. Reaching N unique parcels also completes an ordered search within its limits. If repeated rows consume the budget first, paging stops with `paging stopped: record budget reached` and `"complete": false`.
 - A missing or null `parcels` or `features` on a later page stops the search with `paging stopped: page has no parcels`. The CLI keeps the previous data and counts that request. A provider overrun stops with `paging stopped: page exceeded requested limit`. Both return `"complete": false`.
-- Cursor IDs must be non-negative integers or ASCII digit strings. The order check skips nonnumeric IDs. A repeated or decreasing numeric ID, an unusable next cursor or a page containing only repeats also stops paging as incomplete. If a later request fails or returns a malformed value such as a string in `parcels.features`, the CLI prints the partial result and exits 1.
+- Cursor IDs must be non-negative integers or matching ASCII digit strings; advancing the next `offset_id` cursor requires the ID to be at most signed 64-bit `9,223,372,036,854,775,807` (`2^63 - 1`). The order check skips nonnumeric IDs. A repeated or decreasing numeric ID, an unusable or oversized next cursor, or a page containing only repeats also stops paging as incomplete. If a later request fails or returns a malformed value such as a string in `parcels.features`, the CLI prints the partial result and exits 1.
 
 **Maps and exports.** `regrid map RESPONSE OUTPUT [--feature N] [--all-candidates] [--retrieved-at ISO] [--neighbours FILE] [--replace]` renders offline. The output must differ from both input files. `regrid address-map ADDRESS OUTPUT [--path SCOPE] [--save-response FILE] [--retrieved-at ISO] [--neighbours] [--replace]` makes one address request and saves the response next to the page by default. With `--neighbours`, a mappable subject with usable coordinates permits one extra request for up to 25 parcels within 100 m.
 

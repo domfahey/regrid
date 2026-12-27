@@ -1,7 +1,7 @@
 # 0001: US Parcel Scope Only
 
 - **Status:** Accepted
-- **Date:** 2026-11-18 (formalized in `b54e907`; maintained across SDK `0.3.0`–`0.8.0` and plugin `0.5.2`–`0.9.12`)
+- **Date:** 2026-11-18 (formalized in `b54e907`; maintained across SDK `0.3.0`–`0.10.0` and plugin `0.5.2`–`0.9.14`)
 
 ## Context
 

@@ -3,7 +3,7 @@ UV ?= uv
 PYTHON ?= .venv/bin/python
 ENV_FILE = $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint format format-check type typecheck test e2e browser-qa live live-full schema-check doctor check sync generate plugin-build eval-validate
+.PHONY: help install lint format format-check type typecheck test e2e browser-qa live live-full schema-check doctor check sync generate plugin-build verify-dist eval-validate
 
 help:
 	@echo "install       Install SDK, CLI, and development dependencies"
@@ -22,6 +22,7 @@ help:
 	@echo "sync          Copy src/regrid/offline/*.py helpers into the skill scripts"
 	@echo "generate      Regenerate parcel_fields.py and skill references field catalogs"
 	@echo "plugin-build  Build Cowork, Claude Code, and standalone skill ZIPs into dist/"
+	@echo "verify-dist   Build and verify sdist, wheel, isolated wheel smoke install, and plugin ZIPs"
 	@echo "eval-validate Validate plugin eval fixtures, schemas, and rubrics"
 
 install:
@@ -75,6 +76,11 @@ generate:
 
 plugin-build:
 	$(PYTHON) scripts/build_claude_plugins.py
+
+verify-dist:
+	$(UV) build
+	$(PYTHON) scripts/build_claude_plugins.py
+	$(PYTHON) scripts/verify_dist.py --smoke-install --verify-plugins
 
 eval-validate:
 	$(PYTHON) plugins/regrid-research/evals/run.py validate --suite all

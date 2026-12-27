@@ -348,3 +348,88 @@ def test_main_catalog_loader_value_error_exits_one_not_invalid_base_url(
     lines = captured.out.splitlines()
     assert "FAIL parcel: catalog comparison failed" in lines
     assert sum(line.startswith("PASS ") for line in lines) == 4
+
+
+def test_compare_schema_matches_all_five_catalogs() -> None:
+    from regrid.models import SchemaField
+
+    for name in schema_check.SCHEMA_NAMES:
+        expected = schema_check.expected_datatypes(name)
+        definitions = {field: SchemaField(type=datatype) for field, datatype in expected.items()}
+        diff = schema_check.compare_schema(name, definitions)
+        assert diff == schema_check.SchemaDiff(
+            definitions=len(expected),
+            missing=(),
+            extra=(),
+            type_differences=(),
+        )
+        assert diff.has_drift is False
+        assert diff.summary() == (
+            f"{len(expected)} definitions; 0 missing, 0 extra, 0 type differences"
+        )
+
+
+def test_compare_schema_reports_sorted_missing_extra_and_type_differences() -> None:
+    from regrid.models import SchemaField
+
+    expected = schema_check.expected_datatypes("zoning")
+    names = sorted(expected)
+    removed = (names[0], names[2])
+    type_changed = (names[1], names[3])
+    null_typed = names[4]
+
+    definitions = {
+        field: SchemaField(type=datatype)
+        for field, datatype in expected.items()
+        if field not in removed
+    }
+    for field in type_changed:
+        definitions[field] = SchemaField(type="unexpected_sql_type")
+    definitions[null_typed] = SchemaField(type=None)
+    definitions["z_extra"] = SchemaField(type="text")
+    definitions["a_extra"] = SchemaField(type="integer")
+
+    diff = schema_check.compare_schema("zoning", definitions)
+    assert diff.has_drift is True
+    assert diff.definitions == len(definitions)
+    assert diff.missing == removed
+    assert diff.extra == ("a_extra", "z_extra")
+    assert diff.type_differences == type_changed
+    assert diff.summary() == (
+        f"{len(definitions)} definitions; 2 missing, 2 extra, 2 type differences"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["--base-url", "https://staging.example/api/v2"]],
+    ids=["default-base-url", "valid-custom-base-url"],
+)
+def test_main_invalid_proxy_env_reports_initialization_failure_not_invalid_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    prior_log_level: int,
+    argv: list[str],
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "badscheme://proxy.local")
+    assert schema_check.main(argv) == 1
+    assert logging.root.manager.disable == prior_log_level
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == ["FAIL schema check initialization"]
+    assert captured.err == ""
+    assert "badscheme" not in captured.out
+    assert "badscheme" not in captured.err
+
+
+def test_main_invalid_base_url_fails_before_client_init_even_with_bad_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    prior_log_level: int,
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "badscheme://proxy.local")
+    assert schema_check.main(["--base-url", "http://insecure.example/api/v2"]) == 2
+    assert logging.root.manager.disable == prior_log_level
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.strip() == "FAIL schema check: invalid --base-url"
+    assert "badscheme" not in captured.err

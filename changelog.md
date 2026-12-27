@@ -6,6 +6,20 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Added
+
+- **Distribution & plugin verification (`Makefile`, `scripts/verify_dist.py`, `.github/workflows/ci.yml`)**: added `make verify-dist` and `scripts/verify_dist.py --verify-plugins` (enabled in CI on Python 3.12) to verify built Cowork, Claude Code, and standalone skill ZIPs in `dist/` for archive integrity, required layout, credential-free `.mcp.json` templates, and embedded secrets.
+
+### Changed
+
+- **Development tooling & internal hygiene (`pyproject.toml`, `plugins/regrid-research/skills/property-research/scripts/workflow.py`, `tests/conftest.py`)**: raised the `ruff` dev dependency floor to `>=0.13` to match enabled `RUF059`, collapsed duplicated dict/list traversal branches in `workflow.py` (`_check_json_value()` and `_clone_json()`), and removed the unused `_eval_markexpr` test helper from `tests/conftest.py`.
+
+### Fixed
+
+- **Coherent antimeridian map rendering (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: computed the `+360` antimeridian longitude shift once across all displayed subject geometries, fallback marker points, and neighbour outlines in `render_html()` so adjacent parcels on opposite sides of `180°` stay aligned.
+- **Schema check error classification (`src/regrid/schema_check.py`)**: validated `--base-url` via `ClientSettings` before constructing `RegridClient` so transport/proxy initialization `ValueError`s report `FAIL schema check initialization` (exit `1`) rather than `invalid --base-url` (exit `2`).
+- **Documentation alignment (`README.md`, `AGENTS.md`, `docs/adr/0001`–`0003`, `docs/proposals/020`, `docs/parcel-schema-guidance.md`)**: documented `paging stopped: record budget reached` in ADR `0003` and `README.md`, updated ADR `0001`–`0002` version notes, recorded Cycle 2 updates in Proposal `020`, and linked Proposal `021` from `docs/parcel-schema-guidance.md`.
+
 ## [SDK 0.10.0][sdk-v0.10.0] and [Regrid Research 0.9.14][regrid-research-v0.9.14] - 2026-12-26
 
 Minor SDK/CLI release adding stdlib offline US `/parcels/query` filter validation (`regrid.offline.fields.validate_filter_structure()`, `validate_catalog_filters()`, `validate_query_filters()`, and `fields.py validate-query`) shared as the single source of truth with `regrid.query_catalog` (Proposal 022 Option A, PR #57), alongside Cycle 3 hardening across `scripts/verify_dist.py`, CLI JSON stdout encoding and finite JSON parsing (`src/regrid/cli.py`), offline map export UTF-8 `MapError` wrapping (`src/regrid/offline/map.py`), and bounded signed-64-bit `offset_id` validation & paging cursor guards (`src/regrid/requests.py`, `src/regrid/paging.py`) (PR #56), paired with Regrid Research `0.9.14` shipping synced `scripts/fields.py validate-query`, `scripts/map.py` UTF-8 export hardening, and updated `mcp-tools.md`/`SKILL.md`/`cli.md` routing. Verified at release:

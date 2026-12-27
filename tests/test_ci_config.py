@@ -188,7 +188,7 @@ def test_check_job_runs_full_matrix_and_limits_builds_to_python_312():
             (".venv/bin/python scripts/build_claude_plugins.py", "matrix.python == '3.12'"),
             ("uv build", "matrix.python == '3.12'"),
             (
-                ".venv/bin/python scripts/verify_dist.py --smoke-install",
+                ".venv/bin/python scripts/verify_dist.py --smoke-install --verify-plugins",
                 "matrix.python == '3.12'",
             ),
         ],

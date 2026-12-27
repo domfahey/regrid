@@ -456,12 +456,16 @@ def fallback_point(feature: dict[str, Any]) -> list[float] | None:
     return [lat, lon]
 
 
-def _display_geometry(geometry: dict[str, Any]) -> dict[str, Any]:
-    """Shift western longitudes east when a geometry spans 180 degrees, so Leaflet draws it
-    as one small shape instead of a band around the globe."""
+def _geometry_lons(geometry: dict[str, Any]) -> list[float]:
+    return [p[0] for polygon in _polygons(geometry) for ring in polygon for p in ring]
+
+
+def _display_geometry(
+    geometry: dict[str, Any], *, shift_antimeridian: bool = False
+) -> dict[str, Any]:
+    """Strip unchecked GeoJSON members and optionally shift western longitudes east by +360."""
     polygons = _polygons(geometry)
-    lons = [p[0] for polygon in polygons for ring in polygon for p in ring]
-    if max(lons) - min(lons) <= 180:
+    if not shift_antimeridian:
         return {"type": geometry["type"], "coordinates": geometry["coordinates"]}
 
     def shift(position: list[float]) -> list[float]:
@@ -470,6 +474,25 @@ def _display_geometry(geometry: dict[str, Any]) -> dict[str, Any]:
     shifted = [[[shift(p) for p in ring] for ring in polygon] for polygon in polygons]
     coordinates = shifted if geometry["type"] == "MultiPolygon" else shifted[0]
     return {"type": geometry["type"], "coordinates": coordinates}
+
+
+def _needs_antimeridian_shift(
+    items: Sequence[dict[str, Any]], neighbours: Sequence[dict[str, Any]]
+) -> bool:
+    """Return True when displayed subject/neighbour longitudes span more than 180 degrees."""
+    lons: list[float] = []
+    for item in items:
+        geom = item.get("geometry")
+        if geom is not None:
+            lons.extend(_geometry_lons(geom))
+        point = item.get("point")
+        if point is not None:
+            lons.append(point[1])
+    for neighbour in neighbours:
+        geom = neighbour.get("geometry")
+        if isinstance(geom, dict):
+            lons.extend(_geometry_lons(geom))
+    return bool(lons) and max(lons) - min(lons) > 180
 
 
 def _feature_data(
@@ -681,8 +704,25 @@ def render_html(
         _feature_data(feature, f"Candidate {number}" if candidates else None, retrieved_at)
         for number, feature in enumerate(features, 1)
     ]
+    neighbour_items = list(neighbours)
+    if _needs_antimeridian_shift(items, neighbour_items):
+        for item in items:
+            if item["geometry"] is not None:
+                item["geometry"] = _display_geometry(item["geometry"], shift_antimeridian=True)
+            if item["point"] is not None:
+                lat, lon = item["point"]
+                item["point"] = [lat, lon + 360 if lon < 0 else lon]
+        neighbour_items = [
+            {
+                **neighbour,
+                "geometry": _display_geometry(neighbour["geometry"], shift_antimeridian=True),
+            }
+            if isinstance(neighbour.get("geometry"), dict)
+            else dict(neighbour)
+            for neighbour in neighbour_items
+        ]
     data = _json_for_script(items)
-    neighbour_data = _json_for_script(list(neighbours))
+    neighbour_data = _json_for_script(neighbour_items)
     banners = "".join(
         f'<div class="banner" role="alert">{html.escape(text)}</div>\n' for text in warnings
     )

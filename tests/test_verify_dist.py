@@ -894,3 +894,299 @@ def test_smoke_install_wheel_timeout_without_context_leak(
     assert "rg_secret_" not in str(exc_info.value)
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__context__ is None
+
+
+def _write_plugin_manifest(project_root: Path, version: str = "0.9.14") -> Path:
+    manifest = project_root / verify_dist.PLUGIN_MANIFEST_REL
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps({"name": "regrid-research", "version": version}), encoding="utf-8"
+    )
+    return manifest
+
+
+def _valid_plugin_members(variant: str, *, version: str = "0.9.14") -> dict[str, bytes]:
+    if variant == "skill":
+        return dict.fromkeys(verify_dist.SKILL_REQUIRED_FILES, b"ok\n")
+    members: dict[str, bytes] = dict.fromkeys(verify_dist.PLUGIN_REQUIRED_FILES, b"ok\n")
+    members[".claude-plugin/plugin.json"] = json.dumps(
+        {"name": "regrid-research", "version": version}
+    ).encode("utf-8")
+    server: dict[str, Any] = {"type": "http", "url": verify_dist.PLUGIN_MCP_URL}
+    if variant == "claude-code":
+        server["headers"] = {"x-regrid-token": "${REGRID_TOKEN}"}
+    members[".mcp.json"] = json.dumps({"mcpServers": {"regrid": server}}).encode("utf-8")
+    return members
+
+
+def _write_all_plugin_zips(dist_dir: Path, version: str = "0.9.14") -> None:
+    for prefix, variant in verify_dist.PLUGIN_VARIANTS:
+        _make_wheel(
+            dist_dir / f"{prefix}-{version}.zip",
+            _valid_plugin_members(variant, version=version),
+        )
+
+
+def test_verify_plugin_archives_accepts_real_built_archives(tmp_path: Path) -> None:
+    builder_spec = importlib.util.spec_from_file_location(
+        "build_claude_plugins", ROOT / "scripts" / "build_claude_plugins.py"
+    )
+    assert builder_spec and builder_spec.loader
+    builder: Any = importlib.util.module_from_spec(builder_spec)
+    builder_spec.loader.exec_module(builder)
+
+    builder.build(builder.SOURCE, tmp_path)
+    results = verify_dist.verify_plugin_archives(tmp_path, ROOT)
+    version = verify_dist._load_plugin_version(ROOT)
+    assert [name for name, _count in results] == [
+        f"{prefix}-{version}.zip" for prefix, _variant in verify_dist.PLUGIN_VARIANTS
+    ]
+    assert all(count > 0 for _name, count in results)
+
+
+def test_verify_plugin_archive_rejects_unknown_variant_corrupt_and_crc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive_path = _make_wheel(tmp_path / "cowork.zip", _valid_plugin_members("cowork"))
+    with pytest.raises(ValueError, match="Unknown plugin archive variant"):
+        verify_dist.verify_plugin_archive(archive_path, variant="desktop")
+
+    bad_zip = tmp_path / "bad.zip"
+    bad_zip.write_bytes(b"not a zip")
+    with pytest.raises(ValueError, match="Invalid plugin archive"):
+        verify_dist.verify_plugin_archive(bad_zip, variant="cowork")
+
+    monkeypatch.setattr(zipfile.ZipFile, "testzip", lambda self: ".mcp.json")
+    with pytest.raises(ValueError, match="Corrupt plugin archive member"):
+        verify_dist.verify_plugin_archive(archive_path, variant="cowork")
+
+
+def test_verify_plugin_archive_rejects_symlink_dir_non_regular_and_duplicate(
+    tmp_path: Path,
+) -> None:
+    symlink_zip = tmp_path / "symlink.zip"
+    with zipfile.ZipFile(symlink_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in _valid_plugin_members("cowork").items():
+            archive.writestr(name, data)
+        sym = zipfile.ZipInfo("skills/link.py")
+        sym.create_system = 3
+        sym.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(sym, "/etc/passwd")
+    with pytest.raises(ValueError, match="Symlink entry not allowed in plugin archive"):
+        verify_dist.verify_plugin_archive(symlink_zip, variant="cowork")
+
+    dir_zip = tmp_path / "dir.zip"
+    with zipfile.ZipFile(dir_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("skills/", b"")
+        for name, data in _valid_plugin_members("cowork").items():
+            archive.writestr(name, data)
+    with pytest.raises(ValueError, match="Directory entry not allowed in plugin archive"):
+        verify_dist.verify_plugin_archive(dir_zip, variant="cowork")
+
+    fifo_zip = tmp_path / "fifo.zip"
+    with zipfile.ZipFile(fifo_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in _valid_plugin_members("cowork").items():
+            archive.writestr(name, data)
+        fifo = zipfile.ZipInfo("skills/pipe")
+        fifo.create_system = 3
+        fifo.external_attr = (stat.S_IFIFO | 0o644) << 16
+        archive.writestr(fifo, b"")
+    with pytest.raises(ValueError, match="Non-regular entry not allowed in plugin archive"):
+        verify_dist.verify_plugin_archive(fifo_zip, variant="cowork")
+
+    dup_zip = tmp_path / "dup.zip"
+    with (
+        pytest.warns(UserWarning, match="Duplicate name"),
+        zipfile.ZipFile(dup_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+    ):
+        for name, data in _valid_plugin_members("cowork").items():
+            archive.writestr(name, data)
+        archive.writestr("README.md", b"duplicate\n")
+    with pytest.raises(ValueError, match="Duplicate member in plugin archive"):
+        verify_dist.verify_plugin_archive(dup_zip, variant="cowork")
+
+
+@pytest.mark.parametrize(
+    "forbidden_path",
+    [
+        ".env",
+        ".gitignore",
+        ".claude-plugin/.env",
+        ".claude-plugin/secret.txt",
+        ".DS_Store",
+        "skills/property-research/dev.key",
+        "skills/property-research/__pycache__/map.cpython-312.pyc",
+    ],
+)
+def test_verify_plugin_archive_rejects_forbidden_paths(tmp_path: Path, forbidden_path: str) -> None:
+    members = _valid_plugin_members("cowork")
+    members[forbidden_path] = b"leak\n"
+    archive_path = _make_wheel(tmp_path / "forbidden.zip", members)
+    with pytest.raises(ValueError, match="Forbidden path in plugin archive"):
+        verify_dist.verify_plugin_archive(archive_path, variant="cowork")
+
+
+@pytest.mark.parametrize(
+    ("manifest_bytes", "expected_version", "match"),
+    [
+        (b"{not-json", "0.9.14", r"Invalid \.claude-plugin/plugin\.json"),
+        (b"\xff\xfe", "0.9.14", r"Invalid \.claude-plugin/plugin\.json"),
+        (
+            json.dumps({"name": "regrid-research", "version": "0.9"}).encode("utf-8"),
+            "0.9.14",
+            "Invalid plugin manifest version",
+        ),
+        (
+            json.dumps({"name": "regrid-research", "version": "0.9.13"}).encode("utf-8"),
+            "0.9.14",
+            "does not match expected '0.9.14'",
+        ),
+    ],
+)
+def test_verify_plugin_archive_validates_archived_manifest(
+    tmp_path: Path,
+    manifest_bytes: bytes,
+    expected_version: str,
+    match: str,
+) -> None:
+    members = _valid_plugin_members("cowork")
+    members[".claude-plugin/plugin.json"] = manifest_bytes
+    archive_path = _make_wheel(tmp_path / "bad-manifest.zip", members)
+    with pytest.raises(ValueError, match=match):
+        verify_dist.verify_plugin_archive(
+            archive_path, variant="cowork", expected_version=expected_version
+        )
+
+
+def test_verify_plugin_archive_rejects_credentials_without_echo(tmp_path: Path) -> None:
+    members = _valid_plugin_members("skill")
+    members["property-research/SKILL.md"] = b"token: rg_supersecret999\n"
+    archive_path = _make_wheel(tmp_path / "cred.zip", members)
+    with pytest.raises(ValueError, match="Possible credential in plugin archive") as exc_info:
+        verify_dist.verify_plugin_archive(archive_path, variant="skill")
+    assert "rg_supersecret999" not in str(exc_info.value)
+
+
+def test_verify_plugin_archive_rejects_missing_required_and_skill_leaks(tmp_path: Path) -> None:
+    cowork_members = _valid_plugin_members("cowork")
+    del cowork_members["commands/address-map.md"]
+    with pytest.raises(ValueError, match="commands/address-map.md"):
+        verify_dist.verify_plugin_archive(
+            _make_wheel(tmp_path / "missing-cmd.zip", cowork_members), variant="cowork"
+        )
+
+    skill_members = _valid_plugin_members("skill")
+    del skill_members["property-research/SKILL.md"]
+    with pytest.raises(ValueError, match="property-research/SKILL.md"):
+        verify_dist.verify_plugin_archive(
+            _make_wheel(tmp_path / "missing-skill.zip", skill_members), variant="skill"
+        )
+
+    for leaked in (".mcp.json", "commands/address-map.md"):
+        leaked_skill = _valid_plugin_members("skill")
+        leaked_skill[leaked] = b"{}\n"
+        with pytest.raises(ValueError, match="Unexpected path in standalone skill archive"):
+            verify_dist.verify_plugin_archive(
+                _make_wheel(tmp_path / "leaked-skill.zip", leaked_skill), variant="skill"
+            )
+
+
+@pytest.mark.parametrize(
+    ("variant", "mcp_payload", "match"),
+    [
+        ("cowork", b"{not-json", r"Invalid \.mcp\.json"),
+        ("cowork", b"\xff\xfe", r"Invalid \.mcp\.json"),
+        (
+            "cowork",
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "regrid": {
+                            "type": "http",
+                            "url": verify_dist.PLUGIN_MCP_URL,
+                            "headers": {"x-regrid-token": "${REGRID_TOKEN}"},
+                        }
+                    }
+                }
+            ).encode("utf-8"),
+            r"Unexpected \.mcp\.json configuration",
+        ),
+        (
+            "claude-code",
+            json.dumps(
+                {"mcpServers": {"regrid": {"type": "http", "url": verify_dist.PLUGIN_MCP_URL}}}
+            ).encode("utf-8"),
+            r"Unexpected \.mcp\.json configuration",
+        ),
+        (
+            "claude-code",
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "regrid": {
+                            "type": "http",
+                            "url": verify_dist.PLUGIN_MCP_URL,
+                            "headers": {"x-regrid-token": "literal-token"},
+                        }
+                    }
+                }
+            ).encode("utf-8"),
+            r"Unexpected \.mcp\.json configuration",
+        ),
+    ],
+)
+def test_verify_plugin_archive_validates_mcp_json(
+    tmp_path: Path, variant: str, mcp_payload: bytes, match: str
+) -> None:
+    members = _valid_plugin_members(variant)
+    members[".mcp.json"] = mcp_payload
+    archive_path = _make_wheel(tmp_path / "bad-mcp.zip", members)
+    with pytest.raises(ValueError, match=match):
+        verify_dist.verify_plugin_archive(archive_path, variant=variant)
+
+
+def test_verify_plugin_archives_rejects_bad_manifest_and_missing_zip(tmp_path: Path) -> None:
+    _write_plugin_manifest(tmp_path, version="0.9")
+    with pytest.raises(ValueError, match="three numeric components"):
+        verify_dist.verify_plugin_archives(tmp_path, tmp_path)
+
+    _write_plugin_manifest(tmp_path, version="0.9.14")
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    _make_wheel(
+        dist_dir / "regrid-research-cowork-0.9.14.zip",
+        _valid_plugin_members("cowork"),
+    )
+    with pytest.raises(FileNotFoundError, match="regrid-research-claude-code-0.9.14.zip"):
+        verify_dist.verify_plugin_archives(dist_dir, tmp_path)
+
+
+def test_main_verify_plugins_passes_and_fails_cleanly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_pyproject(tmp_path)
+    _write_plugin_manifest(tmp_path, version="0.9.14")
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    _make_sdist(dist_dir / "regrid_sdk-0.8.0.tar.gz", _valid_sdist_members())
+    _make_wheel(dist_dir / "regrid_sdk-0.8.0-py3-none-any.whl", _valid_wheel_members())
+    _write_all_plugin_zips(dist_dir, version="0.9.14")
+
+    rc = verify_dist.main(
+        ["--dist-dir", str(dist_dir), "--project-root", str(tmp_path), "--verify-plugins"]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "PASS plugin regrid-research-cowork-0.9.14.zip" in out
+    assert "PASS plugin regrid-research-claude-code-0.9.14.zip" in out
+    assert "PASS plugin regrid-property-research-skill-0.9.14.zip" in out
+
+    (dist_dir / "regrid-property-research-skill-0.9.14.zip").unlink()
+    rc_missing = verify_dist.main(
+        ["--dist-dir", str(dist_dir), "--project-root", str(tmp_path), "--verify-plugins"]
+    )
+    assert rc_missing == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("verify_dist: ")
+    assert "regrid-property-research-skill-0.9.14.zip" in captured.err
