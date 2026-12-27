@@ -282,15 +282,28 @@ def _validate_query(
         "allow_unknown_fields": allow_unknown_fields,
         "options": options,
     }
-    _query_params(fields, **kwargs)
-    if paging:
-        try:
-            _query_params(fields, paging=True, **kwargs)
-        except ValueError:
-            pass  # leave the except block so the sanitized error carries no context
-        else:
-            return
-        raise QueryPagingError("Query filters are incompatible with offset_id paging")
+    if not paging:
+        _query_params(fields, **kwargs)
+        return
+    # The bounded pager owns the cursor: check offset_id's type alone so an explicit
+    # cursor cannot turn an ordering conflict into an ordinary validation error.
+    cursorless = {key: value for key, value in options.items() if key != "offset_id"}
+    if "offset_id" in options:
+        validate_options({"offset_id": options["offset_id"]}, {"offset_id"})
+    _query_params(fields, **{**kwargs, "options": cursorless})
+    if "offset_id" in options:
+        raise QueryPagingError("offset_id cannot be used with paging")
+    if options.get("return_count") is True:
+        raise QueryPagingError("return_count cannot be used with paging")
+    if options.get("return_parcels") is False:
+        raise QueryPagingError("return_parcels=False cannot be used with paging")
+    try:
+        _query_params(fields, paging=True, **kwargs)
+    except ValueError:
+        pass  # leave the except block so the sanitized error carries no context
+    else:
+        return
+    raise QueryPagingError("Query filters are incompatible with offset_id paging")
 
 
 def validate_query_offline(

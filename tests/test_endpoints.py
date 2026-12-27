@@ -655,6 +655,35 @@ def test_validate_query_offline_happy_path_and_paging_error():
 
 
 @pytest.mark.parametrize(
+    ("fields", "options"),
+    [
+        ({"geoid": {"eq": "48113"}}, {"return_count": True}),
+        ({"geoid": {"eq": "48113"}}, {"return_parcels": False}),
+        ({"geoid": {"eq": "48113"}}, {"offset_id": 0}),
+        ({"yearbuilt": {"order": "ASC"}}, {"offset_id": 0}),
+    ],
+)
+def test_validate_query_offline_paging_rejects_pager_conflicts(fields, options):
+    with pytest.raises(QueryPagingError) as excinfo:
+        validate_query_offline(fields, paging=True, **options)
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.__cause__ is None
+    # Manual cursors and counts remain valid without bounded paging.
+    if "yearbuilt" not in fields:
+        assert validate_query_offline(fields, **options) is None
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"return_count": "yes"}, {"return_parcels": "no"}, {"offset_id": "abc"}, {"offset_id": -1}],
+)
+def test_validate_query_offline_paging_keeps_option_type_errors(options):
+    with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as excinfo:
+        validate_query_offline({"geoid": {"eq": "48113"}}, paging=True, **options)
+    assert not isinstance(excinfo.value, QueryPagingError)
+
+
+@pytest.mark.parametrize(
     ("fields", "kwargs", "match"),
     [
         ({}, {}, "^Invalid Regrid request parameters$"),
