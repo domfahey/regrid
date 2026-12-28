@@ -131,8 +131,19 @@ def _cursor(value: Any) -> int | None:
     if isinstance(value, int):
         return value if value >= 0 else None
     if isinstance(value, str) and value.isascii() and value.isdigit():
-        return int(value.lstrip("0") or "0")
+        try:
+            return int(value.lstrip("0") or "0")
+        except ValueError:
+            return None
     return None
+
+
+def _same_id(first: Any, second: Any) -> bool:
+    """Compare numeric parcel IDs across wire types without coercing opaque IDs."""
+    numeric = _cursor(first)
+    if numeric is not None:
+        return numeric == _cursor(second)
+    return type(first) in (int, str) and type(first) is type(second) and first == second
 
 
 class Runner:
@@ -367,7 +378,7 @@ class Runner:
             features = _features(payload)
             if not features:
                 raise CheckFailed("no features")
-            same = self.point_id is not None and features[0].get("id") == self.point_id
+            same = _same_id(self.point_id, features[0].get("id"))
             return Outcome(
                 f"{len(features)} feature(s)", [f"same first id as GET: {str(same).lower()}"]
             )
@@ -394,7 +405,7 @@ class Runner:
             if method == "GET":
                 self.area_id = features[0].get("id")
             else:
-                same = self.area_id is not None and features[0].get("id") == self.area_id
+                same = _same_id(self.area_id, features[0].get("id"))
                 notes.append(f"same first id as GET: {str(same).lower()}")
             return Outcome(f"{len(features)} feature(s); geometry present", notes)
 

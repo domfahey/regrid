@@ -997,3 +997,22 @@ def test_smoke_parcel_identity_uses_uuid_value(spelling):
     feature["properties"]["ll_uuid"] = spelling
     assert live_full.Runner._match_note(feature, subject) == "true"
     assert live_full.Runner._same_parcel(payload, subject).detail == "1 feature; same parcel"
+
+
+@pytest.mark.parametrize("operation", ["point", "area"])
+@pytest.mark.parametrize(
+    ("first", "second", "same"),
+    [(7, "007", "true"), ("07", 7, "true"), (1, True, "false"), ("A", "a", "false")],
+)
+def test_search_method_comparison_uses_parcel_ids(operation, first, second, same, capsys):
+    transport = response_transport([collection(first), collection(second)])
+    with RegridClient(TOKEN, transport=transport) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(lat=39, lon=-75)
+        if operation == "point":
+            runner.point_get()
+            runner.point_post()
+        else:
+            runner.area("GET")
+            runner.area("POST")
+    assert f"NOTE {operation} POST: same first id as GET: {same}" in lines(capsys)

@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- GET and POST smoke comparisons treat decimal strings and integers as the same parcel ID and keep booleans distinct.
 - Direct calls to `load_neighbours` accept unmodified subject UUIDs just like the map renderer.
 - SDK report details reject non-string object keys before transmission to prevent duplicate JSON keys.
 - A non-object parcel in a later page now returns an error and preserves the earlier pages for recovery.
