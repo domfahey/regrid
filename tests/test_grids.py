@@ -243,3 +243,15 @@ def test_explicit_invalid_grid_does_not_fall_back_to_grids(grid):
     with RegridClient(TOKEN, transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(ValueError, match="TileJSON must advertise a UTFGrid endpoint"):
             client.grid(10, 0, 1, metadata=metadata)
+
+
+def test_grid_substitutes_numeric_coordinate_values():
+    from enum import Enum
+
+    class Index(int, Enum):
+        COLUMN = 5
+
+    seen = []
+    with RegridClient(TOKEN, transport=response_transport([GRID], seen=seen)) as client:
+        client.grid(10, Index.COLUMN, 2, metadata={"grid": "/grid/{z}/{x}/{y}"})
+    assert seen[0].url.path == "/grid/10/5/2"

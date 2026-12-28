@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- UTFGrid coordinate placeholders use the validated integers even for numeric enums.
+
 - Tile paths use validated coordinates and extensions when callers supply enum members.
 
 - Scalar parcel filters send string and numeric enum values consistently with array filters.
