@@ -568,6 +568,17 @@ def test_module_runs_with_explicit_catalog_when_no_bundled_catalog_exists(tmp_pa
     assert captured.err == ""
 
 
+def test_fields_module_runs_with_warnings_as_errors():
+    result = subprocess.run(
+        [sys.executable, "-W", "error", "-m", "regrid.offline.fields", "explain", "owner"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {"found": [OWNER], "unknown": []}
+
+
 def test_module_entrypoint(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["fields.py", "explain", "owner"])
     with pytest.raises(SystemExit) as exc:

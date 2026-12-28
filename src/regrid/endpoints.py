@@ -12,7 +12,6 @@ from typing import Any
 
 from ._uuid import parcel_uuid
 from .config import validate_limit
-from .offline.fields import unique_json_object
 from .requests import (
     CountryInput,
     GeometryInput,
@@ -98,6 +97,8 @@ def _plain_json(value: Any) -> Any:
 
 def _parse_geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
     if isinstance(value, str):
+        from .offline.fields import unique_json_object
+
         valid = True
         try:
             value = json.loads(value, object_pairs_hook=unique_json_object)
