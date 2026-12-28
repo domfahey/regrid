@@ -8,6 +8,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol, cast
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -114,16 +115,19 @@ def json_bytes(value: object) -> bytes:
 
 def write_archive(path: Path, files: dict[str, bytes]) -> None:
     """Use stable ordering, timestamps, and permissions for reproducible output."""
-    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
-        for name, data in sorted(files.items()):
-            info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
-            info.compress_type = ZIP_DEFLATED
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, data)
-    with ZipFile(path) as archive:
-        if archive.testzip() is not None or set(archive.namelist()) != set(files):
-            raise ValueError("Archive integrity check failed")
+    with TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        with ZipFile(staged, "w", ZIP_DEFLATED) as archive:
+            for name, data in sorted(files.items()):
+                info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+                info.compress_type = ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                archive.writestr(info, data)
+        with ZipFile(staged) as archive:
+            if archive.testzip() is not None or set(archive.namelist()) != set(files):
+                raise ValueError("Archive integrity check failed")
+        staged.replace(path)
 
 
 def build(source: Path, output: Path) -> list[Path]:
