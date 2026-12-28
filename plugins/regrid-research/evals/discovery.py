@@ -79,20 +79,31 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def cases_by_id() -> dict[str, dict[str, Any]]:
+    cases = read_json(ROOT / "discovery-cases.json")
+    indexed = {case["id"]: case for case in cases}
+    if len(indexed) != len(cases):
+        raise ValueError("Duplicate discovery case IDs")
+    return indexed
+
+
 def metadata(path: Path) -> dict[str, str]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith(("---\n", "---\r\n")):
         raise ValueError("Missing YAML frontmatter")
-    parts = text.split("---", 2)
+    parts = re.split(r"^---[ \t]*$", text, maxsplit=2, flags=re.MULTILINE)
     if len(parts) < 3:
         raise ValueError("Missing YAML frontmatter")
     front = parts[1]
     result = {}
     for key in ("name", "description"):
-        match = re.search(rf"^{key}:\s*(.+)$", front, re.MULTILINE)
-        if not match:
+        match = re.search(rf"^{key}:[ \t]*(.*)$", front, re.MULTILINE)
+        value = match.group(1).strip() if match else ""
+        if len(value) >= 2 and value[0] in {"'", '"'} and value[-1] == value[0]:
+            value = value[1:-1]
+        if not value.strip():
             raise ValueError(f"Missing {key} metadata")
-        result[key] = match.group(1).strip().strip("\"'")
+        result[key] = value
     return result
 
 
@@ -102,8 +113,7 @@ def stage(
     """Create a new workspace. An existing directory is never overwritten."""
     if variant not in {"skill", "baseline"}:
         raise ValueError("variant must be skill or baseline")
-    cases = read_json(ROOT / "discovery-cases.json")
-    case = next((item for item in cases if item["id"] == case_id), None)
+    case = cases_by_id().get(case_id)
     if case is None:
         raise ValueError("Unknown case")
     if output.exists():
@@ -168,6 +178,13 @@ def stage(
     return {"case_id": case_id, "variant": variant, "files": hashes}
 
 
+def _observed_model(value: object) -> str | None:
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if not cleaned or (cleaned.startswith("<") and cleaned.endswith(">")):
+        return None
+    return cleaned
+
+
 def extract_calls(events: list[dict[str, Any]]) -> tuple[set[str], list[dict[str, Any]]]:
     """Collect models and tool calls, tolerating null or malformed stream-json fields."""
     models: set[str] = set()
@@ -176,11 +193,8 @@ def extract_calls(events: list[dict[str, Any]]) -> tuple[set[str], list[dict[str
         message = event.get("message") if isinstance(event, dict) else None
         if not isinstance(message, dict):
             continue
-        model = message.get("model")
-        if isinstance(model, str):
-            cleaned = model.strip()
-            if cleaned and not (cleaned.startswith("<") and cleaned.endswith(">")):
-                models.add(cleaned)
+        if model := _observed_model(message.get("model")):
+            models.add(model)
         content = message.get("content")
         for block in content if isinstance(content, list) else []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
@@ -243,8 +257,15 @@ def compare(skill: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     for key in ("case_id", "requested_model", "cli_version"):
         if skill[key] != baseline[key]:
             raise ValueError(f"Comparison requires matching {key}")
-    skill_models = set(skill.get("observed_models", []))
-    baseline_models = set(baseline.get("observed_models", []))
+
+    def observed_models(record: dict[str, Any]) -> set[str]:
+        values = record.get("observed_models", [])
+        if not isinstance(values, list) or any(_observed_model(item) is None for item in values):
+            raise ValueError("Invalid observed_models evidence")
+        return {item.strip() for item in values}
+
+    skill_models = observed_models(skill)
+    baseline_models = observed_models(baseline)
     if skill_models and baseline_models and skill_models != baseline_models:
         raise ValueError("Comparison requires matching observed_models")
 

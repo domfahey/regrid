@@ -612,3 +612,29 @@ def test_malformed_feature_cannot_shadow_valid_county_in_cache(tmp_path):
     freshness.write_cache(path, "2026-11-01T00:00:00Z", verse)
     _, cached = freshness.read_cache(path)
     assert freshness.county_dates(cached, CAMDEN_DATES["path"]) == CAMDEN_DATES
+
+
+def test_growing_cache_read_stops_at_original_size(tmp_path, monkeypatch):
+    path = tmp_path / "verse.json"
+    freshness.write_cache(path, "old", VERSE)
+    size = path.stat().st_size
+    reads = []
+    original_open = open
+
+    def growing_file(*args, **kwargs):
+        stream = original_open(*args, **kwargs)
+        read = stream.read
+
+        def append_then_read(*args, **kwargs):
+            with path.open("ab") as writer:
+                writer.write(b" " * (size * 10))
+            data = read(*args, **kwargs)
+            reads.append(len(data))
+            return data
+
+        stream.read = append_then_read
+        return stream
+
+    monkeypatch.setattr(freshness, "open", growing_file, raising=False)
+    assert freshness.read_cache(path) is None
+    assert len(reads) == 1 and reads[0] <= size + 1

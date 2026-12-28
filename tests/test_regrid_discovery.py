@@ -689,3 +689,36 @@ def test_manual_record_rejects_padded_model_aliases(tmp_path, alias):
     trace.write_bytes(b"")
     with pytest.raises(ValueError, match="explicit model"):
         discovery.record({}, trace, alias, "2.test")
+
+
+def test_metadata_requires_a_delimiter_line(tmp_path):
+    path = tmp_path / "SKILL.md"
+    header = '---\nname: parcel\ndescription: "Owner --- 地図"\n'
+    path.write_text(header + "---\nBody", encoding="utf-8")
+    assert discovery.metadata(path)["description"] == "Owner --- 地図"
+    path.write_text(header, encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing YAML frontmatter"):
+        discovery.metadata(path)
+
+
+@pytest.mark.parametrize("blank", ["", "   ", '""', "'   '"])
+def test_metadata_rejects_blank_name_before_description(tmp_path, blank):
+    path = tmp_path / "SKILL.md"
+    path.write_text(f"---\nname: {blank}\ndescription: Maps\n---\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing name metadata"):
+        discovery.metadata(path)
+
+
+@pytest.mark.parametrize("models", ["abc", [" "], [None], ["<synthetic>"], [[]]])
+def test_comparison_rejects_malformed_model_evidence(models):
+    record = {
+        "case_id": "case",
+        "requested_model": "requested",
+        "cli_version": "1",
+        "files": {"data/evidence.json": "abc"},
+        "observed_models": models,
+        "read_paths": [],
+        "tool_calls": [],
+    }
+    with pytest.raises(ValueError, match="observed_models"):
+        discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})

@@ -186,7 +186,7 @@ def _cache_version(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _read_regular(path: Path, expected: os.stat_result, limit: int = -1) -> str | None:
+def _read_regular(path: Path, expected: os.stat_result, limit: int) -> str | None:
     if not stat.S_ISREG(expected.st_mode):
         return None
     with open(path, encoding="utf-8", opener=_open_cache) as stream:
@@ -204,7 +204,8 @@ def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict[str, 
     try:
         path = Path(path)
         before = path.lstat()
-        raw = _read_regular(path, before)
+        # Do not follow concurrent appends while reading this snapshot.
+        raw = _read_regular(path, before, before.st_size)
         if raw is None:
             return None
         data = json.loads(raw)

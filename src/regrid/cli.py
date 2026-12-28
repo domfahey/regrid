@@ -56,7 +56,12 @@ def _object(value: str) -> dict[str, Any]:
     result: Any = None
     try:
         raw = Path(value[1:]).read_text(encoding="utf-8") if value.startswith("@") else value
-        result = json.loads(raw, parse_float=_finite_float, parse_constant=_reject_json_constant)
+        result = json.loads(
+            raw,
+            parse_float=_finite_float,
+            parse_constant=_reject_json_constant,
+            object_pairs_hook=parcel_fields.unique_json_object,
+        )
     except (OSError, ValueError, UnicodeError, RecursionError):
         valid = False
     # Raise outside the except block: __context__ would retain the raw input.

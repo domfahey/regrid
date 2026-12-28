@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HEADER = r'''"""Generated parcel field model; regenerate with scripts/generate_parcel_fields.py.
 
@@ -15,9 +16,10 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from typing import Annotated, Any
-from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict
+
+from ._uuid import parcel_uuid
 
 
 def _date_string(value: str) -> str:
@@ -47,7 +49,7 @@ def _timestamp_string(value: str) -> str:
 
 
 def _uuid_string(value: str) -> str:
-    UUID(value)
+    parcel_uuid(value)
     return value
 
 
@@ -98,14 +100,20 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
     args = parser.parse_args(argv)
     base = Path(__file__).resolve().parents[1] if root is None else root
     target = base / "src/regrid/parcel_fields.py"
-    generated = render()
+    generated = render().encode("utf-8")
     if args.check:
-        if not target.exists() or target.read_bytes() != generated.encode("utf-8"):
-            print("ParcelFields is stale; run scripts/generate_parcel_fields.py")
-            return 1
+        if target.is_file():
+            with target.open("rb") as stream:
+                if stream.read(len(generated) + 1) == generated:
+                    return 0
+        print("ParcelFields is stale; run scripts/generate_parcel_fields.py")
+        return 1
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(generated, encoding="utf-8", newline="\n")
+        with TemporaryDirectory(dir=target.parent) as directory:
+            staged = Path(directory) / target.name
+            staged.write_bytes(generated)
+            staged.replace(target)
     return 0
 
 

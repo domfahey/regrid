@@ -190,6 +190,7 @@ NOT_OBJECT = "UTFGrid metadata must be a TileJSON object"
         ({"grid": "/utf/{z}/{x}/{y}?label=parcel%0Asecret-marker"}, UNSAFE),
         ({"grid": "/utf/{z}/{x}/{y}/%7F"}, UNSAFE),
         ({"grid": "https://tiles.regrid.com/\n/{z}/{x}/{y}"}, UNSAFE),
+        ({"grid": "https://xn--a.test/grid?token=secret-marker"}, UNSAFE),
         ({"grid": "https://tiles.regrid.com:bad/{z}/{x}/{y}?token=secret-marker"}, UNSAFE),
     ],
 )

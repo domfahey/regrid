@@ -435,3 +435,21 @@ def test_partial_recovery_broken_pipe_still_reports_stderr_accounting(monkeypatc
         "regrid: Regrid returned HTTP 500",
         "regrid: requests made: 2",
     ]
+
+
+@pytest.mark.parametrize("as_file", [False, True])
+def test_duplicate_filter_names_fail_before_request(tmp_path, monkeypatch, capsys, as_file):
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, json={}))
+    raw = r'{"geoid":{"eq":"48113","e\u0071":"48115"}}'
+    if as_file:
+        path = tmp_path / "query.json"
+        path.write_text(raw, encoding="utf-8")
+        raw = f"@{path}"
+    assert cli.main(["query", "--fields", raw]) == 1
+    assert seen == []
+    _assert_clean_failure(capsys, 0, BAD_INPUT)
+    assert cli.main(["validate-query", "--fields", raw]) == 1
+    assert capsys.readouterr().err == "regrid: Expected valid JSON or @file containing JSON\n"
+    with pytest.raises(ValueError) as error:
+        cli._object(raw)
+    assert error.value.__context__ is None

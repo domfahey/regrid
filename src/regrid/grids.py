@@ -82,12 +82,13 @@ def _grid_request(
         base = httpx.URL(base_url)
         resolved = urljoin(base_url.rstrip("/") + "/", template)
         url = httpx.URL(resolved)
+        same_host = url.host == base.host  # IDNA decoding can fail on property access.
     except (ValueError, httpx.InvalidURL):
         pass
     else:
         if (
             url.scheme == base.scheme == "https"
-            and url.host == base.host
+            and same_host
             and url.port == base.port
             and not url.username
             and not url.password

@@ -14,6 +14,7 @@ import tarfile
 import tomllib
 import zipfile
 import zlib
+from bisect import bisect_left
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -114,6 +115,16 @@ def _validate_relative_path(raw: str, *, label: str) -> str:
     return raw
 
 
+def _check_directory_conflicts(files: set[str], directories: Sequence[str] = ()) -> None:
+    # Include explicit empty directories. A sibling like foo.txt can sort between foo and foo/.
+    paths = sorted([*files, *directories])
+    for name in files:
+        prefix = name + "/"
+        index = bisect_left(paths, prefix)
+        if index < len(paths) and paths[index].startswith(prefix):
+            raise ValueError(f"Archive file also used as a directory: {name}")
+
+
 def _load_pyproject_metadata(project_root: Path) -> tuple[str, str, tuple[str, ...]]:
     pyproject_path = project_root / "pyproject.toml"
     with pyproject_path.open("rb") as handle:
@@ -211,6 +222,7 @@ def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
     expected_prefix = f"{expected_root}/"
 
     members: list[str] = []
+    directories: list[str] = []
     seen: set[str] = set()
     try:
         _verify_gzip_stream(sdist_path)
@@ -230,6 +242,7 @@ def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
                     rel_dir = stripped.removesuffix("/")
                     if not rel_dir:
                         continue
+                    directories.append(rel_dir + "/")
                     _validate_relative_path(rel_dir, label="sdist directory")
                     if _is_forbidden_path(rel_dir):
                         raise ValueError(f"Forbidden path in sdist: {rel_dir}")
@@ -262,6 +275,7 @@ def verify_sdist(sdist_path: Path, project_root: Path) -> list[str]:
     except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error) as exc:
         raise ValueError(f"Invalid sdist archive {sdist_path.name}: {exc}") from exc
 
+    _check_directory_conflicts(seen, directories)
     missing = [required for required in REQUIRED_SDIST_FILES if required not in seen]
     if missing:
         raise ValueError(f"Missing required sdist file(s): {', '.join(missing)}")
@@ -295,6 +309,7 @@ def verify_wheel(
 ) -> list[str]:
     """Verify wheel zip integrity, required package files, and absence of leaked paths."""
     members: list[str] = []
+    directories: list[str] = []
     seen: set[str] = set()
     try:
         with zipfile.ZipFile(wheel_path) as archive:
@@ -317,6 +332,7 @@ def verify_wheel(
                             f"Non-directory Unix mode not allowed for wheel directory: {name}"
                         )
                     rel_dir = name.removesuffix("/")
+                    directories.append(rel_dir + "/")
                     _validate_relative_path(rel_dir, label="wheel directory")
                     if _is_forbidden_path(rel_dir):
                         raise ValueError(f"Forbidden path in wheel: {rel_dir}")
@@ -338,9 +354,10 @@ def verify_wheel(
                 _check_member_bytes(archive.read(info), archive_kind="wheel", member_name=name)
                 seen.add(name)
                 members.append(name)
-    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+    except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error) as exc:
         raise ValueError(f"Invalid wheel archive {wheel_path.name}: {exc}") from exc
 
+    _check_directory_conflicts(seen, directories)
     required_files = (
         *REQUIRED_WHEEL_FILES,
         *(f"{expected_dist_info}/{entry}" for entry in REQUIRED_DIST_INFO_FILES),
@@ -396,7 +413,7 @@ def smoke_install_wheel(
     payload: Any = None
     try:
         payload = json.loads(completed.stdout.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         invalid_json = True
     # Raise outside the except block so __cause__/__context__ cannot retain completed.stdout.
     if invalid_json:
@@ -430,7 +447,10 @@ def smoke_install_wheel(
 
 def _load_plugin_version(project_root: Path) -> str:
     manifest_path = project_root / PLUGIN_MANIFEST_REL
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid plugin manifest JSON") from None
     version = raw.get("version") if isinstance(raw, dict) else None
     if not isinstance(version, str) or not re.fullmatch(
         r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version
@@ -479,9 +499,10 @@ def verify_plugin_archive(
                     mcp_bytes = data
                 seen.add(name)
                 members.append(name)
-    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+    except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error) as exc:
         raise ValueError(f"Invalid plugin archive {zip_path.name}: {exc}") from exc
 
+    _check_directory_conflicts(seen)
     required = SKILL_REQUIRED_FILES if variant == "skill" else PLUGIN_REQUIRED_FILES
     missing = [entry for entry in required if entry not in seen]
     if missing:
@@ -492,7 +513,7 @@ def verify_plugin_archive(
             raise ValueError("Missing required plugin archive file(s): .claude-plugin/plugin.json")
         try:
             manifest_doc: Any = json.loads(manifest_bytes.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ValueError(f"Invalid .claude-plugin/plugin.json in {zip_path.name}") from None
         archived_version = manifest_doc.get("version") if isinstance(manifest_doc, dict) else None
         if not isinstance(archived_version, str) or not re.fullmatch(
@@ -508,7 +529,7 @@ def verify_plugin_archive(
             raise ValueError("Missing required plugin archive file(s): .mcp.json")
         try:
             mcp_doc: Any = json.loads(mcp_bytes.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ValueError(f"Invalid .mcp.json in {zip_path.name}") from None
         expected_server: dict[str, Any] = {"type": "http", "url": PLUGIN_MCP_URL}
         if variant == "claude-code":

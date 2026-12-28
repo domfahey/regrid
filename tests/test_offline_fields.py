@@ -568,6 +568,17 @@ def test_module_runs_with_explicit_catalog_when_no_bundled_catalog_exists(tmp_pa
     assert captured.err == ""
 
 
+def test_fields_module_runs_with_warnings_as_errors():
+    result = subprocess.run(
+        [sys.executable, "-W", "error", "-m", "regrid.offline.fields", "explain", "owner"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {"found": [OWNER], "unknown": []}
+
+
 def test_module_entrypoint(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["fields.py", "explain", "owner"])
     with pytest.raises(SystemExit) as exc:
@@ -1175,3 +1186,75 @@ def test_validate_catalog_and_query_filters_malformed_catalogs_and_flags(tmp_pat
             == 1
         )
         assert capsys.readouterr().err == "fields: Catalog field is missing a valid datatype\n"
+
+
+@pytest.mark.parametrize("from_file", [False, True])
+def test_standalone_rejects_duplicate_operators(tmp_path, capsys, from_file):
+    raw = r'{"geoid":{"eq":"private","\u0065q":"48113"}}'
+    if from_file:
+        path = tmp_path / "filters.json"
+        path.write_text(raw, encoding="utf-8")
+        raw = f"@{path}"
+    assert fields.main(["validate-query", "--fields", raw]) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Expected valid JSON" in captured.err
+    assert "private" not in captured.err
+
+
+@pytest.fixture(params=["parcel", "skill"])
+def field_generator(request, tmp_path):
+    if request.param == "skill":
+        _copy_all_data_catalogs(tmp_path)
+        return generator, tmp_path / generator.TARGET
+    module = _load("generate_parcel_fields", ROOT / "scripts/generate_parcel_fields.py")
+    return module, tmp_path / "src/regrid/parcel_fields.py"
+
+
+def test_generator_replaces_hard_link_without_overwriting_other_file(field_generator, tmp_path):
+    module, target = field_generator
+    target.parent.mkdir(parents=True)
+    original = tmp_path / "original"
+    original.write_bytes(b"unrelated")
+    target.hardlink_to(original)
+    assert module.main([], root=tmp_path) == 0
+    assert original.read_bytes() == b"unrelated"
+    assert module.main(["--check"], root=tmp_path) == 0
+
+
+def test_generator_bounds_stale_output_reads(field_generator, tmp_path, monkeypatch):
+    module, target = field_generator
+    assert module.main([], root=tmp_path) == 0
+    expected_size = target.stat().st_size
+    with target.open("ab") as stream:
+        stream.write(b"x" * 100_000)
+
+    original_open = Path.open
+
+    def observe(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path == target:
+            read = stream.read
+
+            def bounded_read(size=-1):
+                assert 0 <= size <= expected_size + 1
+                return read(size)
+
+            stream.read = bounded_read
+        return stream
+
+    monkeypatch.setattr(Path, "open", observe)
+    assert module.main(["--check"], root=tmp_path) == 1
+
+
+def test_catalog_duplicate_queryable_cannot_reverse_restriction(tmp_path, capsys):
+    path = tmp_path / "catalog.json"
+    path.write_text(
+        '{"fields":[{"name":"owner","datatype":"text","queryable":false,"queryable":true}]}',
+        encoding="utf-8",
+    )
+    args = ["validate-query", "--catalog", str(path), "--fields", '{"owner":{"eq":"Example"}}']
+    assert fields.main(args) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Duplicate JSON object key" in output.err

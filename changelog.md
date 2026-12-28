@@ -16,6 +16,30 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Freshness limits cache reads to the original file size and discards changed snapshots.
+- Discovery comparisons reject malformed model lists and synthetic placeholders.
+- Failed checkpoint writes check file identity before removing a partial file on systems without hard links.
+- Checkpoint loading rejects duplicate JSON keys so one request total cannot silently replace another.
+- Custom field catalogs reject duplicate JSON keys before query validation, lookup or search.
+- Discovery validation and trial setup reject duplicate case IDs before selecting a prompt or invoking the CLI.
+- Trigger validation checks IDs and prompts for nonblank text before checking uniqueness.
+- Discovery validation rejects blank and non-text critical failure criteria.
+- The discovery runner keeps valid events around a trace line that exceeds the JSON nesting limit.
+- Discovery metadata rejects blank values and preserves apostrophes within unquoted text.
+- Discovery staging recognizes closing frontmatter markers only on their own line.
+- Wheel and plugin checks report encrypted ZIP entries and unsupported compression without a traceback.
+- Distribution checks report excessively nested plugin and smoke-test JSON as validation failures.
+- Plugin builds reject metadata encodings that would fail UTF-8 archive verification before publishing ZIPs.
+- Field generators limit stale output reads to the expected byte count plus one.
+- Distribution verification rejects files that also serve as directories, regardless of archive order.
+- Field generation replaces each output atomically so rewriting a linked target preserves the other file.
+
+- SDK GeoJSON strings reject duplicate keys before a second geometry can silently replace the first.
+- Parcel lookup rejects malformed numeric UUID spellings before they can be converted to another ID and sent.
+- UTFGrid discovery reports malformed IDNA hostnames through the sanitized template error.
+- Opt-in parcel validation rejects UUIDs containing signs, underscores, numeric prefixes or non-ASCII digits.
+- CLI JSON arguments and standalone `fields.py validate-query` inputs reject repeated object keys so later values cannot silently replace earlier filters.
+- Fixture validation no longer accepts JSON true as schema version 1.
 - Evaluation packets now reject malformed grading criteria just like composability fixtures.
 - Manual discovery recording rejects model aliases even when padded with whitespace.
 - The 15-minute discovery suite budget now includes the CLI version probe.

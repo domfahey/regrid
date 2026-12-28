@@ -214,12 +214,17 @@ def _as_dict_list(value: object, message: str) -> list[dict[str, Any]]:
     return items
 
 
-def _check_criteria(criteria: object) -> None:
+def _check_version(document: dict[str, Any]) -> None:
+    version = document.get("schema_version")
+    _check(not isinstance(version, bool) and version == 1, "Invalid schema_version")
+
+
+def _check_criteria(criteria: object, message: str = "Invalid rubric criteria list") -> None:
     _check(
         isinstance(criteria, list)
         and bool(criteria)
         and all(isinstance(item, str) and bool(item.strip()) for item in criteria),
-        "Invalid rubric criteria list",
+        message,
     )
 
 
@@ -233,7 +238,8 @@ def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     prefix = {"composition": "composition-", "feature": "feature-"}.get(suite, "")
     data = json.loads((ROOT / f"{prefix}cases.json").read_text(encoding="utf-8"))
     rubric = json.loads((ROOT / f"{prefix}rubric.json").read_text(encoding="utf-8"))
-    _check(data["schema_version"] == rubric["schema_version"] == 1, "Invalid schema_version")
+    _check_version(data)
+    _check_version(rubric)
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Cases must be a list of objects")
     ids = [case["id"] for case in cases]
@@ -274,7 +280,8 @@ def load_cases(suite: str = "research") -> list[dict[str, Any]]:
 def load_composability_cases() -> list[dict[str, Any]]:
     data = json.loads((ROOT / "composability-regressions.json").read_text(encoding="utf-8"))
     rubric = json.loads((ROOT / "composability-rubric.json").read_text(encoding="utf-8"))
-    _check(data["schema_version"] == rubric["schema_version"] == 1, "Invalid schema_version")
+    _check_version(data)
+    _check_version(rubric)
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Cases must be a list of objects")
     ids = [case["id"] for case in cases]
@@ -306,6 +313,7 @@ def load_discovery_rubric() -> dict[str, Any]:
         json.loads((ROOT / "discovery-cases.json").read_text(encoding="utf-8")),
         "Discovery cases must be a list of objects",
     )
+    _check(len({case["id"] for case in cases}) == len(cases), "Duplicate discovery case IDs")
     raw_rubric = json.loads((ROOT / "discovery-rubric.json").read_text(encoding="utf-8"))
     if not isinstance(raw_rubric, dict):
         raise AssertionError("Discovery rubric must be an object")
@@ -314,18 +322,12 @@ def load_discovery_rubric() -> dict[str, Any]:
         isinstance(rubric.get("grading"), str) and bool(rubric["grading"].strip()),
         "Discovery rubric grading must be a non-empty string",
     )
-    _check(
-        isinstance(rubric.get("critical_failures"), list) and bool(rubric["critical_failures"]),
-        "Discovery rubric critical_failures must be non-empty",
+    _check_criteria(
+        rubric.get("critical_failures"),
+        "Discovery rubric critical_failures must be non-empty strings",
     )
     for case in cases:
-        criteria = rubric.get(case["id"])
-        _check(
-            isinstance(criteria, list)
-            and bool(criteria)
-            and all(isinstance(item, str) and bool(item.strip()) for item in criteria),
-            f"Invalid discovery criteria for {case['id']}",
-        )
+        _check_criteria(rubric.get(case["id"]), f"Invalid discovery criteria for {case['id']}")
     return rubric
 
 
@@ -334,12 +336,16 @@ TRIGGER_LABELS = {"property-research", "setup", "none"}
 
 def load_trigger_cases() -> list[dict[str, Any]]:
     data = json.loads((ROOT / "trigger-cases.json").read_text(encoding="utf-8"))
-    _check(data["schema_version"] == 1, "Invalid schema_version")
+    _check_version(data)
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Trigger cases must be a list of objects")
     for key in ("id", "prompt"):
-        values = [case[key] for case in cases]
-        _check(all(values) and len(values) == len(set(values)), f"Invalid or duplicate {key}")
+        values = [case.get(key) for case in cases]
+        _check(
+            all(isinstance(value, str) and value.strip() for value in values)
+            and len(values) == len(set(values)),
+            f"Invalid or duplicate {key}",
+        )
     _check(
         all(case["expected_skill"] in TRIGGER_LABELS for case in cases),
         "Unknown expected_skill label",

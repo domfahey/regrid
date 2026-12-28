@@ -862,3 +862,16 @@ def test_overlapping_archive_builds_publish_only_complete_files(tmp_path, monkey
     monkeypatch.setattr(ZipFile, "writestr", interleave)
     builder.write_archive(output, first)
     assert archive_contents(output) == first
+
+
+@pytest.mark.parametrize("name", [".claude-plugin/plugin.json", ".mcp.json"])
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_builder_rejects_metadata_encoding_incompatible_with_verifier(
+    source, tmp_path, name, encoding
+):
+    path = source / name
+    path.write_bytes(path.read_text(encoding="utf-8").encode(encoding))
+    output = tmp_path / "output"
+    with pytest.raises(ValueError):
+        builder.build(source, output)
+    assert not output.exists()

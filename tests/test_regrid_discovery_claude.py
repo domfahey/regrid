@@ -661,3 +661,18 @@ def test_suite_deadline_includes_version_probe(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
     runner.run_suite(tmp_path / "results", timeout=600)
     assert timeouts == [600, 292]
+
+
+def test_parse_trace_counts_excessive_nesting_as_one_bad_line():
+    deep = '{"data":' + "[" * 100000 + "0" + "]" * 100000 + "}"
+    events, invalid = runner.parse_trace("{}\n" + deep + '\n{"type":"result"}')
+    assert events == [{}, {"type": "result"}]
+    assert invalid == 1
+
+
+def test_duplicate_case_ids_fail_before_cli_probe(tmp_path, monkeypatch):
+    cases = [{"id": "same", "query": query} for query in ("first", "second")]
+    monkeypatch.setattr(runner.discovery, "read_json", lambda path: cases)
+    monkeypatch.setattr(runner.subprocess, "run", lambda *a, **kw: pytest.fail("CLI invoked"))
+    with pytest.raises(ValueError, match="Duplicate discovery case"):
+        runner.run_suite(tmp_path / "results")

@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from typing import Any
-from uuid import UUID
 
+from ._uuid import parcel_uuid
 from .config import validate_limit
 from .requests import (
     CountryInput,
@@ -97,9 +97,11 @@ def _plain_json(value: Any) -> Any:
 
 def _parse_geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
     if isinstance(value, str):
+        from .offline.fields import unique_json_object
+
         valid = True
         try:
-            value = json.loads(value)
+            value = json.loads(value, object_pairs_hook=unique_json_object)
         except (ValueError, TypeError, RecursionError):
             valid = False
         # Raise outside the except block: __context__ would retain the raw input.
@@ -452,7 +454,7 @@ class EndpointsMixin:
         prefix = _country(country)
         params = _options(options, _parcel_options_for_prefix(prefix))
         try:
-            parcel_id = str(UUID(_text(ll_uuid)))
+            parcel_id = str(parcel_uuid(_text(ll_uuid)))
         except (ValueError, AttributeError):
             pass  # Leave the parser exception and its rejected input behind.
         else:

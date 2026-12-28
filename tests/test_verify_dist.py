@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from json_depth import DEEP_LOADS_DEPTH
+
+DEEP_JSON = b"[" * DEEP_LOADS_DEPTH + b"]" * DEEP_LOADS_DEPTH
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("verify_dist", ROOT / "scripts" / "verify_dist.py")
@@ -356,7 +359,7 @@ def test_smoke_install_wheel_rejects_invalid_json_without_leaking_output(
 ) -> None:
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
 
-    for bad_stdout in (b"not-json rg_secret_token", b"\xff\xfe rg_secret_bytes"):
+    for bad_stdout in (DEEP_JSON, b"not-json rg_secret_token", b"\xff\xfe rg_secret_bytes"):
 
         def fake_run(
             cmd: list[str], _out: bytes = bad_stdout, **kwargs: Any
@@ -1195,3 +1198,85 @@ def test_main_verify_plugins_passes_and_fails_cleanly(
     assert captured.out == ""
     assert captured.err.startswith("verify_dist: ")
     assert "regrid-property-research-skill-0.9.14.zip" in captured.err
+
+
+@pytest.mark.parametrize("variant", ["wheel", "sdist", "skill"])
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_archive_rejects_file_used_as_directory(tmp_path, variant, parent_first):
+    if variant == "sdist":
+        _write_pyproject(tmp_path)
+        members = _valid_sdist_members()
+        parent = "src/regrid/data"
+    elif variant == "wheel":
+        members = _valid_wheel_members()
+        parent = "regrid/data"
+    else:
+        members = _valid_plugin_members("skill")
+        parent = "property-research/scripts"
+    extra = {parent: b"file"}
+    members = extra | members if parent_first else members | extra
+    if variant == "sdist":
+        path = _make_sdist(tmp_path / "sample.tar.gz", members)
+        with pytest.raises(ValueError, match="directory"):
+            verify_dist.verify_sdist(path, tmp_path)
+    else:
+        path = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", members)
+        with pytest.raises(ValueError, match="directory"):
+            if variant == "wheel":
+                verify_dist.verify_wheel(path)
+            else:
+                verify_dist.verify_plugin_archive(path, variant="skill")
+
+
+@pytest.mark.parametrize("variant", ["wheel", "sdist"])
+def test_archive_rejects_directory_below_regular_file(tmp_path, variant):
+    if variant == "sdist":
+        _write_pyproject(tmp_path)
+        members = _valid_sdist_members()
+        members["src/regrid/leaf"] = b"file"
+        path = _make_sdist(
+            tmp_path / "sample.tar.gz",
+            members,
+            directories=["regrid_sdk-0.8.0/src/regrid/leaf/sub/"],
+        )
+        with pytest.raises(ValueError, match="directory"):
+            verify_dist.verify_sdist(path, tmp_path)
+    else:
+        path = _make_wheel(
+            tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl",
+            _valid_wheel_members() | {"regrid/leaf": b"file", "regrid/leaf/sub/": b""},
+        )
+        with pytest.raises(ValueError, match="directory"):
+            verify_dist.verify_wheel(path)
+
+
+@pytest.mark.parametrize("name", [".claude-plugin/plugin.json", ".mcp.json"])
+def test_verify_deep_plugin_metadata(tmp_path, name):
+    members = _valid_plugin_members("cowork")
+    members[name] = DEEP_JSON
+    path = _make_wheel(tmp_path / "deep.zip", members)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist.verify_plugin_archive(path, variant="cowork")
+
+
+def test_verify_deep_source_manifest(tmp_path):
+    _write_plugin_manifest(tmp_path).write_bytes(DEEP_JSON)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist._load_plugin_version(tmp_path)
+
+
+@pytest.mark.parametrize("variant", ["wheel", "skill"])
+@pytest.mark.parametrize("encrypted", [True, False])
+def test_unsupported_zip_reports_invalid_archive(tmp_path, variant, encrypted):
+    path = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", {"entry": b"data"})
+    data = bytearray(path.read_bytes())
+    # Set the encryption flag or an unknown compression method in both headers.
+    offset, value = (6, 1) if encrypted else (8, 255)
+    data[offset] = value
+    data[data.index(b"PK\x01\x02") + offset + 2] = value
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="Invalid .* archive"):
+        if variant == "wheel":
+            verify_dist.verify_wheel(path)
+        else:
+            verify_dist.verify_plugin_archive(path, variant=variant)

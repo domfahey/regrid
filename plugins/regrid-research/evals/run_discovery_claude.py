@@ -111,7 +111,7 @@ def parse_trace(raw: str) -> tuple[list[dict[str, Any]], int]:
             if not isinstance(event, dict):
                 raise ValueError("non-object event")
             events.append(event)
-        except ValueError:
+        except (ValueError, RecursionError):
             invalid += 1
     return events, invalid
 
@@ -246,10 +246,9 @@ def run_suite(
     invalid_models = [model for model in selected_models if model not in MODELS]
     if not selected_models or invalid_models:
         raise ValueError(f"Unknown model filter: {', '.join(invalid_models) or 'empty'}")
-    all_cases = discovery.read_json(discovery.ROOT / "discovery-cases.json")
-    cases_by_id = {case["id"]: case for case in all_cases}
+    cases_by_id = discovery.cases_by_id()
     if case_ids is None:
-        cases = all_cases
+        cases = list(cases_by_id.values())
     else:
         selected_ids = tuple(dict.fromkeys(case_ids))
         invalid_cases = [cid for cid in selected_ids if cid not in cases_by_id]

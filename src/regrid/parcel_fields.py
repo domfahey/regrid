@@ -8,9 +8,10 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from typing import Annotated, Any
-from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict
+
+from ._uuid import parcel_uuid
 
 
 def _date_string(value: str) -> str:
@@ -40,7 +41,7 @@ def _timestamp_string(value: str) -> str:
 
 
 def _uuid_string(value: str) -> str:
-    UUID(value)
+    parcel_uuid(value)
     return value
 
 

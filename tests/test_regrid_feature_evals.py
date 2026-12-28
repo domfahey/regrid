@@ -780,3 +780,48 @@ def test_packet_rejects_invalid_criteria(tmp_path, monkeypatch, criteria):
     _write(tmp_path, monkeypatch, rubric=rubric)
     with pytest.raises(AssertionError, match="Invalid rubric criteria list"):
         run.load_cases("feature")
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["cases.json", "feature-rubric.json", "trigger-cases.json", "composability-regressions.json"],
+)
+def test_boolean_is_not_schema_version_one(tmp_path, monkeypatch, filename):
+    _copy_all_eval_files(tmp_path)
+    data = _load(filename)
+    data["schema_version"] = True
+    (tmp_path / filename).write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    with pytest.raises(AssertionError, match="Invalid schema_version"):
+        run.load_cases("all")
+
+
+@pytest.mark.parametrize("bad", [False, 123, "　"])
+def test_discovery_critical_failures_require_text(tmp_path, monkeypatch, bad):
+    _copy_all_eval_files(tmp_path)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    rubric = _load("discovery-rubric.json")
+    rubric["critical_failures"].append(bad)
+    (tmp_path / "discovery-rubric.json").write_text(json.dumps(rubric), encoding="utf-8")
+    with pytest.raises(AssertionError, match="Discovery rubric critical_failures"):
+        run.load_discovery_rubric()
+
+
+@pytest.mark.parametrize("key", ["id", "prompt"])
+@pytest.mark.parametrize("bad", ["\u2003", 42, ["text"]])
+def test_trigger_text_required(tmp_path, monkeypatch, key, bad):
+    triggers = _load("trigger-cases.json")
+    triggers["cases"][0][key] = bad
+    _write(tmp_path, monkeypatch, triggers=triggers)
+    with pytest.raises(AssertionError, match=f"Invalid or duplicate {key}"):
+        run.load_trigger_cases()
+
+
+def test_discovery_duplicate_ids_rejected(tmp_path, monkeypatch):
+    _copy_all_eval_files(tmp_path)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    cases = _load("discovery-cases.json")
+    cases.append({**cases[0], "query": "Different task"})
+    (tmp_path / "discovery-cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    with pytest.raises(AssertionError, match="Duplicate discovery case"):
+        run.load_discovery_rubric()

@@ -187,6 +187,7 @@ python3 "<skill>/scripts/workflow.py" validate /path/to/checkpoint.json
 python3 "<skill>/scripts/workflow.py" pending /path/to/checkpoint.json
 ```
 
+Checkpoint JSON must have unique keys in every object.
 Substitute the installed skill directory and requested file paths. Use
 `save ... --replace` only for an explicit checkpoint update; never copy the synthetic
 example as real evidence, and never dispatch resumed calls from invalid state.

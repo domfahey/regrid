@@ -244,11 +244,11 @@ def test_specific_invalid_requests_name_the_problem_before_transport(
     assert not requests
 
 
-def test_invalid_uuid_does_not_retain_input_context(recording_client):
+@pytest.mark.parametrize("invalid", ["z" * 32, "１" * 32, "+" + "1" * 31, "0x" + "1" * 30])
+def test_invalid_uuid_does_not_retain_input_context(recording_client, invalid):
     client, requests = recording_client
-    # 32 non-hex characters reach UUID's integer parser, which echoes the rejected value.
     with pytest.raises(ValueError, match="^ll_uuid must be a valid UUID$") as excinfo:
-        client.parcel("z" * 32)
+        client.parcel(invalid)
     assert excinfo.value.__context__ is None and excinfo.value.__cause__ is None
     assert not requests
 
@@ -756,3 +756,12 @@ def test_query_wire_round_trip_preserves_nested_values_and_repeated_operands(rec
         assert json.loads(params["fields[owner][in]"]) == terms
         assert json.loads(params["fields[custom][eq]"]) == nested
     assert json.dumps(filters) == before
+
+
+def test_geojson_string_rejects_duplicate_coordinates(recording_client):
+    client, requests = recording_client
+    raw = r'{"type":"Point","coordinates":[1,2],"coordin\u0061tes":[3,4]}'
+    with pytest.raises(ValueError, match="Invalid Regrid GeoJSON request") as caught:
+        client.point(geojson=raw)
+    assert caught.value.__context__ is None
+    assert not requests
