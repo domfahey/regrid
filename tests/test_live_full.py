@@ -938,3 +938,15 @@ def test_module_entrypoint(monkeypatch, capsys):
         runpy.run_module("regrid.live_full", run_name="__main__")
     assert exc.value.code == 2
     assert "NOT RUN" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("zero", [0, "0"])
+def test_first_page_must_advance_past_initial_offset(zero, capsys):
+    transport = response_transport([collection(zero, 7), collection(9)])
+    with RegridClient(TOKEN, transport=transport) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(lat=39, lon=-75)
+        runner.paging()
+        assert runner.failed
+        assert client.request_count == 1
+    assert "FAIL paging: pages not in ascending id order from offset_id=0" in lines(capsys)

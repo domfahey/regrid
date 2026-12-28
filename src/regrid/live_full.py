@@ -12,6 +12,7 @@ import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from ._diagnostics import suppress_logging
@@ -425,6 +426,8 @@ class Runner:
             if not first or None in ids:
                 raise CheckFailed("page 1 has no usable cursor")
             usable = [i for i in ids if i is not None]
+            if any(a >= b for a, b in pairwise([0, *usable])):
+                raise CheckFailed("pages not in ascending id order from offset_id=0")
             last = usable[-1]
             second = _features(
                 self.client.point(subject.lat, subject.lon, offset_id=last, **options)
@@ -435,11 +438,7 @@ class Runner:
             later = [i for i in second_ids if i is not None]
             if set(usable) & set(later):
                 raise CheckFailed("cursor record repeated; pager assumptions broke")
-            ordered = (
-                usable == sorted(set(usable))
-                and later == sorted(set(later))
-                and all(i > max(usable) for i in later)
-            )
+            ordered = all(a < b for a, b in pairwise([last, *later]))
             if not ordered:
                 raise CheckFailed("pages not in ascending id order from offset_id=0")
             return Outcome(
