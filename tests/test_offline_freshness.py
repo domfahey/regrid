@@ -638,3 +638,15 @@ def test_growing_cache_read_stops_at_original_size(tmp_path, monkeypatch):
     monkeypatch.setattr(freshness, "open", growing_file, raising=False)
     assert freshness.read_cache(path) is None
     assert len(reads) == 1 and reads[0] <= size + 1
+
+
+def test_county_reports_stdout_encoding_failure(tmp_path, monkeypatch, capsys):
+    import io
+
+    path = tmp_path / "verse.json"
+    props = {"path": "/us/pr/san-juan", "county": "San Juán"}
+    path.write_text(json.dumps({"properties": props}), encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
+        assert freshness.main(["county", str(path), "--path", props["path"]]) == 1
+    assert "freshness:" in capsys.readouterr().err

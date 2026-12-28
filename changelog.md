@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Standalone fields and freshness commands report output encoding errors without a traceback.
 - Manual discovery commands report JSON nesting failures when reading or serializing records.
 - Matching empty or non-text input hashes now leave discovery comparisons incomplete.
 - Freshness limits cache reads to the original file size and discards changed snapshots.

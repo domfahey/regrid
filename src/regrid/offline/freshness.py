@@ -318,10 +318,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         document = json.loads(Path(args.verse).read_text(encoding="utf-8"))
         result = county_dates(document, args.path)
         text = _dumps_indented(result)
+        print(text)
     except (OSError, ValueError, RecursionError) as exc:
         print(f"freshness: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1
-    print(text)
     return 0
 
 

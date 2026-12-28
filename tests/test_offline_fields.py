@@ -1258,3 +1258,12 @@ def test_catalog_duplicate_queryable_cannot_reverse_restriction(tmp_path, capsys
     output = capsys.readouterr()
     assert output.out == ""
     assert "Duplicate JSON object key" in output.err
+
+
+def test_explain_reports_stdout_encoding_failure(monkeypatch, capsys):
+    import io
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
+        assert fields.main(["explain", "café"]) == 1
+    assert "fields:" in capsys.readouterr().err

@@ -466,10 +466,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
         text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
         text.encode("utf-8")
+        print(text)
     except (ValueError, RecursionError) as exc:
         print(f"fields: {' '.join(str(exc).split()) or type(exc).__name__}", file=sys.stderr)
         return 1
-    print(text)
     return 0
 
 
