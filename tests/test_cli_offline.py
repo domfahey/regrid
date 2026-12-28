@@ -389,6 +389,24 @@ def test_validate_query_catalog_and_paging_rules(capsys):
 
 
 @pytest.mark.parametrize(
+    ("fields", "options"),
+    [
+        ('{"geoid":{"eq":"48113"}}', '{"return_count":true}'),
+        ('{"geoid":{"eq":"48113"}}', '{"return_parcels":false}'),
+        ('{"geoid":{"eq":"48113"}}', '{"offset_id":0}'),
+        ('{"yearbuilt":{"order":"ASC"}}', '{"offset_id":0}'),
+    ],
+)
+def test_validate_query_paging_rejects_pager_option_conflicts(capsys, fields, options):
+    argv = ["validate-query", "--fields", fields, "--options", options, "--paging"]
+    assert cli.main(argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("regrid: ") and "paging" in captured.err
+    assert "requests made" not in captured.err
+
+
+@pytest.mark.parametrize(
     "argv",
     [
         ["validate-query", "--fields", "not-json"],

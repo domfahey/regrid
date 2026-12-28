@@ -45,6 +45,23 @@ def _template(metadata: Mapping[str, Any]) -> str:
     return value
 
 
+def _within_base_path(base: httpx.URL, url: httpx.URL) -> bool:
+    """Keep credentials under a path-prefixed tileserver, such as a reverse proxy."""
+    prefix = base.path.rstrip("/")
+    if not prefix:
+        return True
+    raw_path = url.raw_path.split(b"?", 1)[0].decode("ascii")
+    path = unquote(raw_path)
+    # An escape surviving one decode is ambiguous: a proxy that decodes again could
+    # turn it into a dot segment or separator and leave the prefix.
+    return (
+        "%2f" not in raw_path.lower()
+        and unquote(path) == path
+        and not any(segment in {".", ".."} for segment in path.split("/"))
+        and path.startswith(prefix + "/")
+    )
+
+
 def _grid_request(
     template: str, base_url: str, z: int, x: int, y: int
 ) -> tuple[str, dict[str, Any]]:
@@ -77,6 +94,7 @@ def _grid_request(
             and not url.fragment
             and "@" not in urlsplit(resolved).netloc
             and "@" not in urlsplit(str(url)).netloc
+            and _within_base_path(base, url)
         ):
             params: dict[str, Any] = {}
             for key, value in url.params.multi_items():

@@ -294,7 +294,7 @@ The catalogs are packaged with the library, so imports and validation never fetc
 | `apn(parcelnumb, *, country='us', **options)` | `/parcels/apn` |
 | `owner(owner, *, country='us', **options)` | `/parcels/owner` |
 | `query(fields, *, country='us', validate_fields=False, allow_unknown_fields=False, **options)` | `/parcels/query`; nested field → operator → value mapping |
-| `validate_query(fields, *, country='us', paging=False, validate_fields=False, allow_unknown_fields=False, **options)` | Validates a query exactly as `query()` would, without sending a request; with `paging=True`, raises `QueryPagingError` (a `ValueError`) for filters that can't be used with `offset_id` paging |
+| `validate_query(fields, *, country='us', paging=False, validate_fields=False, allow_unknown_fields=False, **options)` | Validates a query exactly as `query()` would, without sending a request; with `paging=True`, raises `QueryPagingError` (a `ValueError`) for filters that can't be used with `offset_id` paging, or for `offset_id`, `return_count=True`, or `return_parcels=False` options the bounded pager rejects |
 | `parcel(ll_uuid, *, country='us', **options)` | `/parcels/{ll_uuid}` |
 | `parcel_path(path, *, country='us', **options)` | `/parcels/path` |
 | `typeahead(query, *, country='us')` | `/parcels/typeahead` |

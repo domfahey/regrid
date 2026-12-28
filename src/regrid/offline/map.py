@@ -49,11 +49,19 @@ def _reject_non_finite(_token: str) -> NoReturn:
     raise MapError("Response contains a value that is not JSON (NaN or Infinity)")
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        _reject_non_finite(token)
+    return value
+
+
 def _load_json(path: Path, invalid_message: str) -> Any:
     try:
         return json.loads(
             Path(path).read_text(encoding="utf-8"),
             parse_constant=_reject_non_finite,
+            parse_float=_finite_float,
         )
     except MapError:
         raise
@@ -432,11 +440,12 @@ def _check_us_paths(feature: dict[str, Any], *, prefix: str = "") -> None:
 
 
 def feature_uuid(feature: Any) -> str | None:
-    """The parcel's ll_uuid: a non-empty ``properties.ll_uuid``, else ``properties.fields.ll_uuid``."""
-    properties = feature.get("properties") if isinstance(feature, dict) else None
-    if not isinstance(properties, dict):
+    """The parcel's non-empty ll_uuid from ``properties``, ``properties.fields``, or the root."""
+    if not isinstance(feature, dict):
         return None
-    for source in (properties, properties.get("fields")):
+    properties = feature.get("properties")
+    fields = properties.get("fields") if isinstance(properties, dict) else None
+    for source in (properties, fields, feature):
         value = source.get("ll_uuid") if isinstance(source, dict) else None
         if isinstance(value, str) and value:
             return value
@@ -996,7 +1005,7 @@ def _core_value(feature: dict[str, Any], name: str, fields: dict[str, Any] | Non
     if name == "ll_uuid":
         properties = feature.get("properties")
         empty = None
-        for source in (properties, resolved_fields):
+        for source in (properties, resolved_fields, feature):
             value = source.get("ll_uuid") if isinstance(source, dict) else None
             if value == "":
                 empty = value

@@ -1246,6 +1246,37 @@ def test_export_non_finite_reports_one_line_and_writes_nothing(tmp_path, capsys)
     assert not gj.exists() and not csv_out.exists()
 
 
+def _with_gisacre_literal(tmp_path, literal):
+    placeholder = 987654.321
+    parcels = {"type": "FeatureCollection", "features": [good_feature(ll_gisacre=placeholder)]}
+    text = json.dumps({"parcels": parcels})
+    assert text.count(str(placeholder)) == 1
+    response = tmp_path / "r.json"
+    response.write_text(text.replace(str(placeholder), literal), encoding="utf-8")
+    return response
+
+
+@pytest.mark.parametrize("literal", ["1e999", "-1e999"])
+@pytest.mark.parametrize("operation", ["render", "export", "merge"])
+def test_overflowing_json_number_is_rejected(tmp_path, literal, operation):
+    response = _with_gisacre_literal(tmp_path, literal)
+    out = tmp_path / "out"
+    with pytest.raises(MapError, match="not JSON"):
+        if operation == "render":
+            parcel_map.render(response, out)
+        elif operation == "export":
+            parcel_map.export(response, csv_path=out)
+        else:
+            parcel_map.merge_responses([response], out)
+    assert not out.exists()
+
+
+def test_finite_exponent_json_number_is_accepted(tmp_path):
+    response = _with_gisacre_literal(tmp_path, "1.5e2")
+    parcel_map.render(response, tmp_path / "m.html")
+    assert ["GIS acres", "150.0"] in embedded_data(tmp_path / "m.html")[0]["facts"]
+
+
 @pytest.mark.parametrize("replace", [False, True])
 def test_export_refuses_output_equal_to_response(tmp_path, replace):
     response = write_response(tmp_path / "r.json", good_feature())
@@ -1466,6 +1497,49 @@ def test_export_reads_fields_only_ll_uuid(tmp_path):
         "properties"
     ]
     assert props["ll_uuid"] == "00000000-0000-4000-8000-0000000000aa"
+
+
+def _root_only(uuid="abc"):
+    item = good_feature()
+    del item["properties"]["ll_uuid"]
+    item["properties"]["fields"].pop("ll_uuid", None)
+    item["ll_uuid"] = uuid
+    return item
+
+
+def test_feature_uuid_falls_back_to_feature_root():
+    uuid = parcel_map.feature_uuid
+    assert uuid({"ll_uuid": "root", "properties": {}}) == "root"
+    assert uuid({"ll_uuid": "root", "properties": {"fields": {"ll_uuid": "b"}}}) == "b"
+    assert uuid({"ll_uuid": "root", "properties": {"ll_uuid": "a"}}) == "a"
+    assert uuid({"ll_uuid": "root"}) == "root"
+    assert uuid({"ll_uuid": ""}) is None
+
+
+def test_export_reads_root_only_ll_uuid(tmp_path):
+    response = write_response(tmp_path / "r.json", _root_only())
+    parcel_map.export(response, csv_path=tmp_path / "o.csv", geojson_path=tmp_path / "o.geojson")
+    assert _rows(tmp_path / "o.csv")[1][CORE_COLUMNS.index("ll_uuid")] == "abc"
+    props = json.loads((tmp_path / "o.geojson").read_text(encoding="utf-8"))["features"][0][
+        "properties"
+    ]
+    assert props["ll_uuid"] == "abc"
+
+
+def test_export_prefers_nested_ll_uuid_over_root(tmp_path):
+    item = _root_only("root")
+    item["properties"]["fields"]["ll_uuid"] = "nested"
+    response = write_response(tmp_path / "r.json", item)
+    parcel_map.export(response, csv_path=tmp_path / "o.csv")
+    assert _rows(tmp_path / "o.csv")[1][CORE_COLUMNS.index("ll_uuid")] == "nested"
+
+
+def test_root_only_ll_uuid_subject_excluded_from_neighbours(tmp_path):
+    subject = _root_only()
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", subject)
+    summary = parcel_map.render(response, tmp_path / "m.html", neighbours_path=near)
+    assert summary["neighbours"] == 0
 
 
 def test_export_keeps_numeric_properties_ll_uuid_as_given(tmp_path):
