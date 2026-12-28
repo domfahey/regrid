@@ -192,7 +192,7 @@ class RegridClient(EndpointsMixin):
 
     def tilejson(self, *, format: str = "mvt") -> dict[str, Any]:
         """Return TileJSON metadata for vector (mvt) or raster (png) tiles."""
-        if format not in {"mvt", "png"}:
+        if format not in ("mvt", "png"):
             raise ValueError("format must be mvt or png")
         params = {"format": "mvt"} if format == "mvt" else {}
         return self._decode(

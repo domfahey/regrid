@@ -102,3 +102,11 @@ def test_tile_path_uses_validated_values():
     with RegridClient("mock", transport=response_transport([{}], seen=seen)) as client:
         client.tile(Zoom.COUNTY, 1, 2, format=Format.RASTER, retina=True)
     assert seen[0].url.path == "/api/v1/parcels/10/1/2@2x.png"
+
+
+@pytest.mark.parametrize("value", [[], {}])
+def test_unhashable_tilejson_format_is_a_validation_error(value):
+    with RegridClient("mock", transport=response_transport([])) as client:
+        with pytest.raises(ValueError, match="format must be mvt or png"):
+            client.tilejson(format=value)
+        assert client.request_count == 0
