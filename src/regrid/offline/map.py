@@ -377,7 +377,7 @@ def area_check(
             "recorded_sqft": recorded,
             "ratio": None,
         }
-    status = "ok" if abs(ratio - 1) <= tolerance else "mismatch"
+    status = "ok" if abs(computed - recorded) / recorded <= tolerance else "mismatch"
     return {"status": status, "computed_sqft": computed, "recorded_sqft": recorded, "ratio": ratio}
 
 

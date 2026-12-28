@@ -2746,3 +2746,11 @@ def test_antimeridian_shifts_fallback_point_and_preserves_caller_neighbours():
     assert neighbours[1] == synthetic_neighbour
     # Caller-provided neighbour dicts must not be mutated in place.
     assert east_neighbour["geometry"]["coordinates"] == original_coords
+
+
+@pytest.mark.parametrize("boundary, direction", [(95.0, -math.inf), (105.0, math.inf)])
+def test_area_tolerance_includes_exact_boundary_only(boundary, direction):
+    parcel = feature(square(), ll_gissqft=100)
+    assert parcel_map.area_check(parcel, computed_sqft=boundary)["status"] == "ok"
+    outside = math.nextafter(boundary, direction)
+    assert parcel_map.area_check(parcel, computed_sqft=outside)["status"] == "mismatch"
