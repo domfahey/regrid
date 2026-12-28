@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Fixture validation no longer accepts JSON true as schema version 1.
 - Evaluation packets now reject malformed grading criteria just like composability fixtures.
 - Manual discovery recording rejects model aliases even when padded with whitespace.
 - The 15-minute discovery suite budget now includes the CLI version probe.

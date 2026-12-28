@@ -780,3 +780,17 @@ def test_packet_rejects_invalid_criteria(tmp_path, monkeypatch, criteria):
     _write(tmp_path, monkeypatch, rubric=rubric)
     with pytest.raises(AssertionError, match="Invalid rubric criteria list"):
         run.load_cases("feature")
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["cases.json", "feature-rubric.json", "trigger-cases.json", "composability-regressions.json"],
+)
+def test_boolean_is_not_schema_version_one(tmp_path, monkeypatch, filename):
+    _copy_all_eval_files(tmp_path)
+    data = _load(filename)
+    data["schema_version"] = True
+    (tmp_path / filename).write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    with pytest.raises(AssertionError, match="Invalid schema_version"):
+        run.load_cases("all")

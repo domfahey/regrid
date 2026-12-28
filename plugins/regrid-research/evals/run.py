@@ -214,6 +214,11 @@ def _as_dict_list(value: object, message: str) -> list[dict[str, Any]]:
     return items
 
 
+def _check_version(document: dict[str, Any]) -> None:
+    version = document.get("schema_version")
+    _check(not isinstance(version, bool) and version == 1, "Invalid schema_version")
+
+
 def _check_criteria(criteria: object) -> None:
     _check(
         isinstance(criteria, list)
@@ -233,7 +238,8 @@ def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     prefix = {"composition": "composition-", "feature": "feature-"}.get(suite, "")
     data = json.loads((ROOT / f"{prefix}cases.json").read_text(encoding="utf-8"))
     rubric = json.loads((ROOT / f"{prefix}rubric.json").read_text(encoding="utf-8"))
-    _check(data["schema_version"] == rubric["schema_version"] == 1, "Invalid schema_version")
+    _check_version(data)
+    _check_version(rubric)
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Cases must be a list of objects")
     ids = [case["id"] for case in cases]
@@ -274,7 +280,8 @@ def load_cases(suite: str = "research") -> list[dict[str, Any]]:
 def load_composability_cases() -> list[dict[str, Any]]:
     data = json.loads((ROOT / "composability-regressions.json").read_text(encoding="utf-8"))
     rubric = json.loads((ROOT / "composability-rubric.json").read_text(encoding="utf-8"))
-    _check(data["schema_version"] == rubric["schema_version"] == 1, "Invalid schema_version")
+    _check_version(data)
+    _check_version(rubric)
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Cases must be a list of objects")
     ids = [case["id"] for case in cases]
@@ -334,7 +341,7 @@ TRIGGER_LABELS = {"property-research", "setup", "none"}
 
 def load_trigger_cases() -> list[dict[str, Any]]:
     data = json.loads((ROOT / "trigger-cases.json").read_text(encoding="utf-8"))
-    _check(data["schema_version"] == 1, "Invalid schema_version")
+    _check_version(data)
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Trigger cases must be a list of objects")
     for key in ("id", "prompt"):
