@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = Path("src/regrid/offline")
@@ -33,7 +34,10 @@ def sync(root: Path, *, check: bool) -> list[str]:
         differing.append(source_name)
         if not check:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            with TemporaryDirectory(dir=target.parent) as directory:
+                staged = Path(directory) / skill_name
+                staged.write_bytes(data)
+                staged.replace(target)
     return differing
 
 
