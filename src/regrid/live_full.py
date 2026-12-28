@@ -76,7 +76,7 @@ class Subject:
 
 def _features(payload: dict[str, Any]) -> list[dict[str, Any]]:
     features = payload["parcels"]["features"]
-    if not isinstance(features, list):
+    if not isinstance(features, list) or any(not isinstance(item, dict) for item in features):
         raise CheckFailed("malformed feature list")
     return features
 

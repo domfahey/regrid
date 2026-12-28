@@ -961,3 +961,15 @@ def test_paging_accepts_zero_padded_decimal_cursor(capsys):
         assert not runner.failed
         assert client.request_count == 2
     assert "PASS paging: page 1: 1, page 2: 1" in lines(capsys)
+
+
+@pytest.mark.parametrize("bad", [None, "bad", [], 1])
+def test_query_rejects_non_object_features_after_valid_result(bad, capsys):
+    payload = collection(7)
+    payload["parcels"]["features"].append(bad)
+    with RegridClient(TOKEN, transport=response_transport([payload])) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(county="/us/nj/camden", geoid="34007")
+        runner.query()
+        assert runner.failed
+    assert "FAIL query: malformed feature list" in lines(capsys)
