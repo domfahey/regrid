@@ -231,7 +231,7 @@ def test_cache_changed_during_decode_is_neither_used_nor_overwritten(
     unrelated = b"x" * original.st_size
     loads = json.loads
 
-    def change_during_decode(raw):
+    def change_during_decode(raw, **kwargs):
         if change == "replace":
             other = tmp_path / "other"
             other.write_bytes(unrelated)
@@ -240,7 +240,7 @@ def test_cache_changed_during_decode_is_neither_used_nor_overwritten(
         else:
             path.write_bytes(unrelated)
             os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns - 10**10))
-        return loads(raw)
+        return loads(raw, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(json, "loads", change_during_decode)
@@ -650,3 +650,23 @@ def test_county_reports_stdout_encoding_failure(tmp_path, monkeypatch, capsys):
         patch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
         assert freshness.main(["county", str(path), "--path", props["path"]]) == 1
     assert "freshness:" in capsys.readouterr().err
+
+
+def test_conflicting_cache_responses_are_not_replaceable(tmp_path):
+    path = tmp_path / "saved.json"
+    original = '{"retrieved_at":"old","response":{"other":1},"response":' + json.dumps(VERSE) + "}"
+    path.write_text(original, encoding="utf-8")
+    with pytest.raises(freshness.CacheConflictError):
+        freshness.write_cache(path, "new", VERSE)
+    assert path.read_text(encoding="utf-8") == original
+    assert freshness.read_cache(path) is None
+
+
+def test_county_rejects_conflicting_dates(tmp_path, capsys):
+    path = tmp_path / "verse.json"
+    path.write_text(
+        '{"properties":{"path":"/us/nj/camden","last_refresh":"old","last_refresh":"new"}}',
+        encoding="utf-8",
+    )
+    assert freshness.main(["county", str(path), "--path", "/us/nj/camden"]) == 1
+    assert capsys.readouterr().out == ""

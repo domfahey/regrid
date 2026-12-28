@@ -195,6 +195,13 @@ def _read_regular(path: Path, expected: os.stat_result, limit: int) -> str | Non
         return stream.read(limit)
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise FreshnessError("Duplicate JSON object key")
+    return result
+
+
 def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict[str, Any]] | None:
     """Return ``(retrieved_at, response)`` or None if the cache is absent or unusable.
 
@@ -208,7 +215,7 @@ def read_cache(path: Path, base_url: str | None = None) -> tuple[str, dict[str, 
         raw = _read_regular(path, before, before.st_size)
         if raw is None:
             return None
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=_unique_object)
         if not isinstance(data, dict):
             return None
         retrieved_at, response = data.get("retrieved_at"), data.get("response")
@@ -315,7 +322,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if not args.verse:
             raise ValueError("Verse path cannot be empty")
-        document = json.loads(Path(args.verse).read_text(encoding="utf-8"))
+        document = json.loads(
+            Path(args.verse).read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+        )
         result = county_dates(document, args.path)
         text = _dumps_indented(result)
         print(text)
