@@ -689,3 +689,13 @@ def test_manual_record_rejects_padded_model_aliases(tmp_path, alias):
     trace.write_bytes(b"")
     with pytest.raises(ValueError, match="explicit model"):
         discovery.record({}, trace, alias, "2.test")
+
+
+def test_metadata_requires_a_delimiter_line(tmp_path):
+    path = tmp_path / "SKILL.md"
+    header = '---\nname: parcel\ndescription: "Owner --- 地図"\n'
+    path.write_text(header + "---\nBody", encoding="utf-8")
+    assert discovery.metadata(path)["description"] == "Owner --- 地図"
+    path.write_text(header, encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing YAML frontmatter"):
+        discovery.metadata(path)

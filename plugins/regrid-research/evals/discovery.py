@@ -83,7 +83,7 @@ def metadata(path: Path) -> dict[str, str]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith(("---\n", "---\r\n")):
         raise ValueError("Missing YAML frontmatter")
-    parts = text.split("---", 2)
+    parts = re.split(r"^---[ \t]*$", text, maxsplit=2, flags=re.MULTILINE)
     if len(parts) < 3:
         raise ValueError("Missing YAML frontmatter")
     front = parts[1]
