@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- The discovery runner skips trials if the version probe returns only whitespace.
 - Discovery trace readers preserve Unicode line separators inside JSON strings.
 - Plugin rebuilds publish each ZIP atomically so interrupted or overlapping writes cannot corrupt it.
 - Plugin builds and verification reject Unicode digits and leading zeros in release versions.

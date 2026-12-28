@@ -270,7 +270,7 @@ def run_suite(
         version = version_result.stdout.strip() if version_result.returncode == 0 else "unavailable"
     except (OSError, subprocess.TimeoutExpired):
         version = "unavailable"
-    reports, blocked = [], version == "unavailable"
+    reports, blocked = [], not version or version == "unavailable"
     deadline = time.monotonic() + 900  # Bound the complete suite to 15 minutes.
     for model in selected_models:
         for case in cases:

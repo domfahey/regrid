@@ -500,6 +500,7 @@ def test_run_trial_handles_oserror_on_spawn(tmp_path, monkeypatch):
     "version_outcome",
     [
         SimpleNamespace(stdout="", stderr="missing", returncode=1),
+        SimpleNamespace(stdout="  \n", stderr="", returncode=0),
         OSError("claude not found"),
         subprocess.TimeoutExpired(["claude", "--version"], 10),
     ],
