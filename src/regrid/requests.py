@@ -211,7 +211,8 @@ def _option_model(allowed: frozenset[str]) -> type[BaseModel]:
 
 def validate_options(options: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
     model = safe_validate(_option_model(frozenset(allowed)), options)
-    result = model.model_dump(exclude_none=True, exclude_unset=True)
+    # Keep nested GeoJSON intact until JSON validation. model_dump coerces dataclasses.
+    result = {key: value for key, value in model if value is not None}
     if "return_parcels" in allowed:
         result.setdefault("return_parcels", True)
     return result

@@ -801,3 +801,18 @@ def test_schema_uses_string_enum_value(recording_client):
     client, requests = recording_client
     client.schema(Schema.PARCEL, premium_only=True)
     assert requests[0].url.path == "/api/v2/schemas/parcel"
+
+
+def test_query_does_not_coerce_non_json_geometry_properties(recording_client):
+    from dataclasses import dataclass
+
+    @dataclass
+    class Note:
+        text: str
+
+    geometry = {**POINT, "properties": {"note": Note("private")}}
+    client, requests = recording_client
+    with pytest.raises(ValueError, match="Invalid Regrid request parameters") as error:
+        client.query({"owner": {"eq": "example"}}, geojson=geometry)
+    assert error.value.__context__ is None
+    assert requests == []
