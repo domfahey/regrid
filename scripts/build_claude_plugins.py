@@ -132,7 +132,9 @@ def build(source: Path, output: Path) -> list[Path]:
     common = {name: read_public_file(source, name) for name in BASE_FILES}
     manifest = json.loads(common[".claude-plugin/plugin.json"])
     version = manifest["version"]
-    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    if not isinstance(version, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version
+    ):
         raise ValueError("Plugin version must be three numeric components")
     license_bytes = read_public_file(source, LICENSE_FILE)
     skills_only = dict(common)

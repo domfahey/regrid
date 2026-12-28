@@ -1029,6 +1029,7 @@ def test_verify_plugin_archive_rejects_forbidden_paths(tmp_path: Path, forbidden
 @pytest.mark.parametrize(
     ("manifest_bytes", "expected_version", "match"),
     [
+        (json.dumps({"version": "0.９.14"}).encode(), "0.９.14", "Invalid plugin manifest version"),
         (b"{not-json", "0.9.14", r"Invalid \.claude-plugin/plugin\.json"),
         (b"\xff\xfe", "0.9.14", r"Invalid \.claude-plugin/plugin\.json"),
         (
@@ -1146,6 +1147,10 @@ def test_verify_plugin_archive_validates_mcp_json(
 
 
 def test_verify_plugin_archives_rejects_bad_manifest_and_missing_zip(tmp_path: Path) -> None:
+    _write_plugin_manifest(tmp_path, version="0.09.14")
+    with pytest.raises(ValueError, match="three numeric components"):
+        verify_dist._load_plugin_version(tmp_path)
+
     _write_plugin_manifest(tmp_path, version="0.9")
     with pytest.raises(ValueError, match="three numeric components"):
         verify_dist.verify_plugin_archives(tmp_path, tmp_path)

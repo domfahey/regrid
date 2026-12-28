@@ -432,7 +432,9 @@ def _load_plugin_version(project_root: Path) -> str:
     manifest_path = project_root / PLUGIN_MANIFEST_REL
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     version = raw.get("version") if isinstance(raw, dict) else None
-    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    if not isinstance(version, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version
+    ):
         raise ValueError("Plugin manifest version must be three numeric components")
     return version
 
@@ -494,7 +496,7 @@ def verify_plugin_archive(
             raise ValueError(f"Invalid .claude-plugin/plugin.json in {zip_path.name}") from None
         archived_version = manifest_doc.get("version") if isinstance(manifest_doc, dict) else None
         if not isinstance(archived_version, str) or not re.fullmatch(
-            r"\d+\.\d+\.\d+", archived_version
+            r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", archived_version
         ):
             raise ValueError(f"Invalid plugin manifest version in {zip_path.name}")
         if expected_version is not None and archived_version != expected_version:

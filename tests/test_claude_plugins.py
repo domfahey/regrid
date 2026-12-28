@@ -801,7 +801,7 @@ def test_missing_commands_directory_is_handled_cleanly(source, tmp_path):
         assert not any(name.startswith("commands/") for name in contents), path
 
 
-@pytest.mark.parametrize("bad_version", ["1.0", "1.0.0-alpha"])
+@pytest.mark.parametrize("bad_version", ["1.0", "1.0.0-alpha", "1.０.2", "01.0.2"])
 def test_non_semver_plugin_version_is_rejected(source, tmp_path, bad_version):
     manifest_path = source / ".claude-plugin" / "plugin.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
