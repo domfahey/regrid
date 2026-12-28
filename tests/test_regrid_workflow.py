@@ -1589,3 +1589,26 @@ def test_checkpoint_rejects_conflicting_attempt_totals(tmp_path):
     path.write_text(raw, encoding="utf-8")
     with pytest.raises(workflow.ValidationError, match="Duplicate JSON object key"):
         workflow.load_checkpoint(path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX replacement of an open file")
+def test_failed_checkpoint_sync_preserves_concurrent_replacement(tmp_path, monkeypatch):
+    path = tmp_path / "checkpoint.json"
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text("other writer", encoding="utf-8")
+    fsync = os.fsync
+
+    def no_links(*args):
+        raise OSError("no hard links")
+
+    def fail_after_replacement(fd):
+        if path.exists():
+            replacement.replace(path)
+            raise OSError("sync failed")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "link", no_links)
+    monkeypatch.setattr(os, "fsync", fail_after_replacement)
+    with pytest.raises(OSError, match="sync failed"):
+        workflow.save_checkpoint(state(), path, requested=True)
+    assert path.read_text(encoding="utf-8") == "other writer"

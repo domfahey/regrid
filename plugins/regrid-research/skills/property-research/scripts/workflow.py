@@ -1096,7 +1096,9 @@ def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
                     0o600,
                 )
                 handle = None
+                created = None
                 try:
+                    created = os.fstat(fd)
                     handle = os.fdopen(fd, "wb")
                     with handle:
                         handle.write(data.encode("utf-8"))
@@ -1106,7 +1108,8 @@ def _write_checkpoint(data: str, path: Path, *, replace: bool) -> None:
                     if handle is None:
                         os.close(fd)
                     try:
-                        path.unlink(missing_ok=True)
+                        if created is not None and os.path.samestat(created, path.lstat()):
+                            path.unlink(missing_ok=True)
                     except OSError:
                         pass
                     raise

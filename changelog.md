@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Failed checkpoint writes check file identity before removing a partial file on systems without hard links.
 - Checkpoint loading rejects duplicate JSON keys so one request total cannot silently replace another.
 - Custom field catalogs reject duplicate JSON keys before query validation, lookup or search.
 - Discovery validation and trial setup reject duplicate case IDs before selecting a prompt or invoking the CLI.
