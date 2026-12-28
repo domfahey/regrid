@@ -603,3 +603,12 @@ def test_main_rejects_lone_surrogate_in_verse_output(tmp_path, capsys):
     assert proc.stderr.startswith("freshness:")
     assert len(proc.stderr.strip().splitlines()) == 1
     assert "Traceback" not in proc.stderr
+
+
+def test_malformed_feature_cannot_shadow_valid_county_in_cache(tmp_path):
+    invalid = {"type": "Point", "properties": {"path": CAMDEN_DATES["path"], "county": "Wrong"}}
+    verse = {"features": [invalid, *COLLECTION["features"]]}
+    path = tmp_path / "verse.json"
+    freshness.write_cache(path, "2026-11-01T00:00:00Z", verse)
+    _, cached = freshness.read_cache(path)
+    assert freshness.county_dates(cached, CAMDEN_DATES["path"]) == CAMDEN_DATES

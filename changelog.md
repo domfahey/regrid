@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- County date lookup now skips records rejected by the verse feature type check.
 - Parcel area checks now accept differences of exactly 5% in either direction.
 - **UTFGrid credential path boundary (`src/regrid/grids.py`)**: when `tiles_base_url` has a non-root path, `grid()` now rejects TileJSON templates that resolve outside that path (sibling paths, dot segments, encoded `/`) or contain nested percent-encoding such as `%252e` before sending the account token.
 - **Root-level `ll_uuid` in offline maps (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: `feature_uuid()` and CSV/GeoJSON export now fall back to a feature-root `ll_uuid` after `properties` and `properties.fields`, matching `paging.py`, so such subjects export their identifier and are excluded from neighbours.
