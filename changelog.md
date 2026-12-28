@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Discovery validation rejects blank and non-text critical failure criteria.
 - The discovery runner keeps valid events around a trace line that exceeds the JSON nesting limit.
 - Discovery metadata rejects blank values and preserves apostrophes within unquoted text.
 - Discovery staging recognizes closing frontmatter markers only on their own line.

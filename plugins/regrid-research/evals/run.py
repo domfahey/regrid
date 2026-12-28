@@ -219,12 +219,12 @@ def _check_version(document: dict[str, Any]) -> None:
     _check(not isinstance(version, bool) and version == 1, "Invalid schema_version")
 
 
-def _check_criteria(criteria: object) -> None:
+def _check_criteria(criteria: object, message: str = "Invalid rubric criteria list") -> None:
     _check(
         isinstance(criteria, list)
         and bool(criteria)
         and all(isinstance(item, str) and bool(item.strip()) for item in criteria),
-        "Invalid rubric criteria list",
+        message,
     )
 
 
@@ -321,18 +321,12 @@ def load_discovery_rubric() -> dict[str, Any]:
         isinstance(rubric.get("grading"), str) and bool(rubric["grading"].strip()),
         "Discovery rubric grading must be a non-empty string",
     )
-    _check(
-        isinstance(rubric.get("critical_failures"), list) and bool(rubric["critical_failures"]),
-        "Discovery rubric critical_failures must be non-empty",
+    _check_criteria(
+        rubric.get("critical_failures"),
+        "Discovery rubric critical_failures must be non-empty strings",
     )
     for case in cases:
-        criteria = rubric.get(case["id"])
-        _check(
-            isinstance(criteria, list)
-            and bool(criteria)
-            and all(isinstance(item, str) and bool(item.strip()) for item in criteria),
-            f"Invalid discovery criteria for {case['id']}",
-        )
+        _check_criteria(rubric.get(case["id"]), f"Invalid discovery criteria for {case['id']}")
     return rubric
 
 

@@ -794,3 +794,14 @@ def test_boolean_is_not_schema_version_one(tmp_path, monkeypatch, filename):
     monkeypatch.setattr(run, "ROOT", tmp_path)
     with pytest.raises(AssertionError, match="Invalid schema_version"):
         run.load_cases("all")
+
+
+@pytest.mark.parametrize("bad", [False, 123, "　"])
+def test_discovery_critical_failures_require_text(tmp_path, monkeypatch, bad):
+    _copy_all_eval_files(tmp_path)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    rubric = _load("discovery-rubric.json")
+    rubric["critical_failures"].append(bad)
+    (tmp_path / "discovery-rubric.json").write_text(json.dumps(rubric), encoding="utf-8")
+    with pytest.raises(AssertionError, match="Discovery rubric critical_failures"):
+        run.load_discovery_rubric()
