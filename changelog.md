@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- SDK response decoding rejects duplicate JSON keys that could hide an API error or discard results.
 - Freshness rejects duplicate JSON keys in saved county data and preserves ambiguous explicit cache files.
 - Offline map, export and merge reject duplicate JSON keys before conflicting IDs or fields can silently replace each other.
 - Paging rejects a shared progress and request dictionary before it can erase request options.

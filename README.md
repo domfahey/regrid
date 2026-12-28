@@ -329,7 +329,7 @@ See [REFERENCE.md](REFERENCE.md) for the supplied condensed reference, [Regrid A
 
 ## Errors and validation
 
-Catch `RegridError` for SDK failures, `RegridHTTPError` for non-success HTTP status codes, `AuthenticationError` for missing credentials or HTTP 401/403, and `RegridDecodeError` for invalid JSON or failed typed-response validation. HTTP errors expose `status_code`; exception messages omit upstream bodies and request URLs. Transport failures are not retried. Redirects are not followed.
+Catch `RegridError` for SDK failures, `RegridHTTPError` for non-success HTTP status codes, `AuthenticationError` for missing credentials or HTTP 401/403, and `RegridDecodeError` for invalid JSON, duplicate response keys or failed typed-response validation. HTTP errors expose `status_code`; exception messages omit upstream bodies and request URLs. Transport failures are not retried. Redirects are not followed.
 
 Invalid local arguments raise `ValueError` or `TypeError`. The client checks limits, coordinate ranges, supported options, and tile indices. Geometry topology, polygon area, and account permissions remain server-validated. Field/operator checks are available locally through opt-in US catalog validation; the server remains authoritative for current query support. Response dictionaries preserve unexpected and county-specific fields.
 
