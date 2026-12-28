@@ -8,13 +8,13 @@ names, paths below county level, response bodies or exception details.
 from __future__ import annotations
 
 import datetime
-import logging
 import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._diagnostics import suppress_logging
 from .client import RegridClient, RegridHTTPError
 from .live import DEFAULT_ADDRESS, report_final_usage
 from .models import (
@@ -627,17 +627,12 @@ def main() -> int:
     if not token or token == "replace_with_your_regrid_api_token":
         print("NOT RUN: set REGRID_TOKEN in your environment")
         return 2
-    # HTTPX logging can reveal query-string credentials. Suppress it for this process.
-    previous_level = logging.root.manager.disable
-    logging.disable(logging.CRITICAL)
     try:
-        with RegridClient(token, max_limit=2, default_limit=1) as client:
+        with suppress_logging(), RegridClient(token, max_limit=2, default_limit=1) as client:
             return run(client, address, enterprise=enterprise)
     except Exception:
         print("FAIL live full check initialization")
         return 1
-    finally:
-        logging.disable(previous_level)
 
 
 if __name__ == "__main__":

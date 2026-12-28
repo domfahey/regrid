@@ -433,3 +433,34 @@ def test_main_invalid_base_url_fails_before_client_init_even_with_bad_proxy(
     assert captured.out == ""
     assert captured.err.strip() == "FAIL schema check: invalid --base-url"
     assert "badscheme" not in captured.err
+
+
+def test_overlapping_checks_restore_logging_only_after_last_exit(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    prior = logging.root.manager.disable
+
+    def check(client):
+        if client == "second":
+            entered.set()
+            assert release.wait(5)
+        else:
+            second.append(pool.submit(schema_check.run, "second"))
+            assert entered.wait(5)
+        return 0
+
+    second = []
+    monkeypatch.setattr(schema_check, "_check_all", check)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                assert schema_check.run("first") == 0
+                assert logging.root.manager.disable >= logging.CRITICAL
+            finally:
+                release.set()
+            assert second[0].result() == 0
+        assert logging.root.manager.disable == prior
+    finally:
+        logging.disable(prior)

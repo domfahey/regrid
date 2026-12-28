@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import os
 
+from ._diagnostics import suppress_logging
 from .catalog import PARCEL_FIELDS
 from .client import RegridClient
 from .models import ParcelResponse, SchemaResponse, UsageResponse
@@ -112,17 +112,12 @@ def main() -> int:
     if not token or token == "replace_with_your_regrid_api_token":
         print("NOT RUN: set REGRID_TOKEN in your environment")
         return 2
-    # HTTPX debug logging can reveal request details or credentials. Suppress it for this process.
-    previous_level = logging.root.manager.disable
-    logging.disable(logging.CRITICAL)
     try:
-        with RegridClient(token, max_limit=1, default_limit=1) as client:
+        with suppress_logging(), RegridClient(token, max_limit=1, default_limit=1) as client:
             return run(client, address)
     except Exception:
         print("FAIL live smoke test initialization")
         return 1
-    finally:
-        logging.disable(previous_level)
 
 
 if __name__ == "__main__":

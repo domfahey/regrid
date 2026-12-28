@@ -8,12 +8,12 @@ and HTTP status codes: never response bodies, URLs, or exception details.
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from ._diagnostics import suppress_logging
 from .catalog import ADDON_SCHEMAS, load_addon_catalog, load_catalog
 from .client import RegridClient, RegridDecodeError, RegridError, RegridHTTPError
 from .config import ClientSettings
@@ -128,16 +128,11 @@ def run(client: RegridClient | None = None, *, base_url: str | None = None) -> i
     """Run the 5-catalog public schema-drift check; exit 0 only when all 5 match."""
     if client is not None and base_url is not None:
         raise ValueError("Pass either client or base_url, not both")
-    # Suppress HTTPX debug logging during requests and restore the prior disable level.
-    previous_level = logging.root.manager.disable
-    logging.disable(logging.CRITICAL)
-    try:
+    with suppress_logging():
         if client is not None:
             return _check_all(client)
         with _build_client(base_url) as owned:
             return _check_all(owned)
-    finally:
-        logging.disable(previous_level)
 
 
 def _build_parser() -> argparse.ArgumentParser:

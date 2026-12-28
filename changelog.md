@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Overlapping schema and smoke checks keep request logging disabled until all checks finish and restore the original logging level.
+
 - Query validation rejects nested object keys that would serialize to the same name and silently lose an operand.
 - The pager now removes list entries linked only to trimmed parcels, just as it does for FeatureCollections.
 - On filesystems without hard links, failed exclusive writes check file identity before removing partial output.
