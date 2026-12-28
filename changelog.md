@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Manual and automated discovery trials reject conflicting JSON keys in trace events, including duplicate terminal statuses.
 - Discovery validation and staging reject blank or non-text tasks before creating trial workspaces.
 - Plugin builds and distribution checks reject duplicate JSON keys in manifests and MCP configurations.
 - Distribution checks report corrupt LZMA streams in wheels and plugin ZIPs as archive errors.

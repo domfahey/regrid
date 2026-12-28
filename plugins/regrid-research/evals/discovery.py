@@ -232,13 +232,24 @@ def terminal_status(events: object) -> str:
     return "incomplete"
 
 
+def _unique_trace_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key in discovery trace")
+    return result
+
+
+def parse_trace_event(line: str) -> Any:
+    return json.loads(line, object_pairs_hook=_unique_trace_object)
+
+
 def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) -> dict[str, Any]:
     """Preserve raw stream-json and extract observed tool calls without grading."""
     if not model.strip() or model.strip() in {"haiku", "sonnet", "opus"} or not cli_version.strip():
         raise ValueError("An explicit model ID and CLI version are required")
     raw_bytes = trace.read_bytes()
     raw = raw_bytes.decode("utf-8")
-    events = [json.loads(line) for line in raw.split("\n") if line.strip()]
+    events = [parse_trace_event(line) for line in raw.split("\n") if line.strip()]
     observed_models, calls = extract_calls(events)
     return {
         **manifest,

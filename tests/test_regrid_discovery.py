@@ -763,3 +763,10 @@ def test_stage_rejects_invalid_task_before_writing(tmp_path, monkeypatch, query)
     with pytest.raises(ValueError, match="query"):
         discovery.stage("example", "baseline", output)
     assert not output.exists()
+
+
+def test_record_rejects_duplicate_trace_keys(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text('{"type":"result","subtype":"error","subtype":"success"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate"):
+        discovery.record({}, trace, "fixture-model", "2.test")
