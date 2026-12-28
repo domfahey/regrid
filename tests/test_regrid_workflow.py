@@ -1578,3 +1578,14 @@ def test_conflicting_repeated_evidence_checked_in_linear_work(monkeypatch):
     with pytest.raises(workflow.ValidationError, match="Conflicting snapshots"):
         workflow.set_result(doc, row)
     assert comparisons <= 4 * count
+
+
+def test_checkpoint_rejects_conflicting_attempt_totals(tmp_path):
+    path = tmp_path / "checkpoint.json"
+    raw = json.dumps(state()).replace(
+        '"attempted_requests": 0', '"attempted_requests": 1, "attempted_requests": 0'
+    )
+    assert raw.count('"attempted_requests"') == 2
+    path.write_text(raw, encoding="utf-8")
+    with pytest.raises(workflow.ValidationError, match="Duplicate JSON object key"):
+        workflow.load_checkpoint(path)

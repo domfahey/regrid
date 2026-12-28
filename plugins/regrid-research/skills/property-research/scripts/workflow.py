@@ -1133,11 +1133,20 @@ def save_checkpoint(
     _write_checkpoint(serialized + "\n", path, replace=replace)
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> Document:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValidationError("$: Duplicate JSON object key")
+    return result
+
+
 def load_checkpoint(path: Path) -> Document:
     """Load a caller-selected checkpoint; never reset its ledger or issue requests."""
     with Path(path).open(encoding="utf-8") as stream:
         try:
-            document = json.load(stream, parse_constant=_reject_non_finite)
+            document = json.load(
+                stream, parse_constant=_reject_non_finite, object_pairs_hook=_unique_object
+            )
         except RecursionError as exc:
             raise ValidationError(_NESTING_LIMIT_ERROR) from exc
     validate(document)
