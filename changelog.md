@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- A non-object parcel in a later page now returns an error and preserves the earlier pages for recovery.
 - Paging now retains shared records and removes records linked only to trimmed parcels across UUID spelling differences.
 - Full smoke lookups recognize the same parcel across compact and mixed-case UUID spellings.
 - Neighbour maps exclude the subject even when its UUID changes case or uses compact notation. Exported spelling stays unchanged.

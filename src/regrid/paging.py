@@ -53,7 +53,7 @@ def _parse_page(result: Any) -> list[Any] | None:
     page = parcels.get("features") if isinstance(parcels, dict) else None
     if page is None and isinstance(parcels, dict):
         return None
-    if not isinstance(page, list):
+    if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
         raise PagingError(
             "paging stopped: malformed page in response",
             code=PAGING_ERR_MALFORMED_PAGE,

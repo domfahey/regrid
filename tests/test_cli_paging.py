@@ -277,6 +277,8 @@ def test_other_top_level_keys_are_preserved(monkeypatch, capsys):
     [
         {"parcels": "oops"},
         {"parcels": {"features": "oops"}},
+        {"parcels": {"features": [{"id": 11}, "bad"]}},
+        {"parcels": {"features": [None]}},
     ],
 )
 def test_malformed_later_page_returns_partial(monkeypatch, capsys, bad):
