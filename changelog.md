@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Distribution checks report corrupt LZMA streams in wheels and plugin ZIPs as archive errors.
 - GET and POST smoke comparisons treat decimal strings and integers as the same parcel ID and keep booleans distinct.
 - Direct calls to `load_neighbours` accept unmodified subject UUIDs just like the map renderer.
 - SDK report details reject non-string object keys before transmission to prevent duplicate JSON keys.

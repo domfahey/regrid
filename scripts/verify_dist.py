@@ -19,6 +19,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+ZIP_ERRORS: tuple[type[Exception], ...] = (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error)
+try:
+    import lzma
+except ImportError:  # Optional in CPython, as in zipfile.
+    pass
+else:
+    ZIP_ERRORS += (lzma.LZMAError,)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 ADDON_SCHEMAS: frozenset[str] = frozenset({"zoning", "building", "address", "enhanced_ownership"})
@@ -354,7 +362,7 @@ def verify_wheel(
                 _check_member_bytes(archive.read(info), archive_kind="wheel", member_name=name)
                 seen.add(name)
                 members.append(name)
-    except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error) as exc:
+    except ZIP_ERRORS as exc:
         raise ValueError(f"Invalid wheel archive {wheel_path.name}: {exc}") from exc
 
     _check_directory_conflicts(seen, directories)
@@ -499,7 +507,7 @@ def verify_plugin_archive(
                     mcp_bytes = data
                 seen.add(name)
                 members.append(name)
-    except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error) as exc:
+    except ZIP_ERRORS as exc:
         raise ValueError(f"Invalid plugin archive {zip_path.name}: {exc}") from exc
 
     _check_directory_conflicts(seen)
