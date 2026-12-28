@@ -526,3 +526,10 @@ def test_direct_schema_cache_tracks_reordered_fields_and_examples():
     fields = result.field_definitions
     assert list(fields) == list(result.to_dict()) == ["address", "owner"]
     assert list(fields["owner"].examples[0]) == ["last", "first"]
+
+
+def test_direct_schema_cache_distinguishes_surrogates_from_code_point():
+    result = SchemaResponse.model_validate({"\U00010400": {"type": "text"}})
+    extra = result.model_extra
+    extra["\ud801\udc00"] = extra.pop("\U00010400")
+    assert list(result.field_definitions) == ["\ud801\udc00"]
