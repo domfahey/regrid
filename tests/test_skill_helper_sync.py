@@ -150,3 +150,27 @@ def test_interrupted_sync_keeps_previous_helper(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="interrupted"):
         sync_module.sync(root, check=False)
     assert target.read_bytes() == b"# previous helper"
+
+
+def test_sync_bounds_reads_of_oversized_copy(tmp_path, monkeypatch):
+    root = make_tree(tmp_path)
+    target = root / SKILL_SCRIPTS / "fields.py"
+    size = target.stat().st_size
+    with target.open("ab") as stream:
+        stream.truncate(size * 100)
+    original = Path.open
+
+    def track(path, *args, **kwargs):
+        stream = original(path, *args, **kwargs)
+        if path == target:
+            read = stream.read
+
+            def bounded_read(limit=-1):
+                assert 0 <= limit <= size + 1
+                return read(limit)
+
+            stream.read = bounded_read
+        return stream
+
+    monkeypatch.setattr(Path, "open", track)
+    assert sync_module.sync(root, check=True) == ["fields.py"]

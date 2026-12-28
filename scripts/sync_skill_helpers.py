@@ -29,8 +29,10 @@ def sync(root: Path, *, check: bool) -> list[str]:
         source = root / SOURCE_DIR / source_name
         target = root / SKILL_SCRIPTS / skill_name
         data = source.read_bytes()
-        if target.exists() and target.read_bytes() == data:
-            continue
+        if target.exists():
+            with target.open("rb") as stream:
+                if stream.read(len(data) + 1) == data:
+                    continue
         differing.append(source_name)
         if not check:
             target.parent.mkdir(parents=True, exist_ok=True)
