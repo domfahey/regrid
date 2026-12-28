@@ -384,7 +384,7 @@ def _paged_search(
                 "progress must be separate from args and options", code=PAGING_ERR_INVALID_PROGRESS
             )
         progress.clear()
-    if operation not in _SUPPORTED_OPERATIONS:
+    if not isinstance(operation, str) or operation not in _SUPPORTED_OPERATIONS:
         raise PagingError(
             "paged_search is only supported for point, area, and query searches",
             code=PAGING_ERR_INVALID_OPERATION,

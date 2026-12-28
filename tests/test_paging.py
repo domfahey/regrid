@@ -48,8 +48,8 @@ def _client_for_bodies(
     )
 
 
-@pytest.mark.parametrize("operation", ["address", "apn", "owner", "parcel", "unknown"])
-def test_paged_search_rejects_unsupported_operation_before_request(operation: str) -> None:
+@pytest.mark.parametrize("operation", ["address", "apn", "owner", "parcel", "unknown", ["point"]])
+def test_paged_search_rejects_unsupported_operation_before_request(operation: object) -> None:
     seen: list[httpx.Request] = []
     with _client_for_bodies([_body([1])], seen=seen) as client:
         with pytest.raises(ValueError, match="point, area, and query") as caught:
