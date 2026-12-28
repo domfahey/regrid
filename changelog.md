@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Discovery trace readers preserve Unicode line separators inside JSON strings.
 - Plugin rebuilds publish each ZIP atomically so interrupted or overlapping writes cannot corrupt it.
 - Plugin builds and verification reject Unicode digits and leading zeros in release versions.
 - The coverage gate rejects impossible percentages before converting them to floats.

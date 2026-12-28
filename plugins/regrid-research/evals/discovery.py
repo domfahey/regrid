@@ -220,7 +220,7 @@ def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) 
         raise ValueError("An explicit model ID and CLI version are required")
     raw_bytes = trace.read_bytes()
     raw = raw_bytes.decode("utf-8")
-    events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    events = [json.loads(line) for line in raw.split("\n") if line.strip()]
     observed_models, calls = extract_calls(events)
     return {
         **manifest,

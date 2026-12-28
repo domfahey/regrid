@@ -636,3 +636,9 @@ def test_main_cli_success_partial_and_errors(tmp_path, monkeypatch, capsys):
         runner.main()
     assert exc_bad_case.value.code == 2
     assert "Discovery runner failed:" in capsys.readouterr().err
+
+
+def test_parse_trace_preserves_unicode_line_separators():
+    event = {"type": "assistant", "message": {"model": "test", "text": "a\u2028b\u2029c\u0085d"}}
+    raw = json.dumps(event, ensure_ascii=False) + "\r\n" + '{"type":"result"}\n'
+    assert runner.parse_trace(raw) == ([event, {"type": "result"}], 0)

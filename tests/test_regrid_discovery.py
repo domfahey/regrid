@@ -672,3 +672,12 @@ def test_check_no_symlinks_under_rejects_escape_and_absolute_paths(tmp_path):
     for bad in ("C:foo", "\\foo", "C:\\foo", "\\\\server\\share\\x"):
         with pytest.raises(ValueError, match="relative to root"):
             discovery.check_no_symlinks_under(tmp_path, bad)
+
+
+def test_record_preserves_unicode_line_separators(tmp_path):
+    event = {"type": "result", "subtype": "success", "result": "a\u2028b\u2029c\u0085d"}
+    trace = tmp_path / "trace.jsonl"
+    trace.write_bytes((json.dumps(event, ensure_ascii=False) + "\r\n").encode())
+    report = discovery.record({}, trace, "claude-sonnet-test-1", "2.test")
+    assert report["trace"] == [event]
+    assert report["status"] == "completed"

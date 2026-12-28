@@ -103,7 +103,7 @@ def text_output(value: str | bytes | None) -> str:
 
 def parse_trace(raw: str) -> tuple[list[dict[str, Any]], int]:
     events, invalid = [], 0
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
         if not line.strip():
             continue
         try:
