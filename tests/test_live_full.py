@@ -973,3 +973,17 @@ def test_query_rejects_non_object_features_after_valid_result(bad, capsys):
         runner.query()
         assert runner.failed
     assert "FAIL query: malformed feature list" in lines(capsys)
+
+
+def test_full_run_counts_only_requests_since_start(capsys):
+    transport = httpx.MockTransport(Server())
+    with (
+        RegridClient(TOKEN, transport=transport, max_limit=2, default_limit=1) as client,
+        RegridClient(live_full.BAD_TOKEN, transport=transport) as bad,
+    ):
+        client.schema("parcel")
+        bad.schema("parcel")
+        assert live_full.run(client, "private-address", bad_client=bad, max_requests=2) == 0
+        assert client.request_count == 3
+        assert bad.request_count == 1
+    assert "NOTE requests made: 2" in lines(capsys)

@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Reusing SDK clients no longer consumes the full smoke check’s request budget with earlier calls.
 - Full smoke searches fail on malformed feature entries even when the first result is valid.
 - The full smoke check accepts long zero-padded decimal page IDs consistently with the SDK pager.
 - Unhashable paging operations now produce the same invalid-operation error as unknown names.

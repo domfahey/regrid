@@ -148,6 +148,7 @@ class Runner:
             raise ValueError("max_requests must be a positive integer")
         self.client = client
         self.bad_client = bad_client
+        self._initial_count = self._total_requests()
         self.address = address
         self.enterprise = enterprise
         self.max_requests = max_requests
@@ -159,6 +160,11 @@ class Runner:
         self.area_id: Any = None
 
     def requests_made(self) -> int:
+        return self._total_requests() - self._initial_count
+
+    def _total_requests(self) -> int:
+        if self.client is self.bad_client:
+            return self.client.request_count
         return self.client.request_count + self.bad_client.request_count
 
     def step(self, name: str, cost: int, fn: Callable[[], Outcome | None]) -> bool:
