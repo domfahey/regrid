@@ -86,16 +86,18 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     stale: list[str] = []
     for target_rel, text in rendered:
         target = root / target_rel
-        current = target.read_bytes() if target.is_file() else None
-        if current == text.encode("utf-8"):
-            continue
+        data = text.encode("utf-8")
+        if target.is_file():
+            with target.open("rb") as stream:
+                if stream.read(len(data) + 1) == data:
+                    continue
         if args.check:
             stale.append(target_rel.name)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=target.parent) as directory:
                 staged = Path(directory) / target.name
-                staged.write_text(text, encoding="utf-8", newline="\n")
+                staged.write_bytes(data)
                 staged.replace(target)
     if stale:
         verb = "is" if len(stale) == 1 else "are"

@@ -1220,3 +1220,28 @@ def test_generator_replaces_hard_link_without_overwriting_other_file(field_gener
     assert module.main([], root=tmp_path) == 0
     assert original.read_bytes() == b"unrelated"
     assert module.main(["--check"], root=tmp_path) == 0
+
+
+def test_generator_bounds_stale_output_reads(field_generator, tmp_path, monkeypatch):
+    module, target = field_generator
+    assert module.main([], root=tmp_path) == 0
+    expected_size = target.stat().st_size
+    with target.open("ab") as stream:
+        stream.write(b"x" * 100_000)
+
+    original_open = Path.open
+
+    def observe(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path == target:
+            read = stream.read
+
+            def bounded_read(size=-1):
+                assert 0 <= size <= expected_size + 1
+                return read(size)
+
+            stream.read = bounded_read
+        return stream
+
+    monkeypatch.setattr(Path, "open", observe)
+    assert module.main(["--check"], root=tmp_path) == 1

@@ -100,16 +100,19 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
     args = parser.parse_args(argv)
     base = Path(__file__).resolve().parents[1] if root is None else root
     target = base / "src/regrid/parcel_fields.py"
-    generated = render()
+    generated = render().encode("utf-8")
     if args.check:
-        if not target.exists() or target.read_bytes() != generated.encode("utf-8"):
-            print("ParcelFields is stale; run scripts/generate_parcel_fields.py")
-            return 1
+        if target.is_file():
+            with target.open("rb") as stream:
+                if stream.read(len(generated) + 1) == generated:
+                    return 0
+        print("ParcelFields is stale; run scripts/generate_parcel_fields.py")
+        return 1
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=target.parent) as directory:
             staged = Path(directory) / target.name
-            staged.write_text(generated, encoding="utf-8", newline="\n")
+            staged.write_bytes(generated)
             staged.replace(target)
     return 0
 
