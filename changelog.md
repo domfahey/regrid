@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Neighbour maps exclude the subject even when its UUID changes case or uses compact notation. Exported spelling stays unchanged.
 - Reusing SDK clients no longer consumes the full smoke check’s request budget with earlier calls.
 - Full smoke searches fail on malformed feature entries even when the first result is valid.
 - The full smoke check accepts long zero-padded decimal page IDs consistently with the SDK pager.

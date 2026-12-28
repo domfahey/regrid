@@ -447,6 +447,13 @@ def _check_us_paths(feature: dict[str, Any], *, prefix: str = "") -> None:
             raise MapError(f"{prefix}{OUTSIDE_US}")
 
 
+def uuid_key(value: str) -> str:
+    """Compare standard and compact UUIDs by value, leaving opaque IDs untouched."""
+    if re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+        return value.replace("-", "").lower()
+    return value
+
+
 def feature_uuid(feature: Any) -> str | None:
     """The parcel's non-empty ll_uuid from ``properties``, ``properties.fields``, or the root."""
     if not isinstance(feature, dict):
@@ -580,7 +587,7 @@ def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, A
     warnings: list[str] = []
     for number, feature in enumerate(features):
         uuid = feature_uuid(feature)
-        if uuid is not None and uuid in subject_ids:
+        if uuid is not None and uuid_key(uuid) in subject_ids:
             continue
         try:
             data, dropped = _neighbour_data(feature)
@@ -933,7 +940,7 @@ def render(
         for feature in chosen:
             uuid = feature_uuid(feature)
             if uuid is not None:
-                subject_ids.add(uuid)
+                subject_ids.add(uuid_key(uuid))
         try:
             neighbours, skipped = load_neighbours(neighbours_path, subject_ids)
             warnings.extend(skipped)
