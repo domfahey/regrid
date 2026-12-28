@@ -12,6 +12,7 @@ from typing import Any
 
 from ._uuid import parcel_uuid
 from .config import validate_limit
+from .offline.fields import unique_json_object
 from .requests import (
     CountryInput,
     GeometryInput,
@@ -99,7 +100,7 @@ def _parse_geometry(value: Mapping[str, Any] | str) -> dict[str, Any]:
     if isinstance(value, str):
         valid = True
         try:
-            value = json.loads(value)
+            value = json.loads(value, object_pairs_hook=unique_json_object)
         except (ValueError, TypeError, RecursionError):
             valid = False
         # Raise outside the except block: __context__ would retain the raw input.

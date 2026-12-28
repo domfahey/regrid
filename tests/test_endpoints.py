@@ -756,3 +756,12 @@ def test_query_wire_round_trip_preserves_nested_values_and_repeated_operands(rec
         assert json.loads(params["fields[owner][in]"]) == terms
         assert json.loads(params["fields[custom][eq]"]) == nested
     assert json.dumps(filters) == before
+
+
+def test_geojson_string_rejects_duplicate_coordinates(recording_client):
+    client, requests = recording_client
+    raw = r'{"type":"Point","coordinates":[1,2],"coordin\u0061tes":[3,4]}'
+    with pytest.raises(ValueError, match="Invalid Regrid GeoJSON request") as caught:
+        client.point(geojson=raw)
+    assert caught.value.__context__ is None
+    assert not requests

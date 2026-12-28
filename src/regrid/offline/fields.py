@@ -194,7 +194,7 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError("Nonstandard JSON number")
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = dict(pairs)
     if len(result) != len(pairs):
         raise ValueError("Duplicate JSON object key")
@@ -211,7 +211,7 @@ def _load_json_object(value: str) -> dict[str, Any]:
             raw,
             parse_float=_finite_float,
             parse_constant=_reject_json_constant,
-            object_pairs_hook=_unique_object,
+            object_pairs_hook=unique_json_object,
         )
     except (OSError, ValueError, UnicodeError, RecursionError):
         valid = False

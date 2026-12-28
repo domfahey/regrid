@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- SDK GeoJSON strings reject duplicate keys before a second geometry can silently replace the first.
 - Parcel lookup rejects malformed numeric UUID spellings before they can be converted to another ID and sent.
 - UTFGrid discovery reports malformed IDNA hostnames through the sanitized template error.
 - Opt-in parcel validation rejects UUIDs containing signs, underscores, numeric prefixes or non-ASCII digits.
