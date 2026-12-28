@@ -1535,3 +1535,17 @@ def test_batch_loop_100_completes_cleanly_and_accurately(tmp_path):
         check=True,
     )
     assert proc.stdout.strip() == "Valid handoff/checkpoint"
+
+
+def test_checkpoint_arrays_can_be_resubmitted_as_original_evidence(tmp_path):
+    doc = state()
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"]["aliases"] = ("Å", (True, 3))
+    doc = workflow.set_result(doc, row)
+    path = tmp_path / "resume.json"
+    workflow.save_checkpoint(doc, path, requested=True)
+    resumed = workflow.load_checkpoint(path)
+    workflow.validate(workflow.set_result(resumed, row))
+    row["candidates"][0]["facts"]["aliases"] = ("Å", (1, 3))
+    with pytest.raises(workflow.ValidationError, match="discard"):
+        workflow.set_result(resumed, row)

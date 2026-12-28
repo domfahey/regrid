@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Workflow checkpoints accept resubmitted tuple evidence after JSON reload while still distinguishing booleans from numbers.
+
 - Overlapping schema and smoke checks keep request logging disabled until all checks finish and restore the original logging level.
 
 - Query validation rejects nested object keys that would serialize to the same name and silently lose an operand.

@@ -407,9 +407,8 @@ def _json_equal(left: Any, right: Any) -> bool:
             for key in a:
                 stack.append((a[key], b[key]))
             continue
-        if (isinstance(a, list) and isinstance(b, list)) or (
-            isinstance(a, tuple) and isinstance(b, tuple)
-        ):
+        # JSON checkpoints deserialize both tuples and lists as arrays.
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
             if len(a) != len(b):
                 return False
             stack.extend(zip(a, b, strict=True))
