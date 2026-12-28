@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- The plugin builder and verifier reject NaN and Infinity literals in JSON manifests.
 - Discovery readers reject non-finite trace numbers before they can produce invalid JSON records.
 - Manual discovery records reject non-object event lines consistently with the automated runner.
 - Manual and automated discovery trials reject conflicting JSON keys in trace events, including duplicate terminal statuses.

@@ -887,3 +887,12 @@ def test_build_rejects_duplicate_metadata_keys(source, tmp_path, name, key):
     with pytest.raises(ValueError):
         builder.build(source, output)
     assert not output.exists()
+
+
+def test_builder_rejects_nonstandard_manifest_number(source, tmp_path):
+    path = source / ".claude-plugin/plugin.json"
+    path.write_bytes(b'{"weight":NaN,' + path.read_bytes()[1:])
+    output = tmp_path / "out"
+    with pytest.raises(ValueError):
+        builder.build(source, output)
+    assert not output.exists()

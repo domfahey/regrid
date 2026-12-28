@@ -130,6 +130,10 @@ def write_archive(path: Path, files: dict[str, bytes]) -> None:
         staged.replace(path)
 
 
+def _reject_constant(value: str) -> None:
+    raise ValueError("Nonstandard JSON number in plugin metadata")
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -142,7 +146,9 @@ def build(source: Path, output: Path) -> list[Path]:
         raise ValueError("Plugin source cannot be a symlink")
     common = {name: read_public_file(source, name) for name in BASE_FILES}
     manifest = json.loads(
-        common[".claude-plugin/plugin.json"].decode("utf-8"), object_pairs_hook=_unique_object
+        common[".claude-plugin/plugin.json"].decode("utf-8"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_constant,
     )
     version = manifest["version"]
     if not isinstance(version, str) or not re.fullmatch(
@@ -154,7 +160,11 @@ def build(source: Path, output: Path) -> list[Path]:
     for name in SKILLS:
         skills_only.update(skill_files(source, name))
     common = {**skills_only, **command_files(source), LICENSE_FILE: license_bytes}
-    local_config = json.loads(common[".mcp.json"].decode("utf-8"), object_pairs_hook=_unique_object)
+    local_config = json.loads(
+        common[".mcp.json"].decode("utf-8"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_constant,
+    )
     expected = {
         "mcpServers": {
             "regrid": {
