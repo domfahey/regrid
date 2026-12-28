@@ -84,6 +84,10 @@ def cases_by_id() -> dict[str, dict[str, Any]]:
     indexed = {case["id"]: case for case in cases}
     if len(indexed) != len(cases):
         raise ValueError("Duplicate discovery case IDs")
+    for case in cases:
+        query = case.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("Invalid discovery query")
     return indexed
 
 

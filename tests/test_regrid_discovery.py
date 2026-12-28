@@ -752,3 +752,14 @@ def test_manual_record_reports_excessive_trace_depth(tmp_path, monkeypatch, caps
         discovery.main()
     assert exc.value.code == 2
     assert "Discovery evaluation failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("query", ["\u2003", None, 1])
+def test_stage_rejects_invalid_task_before_writing(tmp_path, monkeypatch, query):
+    cases = [{"id": "example", "fixture": "evidence", "query": query}]
+    monkeypatch.setattr(discovery, "ROOT", tmp_path)
+    (tmp_path / "discovery-cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    output = tmp_path / "trial"
+    with pytest.raises(ValueError, match="query"):
+        discovery.stage("example", "baseline", output)
+    assert not output.exists()

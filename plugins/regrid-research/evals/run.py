@@ -333,6 +333,8 @@ def load_discovery_rubric() -> dict[str, Any]:
         "Discovery rubric critical_failures must be non-empty strings",
     )
     for case in cases:
+        query = case.get("query")
+        _check(isinstance(query, str) and bool(query.strip()), "Invalid discovery query")
         _check_criteria(rubric.get(case["id"]), f"Invalid discovery criteria for {case['id']}")
     return rubric
 
