@@ -2,6 +2,7 @@
 
 import csv
 import importlib.util
+import io
 import json
 import math
 import os
@@ -1966,6 +1967,9 @@ def test_write_atomic_fallback_cleans_up_partial_target_and_temp_before_open(tmp
         def __init__(self, inner):
             self._inner = inner
 
+        def fileno(self):
+            return self._inner.fileno()
+
         def __enter__(self):
             return self
 
@@ -2100,6 +2104,9 @@ def test_write_atomic_fallback_suppresses_secondary_unlink_oserror(tmp_path, mon
     class FailingHandle:
         def __init__(self, inner):
             self._inner = inner
+
+        def fileno(self):
+            return self._inner.fileno()
 
         def __enter__(self):
             return self
@@ -2764,3 +2771,26 @@ def test_merge_normalizes_zero_padding_beyond_integer_digit_limit(tmp_path):
     summary = parcel_map.merge_responses([source], out)
     assert summary["duplicates_dropped"] == 1
     assert json.loads(out.read_text())["parcels"]["features"] == [{"id": padded}]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permits replacing an open file")
+def test_failed_exclusive_write_preserves_concurrent_replacement(tmp_path, monkeypatch):
+    target = tmp_path / "parcel.json"
+    replacement = tmp_path / "other"
+    replacement.write_bytes(b"other writer")
+
+    def no_link(*args):
+        raise OSError("no hard links")
+
+    class FailingWriter(io.BufferedWriter):
+        def write(self, data):
+            replacement.replace(target)
+            raise OSError("disk full")
+
+    monkeypatch.setattr(parcel_map.os, "link", no_link)
+    monkeypatch.setattr(
+        parcel_map, "open", lambda path, mode: FailingWriter(io.FileIO(path, mode)), raising=False
+    )
+    with pytest.raises(OSError, match="disk full"):
+        parcel_map.write_atomic_bytes(target, b"partial", replace=False)
+    assert target.read_bytes() == b"other writer"

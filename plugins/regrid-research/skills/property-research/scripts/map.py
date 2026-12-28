@@ -837,12 +837,16 @@ def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
                 handle = open(path, "xb")
             except FileExistsError:
                 raise MapError(EXISTS) from None
+            opened = None
             try:
                 with handle:
+                    opened = os.fstat(handle.fileno())
                     handle.write(data)
             except BaseException:
                 try:
-                    path.unlink(missing_ok=True)
+                    # A different writer may have replaced our partial file.
+                    if opened is not None and os.path.samestat(opened, path.lstat()):
+                        path.unlink(missing_ok=True)
                 except OSError:
                     pass
                 raise
