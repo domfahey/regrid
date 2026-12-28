@@ -790,3 +790,14 @@ def test_scalar_filters_preserve_enum_values(recording_client):
     params = requests[0].url.params
     assert params["fields[owner][eq]"] == json.loads(params["fields[owner][in]"])[0] == "Peña"
     assert params["fields[acres][gt]"] == "20"
+
+
+def test_schema_uses_string_enum_value(recording_client):
+    from enum import Enum
+
+    class Schema(str, Enum):
+        PARCEL = "parcel"
+
+    client, requests = recording_client
+    client.schema(Schema.PARCEL, premium_only=True)
+    assert requests[0].url.path == "/api/v2/schemas/parcel"

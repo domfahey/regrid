@@ -484,7 +484,7 @@ class EndpointsMixin:
         if name not in _SCHEMA_NAMES:
             raise ValueError("Unknown schema name")
         params = _options(options, {"premium_only"} if name == "parcel" else set())
-        return self._request("GET", f"/schemas/{name}", params=params)
+        return self._request("GET", "/schemas/" + name, params=params)
 
     def verse(self, *, country: str = "us", **options: Any) -> dict[str, Any]:
         """Retrieve county or Canadian administrative-area source metadata."""
