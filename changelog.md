@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Paging and offline merge recognize numeric parcel IDs even when leading zeros exceed Python's integer digit limit.
 - Direct schema maps containing a field named `schema_` no longer acquire a null `schema` during serialization.
 - County date lookup now skips records rejected by the verse feature type check.
 - Parcel area checks now accept differences of exactly 5% in either direction.

@@ -1346,3 +1346,13 @@ def test_paged_search_still_detects_non_ascending_order_with_oversized_id() -> N
         "up to 2 requests for 4 records",
         "paging stopped: results not in cursor order",
     ]
+
+
+def test_zero_padding_beyond_integer_digit_limit_cannot_hide_duplicate():
+    padded = "0" * 5000 + "42"
+    seen = []
+    with _client_for_bodies([_body([padded]), _body([42])], seen=seen) as client:
+        result = paged_search(client, "point", max_records=2, limit=1, args={"lat": 30, "lon": -90})
+    assert [r.url.params["offset_id"] for r in seen] == ["0", "42"]
+    assert result["parcels"]["features"] == _feats(padded)
+    assert not result["complete"]

@@ -224,7 +224,7 @@ def _cursor(feature: Any) -> int | None:
         return value
     if isinstance(value, str) and value.isascii() and value.isdigit():
         try:
-            return int(value)
+            return int(value.lstrip("0") or "0")
         except ValueError:
             return None
     return None

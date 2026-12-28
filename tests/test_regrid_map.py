@@ -2754,3 +2754,13 @@ def test_area_tolerance_includes_exact_boundary_only(boundary, direction):
     assert parcel_map.area_check(parcel, computed_sqft=boundary)["status"] == "ok"
     outside = math.nextafter(boundary, direction)
     assert parcel_map.area_check(parcel, computed_sqft=outside)["status"] == "mismatch"
+
+
+def test_merge_normalizes_zero_padding_beyond_integer_digit_limit(tmp_path):
+    padded = "0" * 5000 + "42"
+    source = tmp_path / "page.json"
+    source.write_text(json.dumps(_merge_page([{"id": padded}, {"id": 42}])))
+    out = tmp_path / "merged.json"
+    summary = parcel_map.merge_responses([source], out)
+    assert summary["duplicates_dropped"] == 1
+    assert json.loads(out.read_text())["parcels"]["features"] == [{"id": padded}]
