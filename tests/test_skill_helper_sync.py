@@ -121,3 +121,56 @@ def test_offline_helpers_import_nothing_from_regrid():
     assert _disallowed_imports("import os, regrid\n") == ["import regrid"]
     assert _disallowed_imports("from regrid.client import RegridClient\n") == ["from regrid.client"]
     assert _disallowed_imports("from . import fields\n") == ["from ."]
+
+
+def test_sync_preserves_hard_linked_workflow(tmp_path):
+    root = make_tree(tmp_path)
+    scripts = root / SKILL_SCRIPTS
+    workflow = scripts / "workflow.py"
+    original = workflow.read_bytes()
+    target = scripts / "fields.py"
+    target.unlink()
+    target.hardlink_to(workflow)
+    assert sync_module.sync(root, check=False) == ["fields.py"]
+    assert target.read_bytes() == (root / OFFLINE / "fields.py").read_bytes()
+    assert workflow.read_bytes() == original
+
+
+def test_interrupted_sync_keeps_previous_helper(tmp_path, monkeypatch):
+    root = make_tree(tmp_path)
+    target = root / SKILL_SCRIPTS / "fields.py"
+    target.write_bytes(b"# previous helper")
+    write = Path.write_bytes
+
+    def interrupt(path, data):
+        write(path, data[:8])
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(Path, "write_bytes", interrupt)
+    with pytest.raises(OSError, match="interrupted"):
+        sync_module.sync(root, check=False)
+    assert target.read_bytes() == b"# previous helper"
+
+
+def test_sync_bounds_reads_of_oversized_copy(tmp_path, monkeypatch):
+    root = make_tree(tmp_path)
+    target = root / SKILL_SCRIPTS / "fields.py"
+    size = target.stat().st_size
+    with target.open("ab") as stream:
+        stream.truncate(size * 100)
+    original = Path.open
+
+    def track(path, *args, **kwargs):
+        stream = original(path, *args, **kwargs)
+        if path == target:
+            read = stream.read
+
+            def bounded_read(limit=-1):
+                assert 0 <= limit <= size + 1
+                return read(limit)
+
+            stream.read = bounded_read
+        return stream
+
+    monkeypatch.setattr(Path, "open", track)
+    assert sync_module.sync(root, check=True) == ["fields.py"]
