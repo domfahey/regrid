@@ -1175,3 +1175,17 @@ def test_validate_catalog_and_query_filters_malformed_catalogs_and_flags(tmp_pat
             == 1
         )
         assert capsys.readouterr().err == "fields: Catalog field is missing a valid datatype\n"
+
+
+@pytest.mark.parametrize("from_file", [False, True])
+def test_standalone_rejects_duplicate_operators(tmp_path, capsys, from_file):
+    raw = r'{"geoid":{"eq":"private","\u0065q":"48113"}}'
+    if from_file:
+        path = tmp_path / "filters.json"
+        path.write_text(raw, encoding="utf-8")
+        raw = f"@{path}"
+    assert fields.main(["validate-query", "--fields", raw]) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Expected valid JSON" in captured.err
+    assert "private" not in captured.err

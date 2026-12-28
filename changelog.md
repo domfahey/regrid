@@ -16,7 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
-- CLI JSON arguments reject repeated object keys so later values cannot silently replace earlier filters.
+- CLI JSON arguments and standalone `fields.py validate-query` inputs reject repeated object keys so later values cannot silently replace earlier filters.
 - Fixture validation no longer accepts JSON true as schema version 1.
 - Evaluation packets now reject malformed grading criteria just like composability fixtures.
 - Manual discovery recording rejects model aliases even when padded with whitespace.

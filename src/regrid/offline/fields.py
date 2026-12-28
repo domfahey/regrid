@@ -194,13 +194,25 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError("Nonstandard JSON number")
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON object key")
+    return result
+
+
 def _load_json_object(value: str) -> dict[str, Any]:
     """Load a JSON object string or @file without echoing raw input or retaining context."""
     valid = True
     result: Any = None
     try:
         raw = Path(value[1:]).read_text(encoding="utf-8") if value.startswith("@") else value
-        result = json.loads(raw, parse_float=_finite_float, parse_constant=_reject_json_constant)
+        result = json.loads(
+            raw,
+            parse_float=_finite_float,
+            parse_constant=_reject_json_constant,
+            object_pairs_hook=_unique_object,
+        )
     except (OSError, ValueError, UnicodeError, RecursionError):
         valid = False
     # Raise outside the except block: __context__ would retain the raw input.
