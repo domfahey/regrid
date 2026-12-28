@@ -29,7 +29,7 @@ from .models import (
     VerseFeature,
     VerseResponse,
 )
-from .offline.map import feature_uuid
+from .offline.map import feature_uuid, uuid_key
 from .schema_check import SchemaName, compare_schema
 
 MAX_REQUESTS = 30
@@ -293,7 +293,7 @@ class Runner:
         features = _features(payload)
         if len(features) != 1:
             raise CheckFailed(f"expected one feature, got {len(features)}")
-        if feature_uuid(features[0]) != subject.ll_uuid:
+        if Runner._match_note(features[0], subject) != "true":
             raise CheckFailed("returned a different parcel")
         return Outcome("1 feature; same parcel")
 
@@ -337,7 +337,7 @@ class Runner:
         returned_uuid = feature_uuid(feature)
         if subject.ll_uuid is None or returned_uuid is None:
             return "unknown"
-        return str(returned_uuid == subject.ll_uuid).lower()
+        return str(uuid_key(returned_uuid) == uuid_key(subject.ll_uuid)).lower()
 
     def point_get(self) -> None:
         subject = self.needs("point GET", lat=True, lon=True)

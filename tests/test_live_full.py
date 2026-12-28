@@ -987,3 +987,13 @@ def test_full_run_counts_only_requests_since_start(capsys):
         assert client.request_count == 3
         assert bad.request_count == 1
     assert "NOTE requests made: 2" in lines(capsys)
+
+
+@pytest.mark.parametrize("spelling", [UUID.upper(), UUID.replace("-", "")])
+def test_smoke_parcel_identity_uses_uuid_value(spelling):
+    subject = live_full.Subject(ll_uuid=UUID)
+    payload = collection(1)
+    feature = payload["parcels"]["features"][0]
+    feature["properties"]["ll_uuid"] = spelling
+    assert live_full.Runner._match_note(feature, subject) == "true"
+    assert live_full.Runner._same_parcel(payload, subject).detail == "1 feature; same parcel"

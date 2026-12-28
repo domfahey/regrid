@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Full smoke lookups recognize the same parcel across compact and mixed-case UUID spellings.
 - Neighbour maps exclude the subject even when its UUID changes case or uses compact notation. Exported spelling stays unchanged.
 - Reusing SDK clients no longer consumes the full smoke check’s request budget with earlier calls.
 - Full smoke searches fail on malformed feature entries even when the first result is valid.
