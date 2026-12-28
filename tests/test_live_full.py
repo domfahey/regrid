@@ -950,3 +950,14 @@ def test_first_page_must_advance_past_initial_offset(zero, capsys):
         assert runner.failed
         assert client.request_count == 1
     assert "FAIL paging: pages not in ascending id order from offset_id=0" in lines(capsys)
+
+
+def test_paging_accepts_zero_padded_decimal_cursor(capsys):
+    transport = response_transport([collection("0" * 5000 + "7"), collection(8)])
+    with RegridClient(TOKEN, transport=transport) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(lat=39, lon=-75)
+        runner.paging()
+        assert not runner.failed
+        assert client.request_count == 2
+    assert "PASS paging: page 1: 1, page 2: 1" in lines(capsys)

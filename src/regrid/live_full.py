@@ -131,7 +131,7 @@ def _cursor(value: Any) -> int | None:
     if isinstance(value, int):
         return value if value >= 0 else None
     if isinstance(value, str) and value.isascii() and value.isdigit():
-        return int(value)
+        return int(value.lstrip("0") or "0")
     return None
 
 
