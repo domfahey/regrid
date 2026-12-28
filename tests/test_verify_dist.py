@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from json_depth import DEEP_LOADS_DEPTH
+
+DEEP_JSON = b"[" * DEEP_LOADS_DEPTH + b"]" * DEEP_LOADS_DEPTH
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("verify_dist", ROOT / "scripts" / "verify_dist.py")
@@ -356,7 +359,7 @@ def test_smoke_install_wheel_rejects_invalid_json_without_leaking_output(
 ) -> None:
     wheel = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
 
-    for bad_stdout in (b"not-json rg_secret_token", b"\xff\xfe rg_secret_bytes"):
+    for bad_stdout in (DEEP_JSON, b"not-json rg_secret_token", b"\xff\xfe rg_secret_bytes"):
 
         def fake_run(
             cmd: list[str], _out: bytes = bad_stdout, **kwargs: Any
@@ -1245,3 +1248,18 @@ def test_archive_rejects_directory_below_regular_file(tmp_path, variant):
         )
         with pytest.raises(ValueError, match="directory"):
             verify_dist.verify_wheel(path)
+
+
+@pytest.mark.parametrize("name", [".claude-plugin/plugin.json", ".mcp.json"])
+def test_verify_deep_plugin_metadata(tmp_path, name):
+    members = _valid_plugin_members("cowork")
+    members[name] = DEEP_JSON
+    path = _make_wheel(tmp_path / "deep.zip", members)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist.verify_plugin_archive(path, variant="cowork")
+
+
+def test_verify_deep_source_manifest(tmp_path):
+    _write_plugin_manifest(tmp_path).write_bytes(DEEP_JSON)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist._load_plugin_version(tmp_path)

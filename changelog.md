@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Distribution checks report excessively nested plugin and smoke-test JSON as validation failures.
 - Plugin builds reject metadata encodings that would fail UTF-8 archive verification before publishing ZIPs.
 - Field generators limit stale output reads to the expected byte count plus one.
 - Distribution verification rejects files that also serve as directories, regardless of archive order.

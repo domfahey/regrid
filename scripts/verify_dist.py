@@ -413,7 +413,7 @@ def smoke_install_wheel(
     payload: Any = None
     try:
         payload = json.loads(completed.stdout.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         invalid_json = True
     # Raise outside the except block so __cause__/__context__ cannot retain completed.stdout.
     if invalid_json:
@@ -447,7 +447,10 @@ def smoke_install_wheel(
 
 def _load_plugin_version(project_root: Path) -> str:
     manifest_path = project_root / PLUGIN_MANIFEST_REL
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid plugin manifest JSON") from None
     version = raw.get("version") if isinstance(raw, dict) else None
     if not isinstance(version, str) or not re.fullmatch(
         r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version
@@ -510,7 +513,7 @@ def verify_plugin_archive(
             raise ValueError("Missing required plugin archive file(s): .claude-plugin/plugin.json")
         try:
             manifest_doc: Any = json.loads(manifest_bytes.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ValueError(f"Invalid .claude-plugin/plugin.json in {zip_path.name}") from None
         archived_version = manifest_doc.get("version") if isinstance(manifest_doc, dict) else None
         if not isinstance(archived_version, str) or not re.fullmatch(
@@ -526,7 +529,7 @@ def verify_plugin_archive(
             raise ValueError("Missing required plugin archive file(s): .mcp.json")
         try:
             mcp_doc: Any = json.loads(mcp_bytes.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ValueError(f"Invalid .mcp.json in {zip_path.name}") from None
         expected_server: dict[str, Any] = {"type": "http", "url": PLUGIN_MCP_URL}
         if variant == "claude-code":
