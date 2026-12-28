@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- List and object schema selectors raise the same validation error as other unknown schema names.
+
 - Query geometry validation rejects non-JSON objects that option serialization previously converted into request data.
 
 - Addon catalog lookup uses the schema string value for the packaged filename.

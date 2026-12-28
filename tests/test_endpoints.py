@@ -816,3 +816,11 @@ def test_query_does_not_coerce_non_json_geometry_properties(recording_client):
         client.query({"owner": {"eq": "example"}}, geojson=geometry)
     assert error.value.__context__ is None
     assert requests == []
+
+
+@pytest.mark.parametrize("name", [[], {}])
+def test_unhashable_schema_name_is_a_validation_error(recording_client, name):
+    client, requests = recording_client
+    with pytest.raises(ValueError, match="Unknown schema name"):
+        client.schema(name)
+    assert requests == []

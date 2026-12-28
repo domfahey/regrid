@@ -481,7 +481,7 @@ class EndpointsMixin:
 
     def schema(self, name: str = "parcel", **options: Any) -> dict[str, Any]:
         """Fetch a public schema; parcel accepts premium_only=True or False."""
-        if name not in _SCHEMA_NAMES:
+        if not isinstance(name, str) or name not in _SCHEMA_NAMES:
             raise ValueError("Unknown schema name")
         params = _options(options, {"premium_only"} if name == "parcel" else set())
         return self._request("GET", "/schemas/" + name, params=params)
