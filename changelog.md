@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Discovery readers reject non-finite trace numbers before they can produce invalid JSON records.
 - Manual discovery records reject non-object event lines consistently with the automated runner.
 - Manual and automated discovery trials reject conflicting JSON keys in trace events, including duplicate terminal statuses.
 - Discovery validation and staging reject blank or non-text tasks before creating trial workspaces.
