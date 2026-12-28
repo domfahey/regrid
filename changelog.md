@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- The pager now removes list entries linked only to trimmed parcels, just as it does for FeatureCollections.
 - On filesystems without hard links, failed exclusive writes check file identity before removing partial output.
 - Paging and offline merge recognize numeric parcel IDs even when leading zeros exceed Python's integer digit limit.
 - Direct schema maps containing a field named `schema_` no longer acquire a null `schema` during serialization.
