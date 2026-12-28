@@ -774,3 +774,19 @@ def test_report_rejects_colliding_nested_detail_keys(recording_client):
     assert caught.value.__context__ is None
     assert requests == []
     assert client.request_count == 0
+
+
+def test_scalar_filters_preserve_enum_values(recording_client):
+    from enum import Enum
+
+    class Owner(str, Enum):
+        NAME = "Peña"
+
+    class Size(int, Enum):
+        LARGE = 20
+
+    client, requests = recording_client
+    client.query({"owner": {"eq": Owner.NAME, "in": [Owner.NAME]}, "acres": {"gt": Size.LARGE}})
+    params = requests[0].url.params
+    assert params["fields[owner][eq]"] == json.loads(params["fields[owner][in]"])[0] == "Peña"
+    assert params["fields[acres][gt]"] == "20"

@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Scalar parcel filters send string and numeric enum values consistently with array filters.
+
 - The plugin builder and verifier reject NaN and Infinity literals in JSON manifests.
 - Discovery readers reject non-finite trace numbers before they can produce invalid JSON records.
 - Manual discovery records reject non-object event lines consistently with the automated runner.
