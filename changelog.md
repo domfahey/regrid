@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Freshness limits cache reads to the original file size and discards changed snapshots.
 - Discovery comparisons reject malformed model lists and synthetic placeholders.
 - Failed checkpoint writes check file identity before removing a partial file on systems without hard links.
 - Checkpoint loading rejects duplicate JSON keys so one request total cannot silently replace another.
