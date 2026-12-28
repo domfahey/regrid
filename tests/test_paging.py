@@ -1371,3 +1371,20 @@ def test_overrun_trims_only_list_siblings_exclusive_to_dropped_parcel():
         )
     assert result["matches"] == [siblings[0], shared, None, "metadata"]
     assert partial_paged_result(progress) == result
+
+
+def test_invalid_progress_fails_before_request() -> None:
+    progress = ["previous result"]
+    with _client_for_bodies([_body([1])]) as client:
+        with pytest.raises(PagingError) as caught:
+            paged_search(
+                client,
+                "point",
+                max_records=1,
+                limit=1,
+                args={"lat": 30, "lon": -90},
+                progress=progress,  # type: ignore[arg-type]
+            )
+    assert caught.value.code == paging.PAGING_ERR_INVALID_PROGRESS
+    assert client.request_count == 0
+    assert progress == ["previous result"]

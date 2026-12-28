@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Bounded searches reject invalid progress containers before clearing them or making a request.
 - Packet and composability validation require nonblank text for the request and context.
 - Standalone fields and freshness commands report output encoding errors without a traceback.
 - Manual discovery commands report JSON nesting failures when reading or serializing records.

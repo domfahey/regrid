@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any, Literal
 
 from .client import RegridClient
@@ -375,6 +375,10 @@ def _paged_search(
     typed: bool = False,
 ) -> dict[str, Any]:
     if progress is not None:
+        if not isinstance(progress, MutableMapping):
+            raise PagingError(
+                "paged_search requires mutable mapping progress", code=PAGING_ERR_INVALID_PROGRESS
+            )
         progress.clear()
     if operation not in _SUPPORTED_OPERATIONS:
         raise PagingError(

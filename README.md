@@ -222,7 +222,7 @@ with TypedRegridClient(os.environ["REGRID_TOKEN"]) as typed_client:
 
 `paged_search` requires positive keyword-only integers `max_records` and `limit`. It applies the [CLI paging rules](#command-line) and raises `PagingError` (a `ValueError` with an optional `.code`) before transport for conflicting options, including incompatible `order` query filters. Supply `on_note` for paging and merge diagnostics.
 
-Both pagers clear the optional `progress` dictionary, then update `merged`, `features` and `pages` for recovery with `partial_paged_result(progress, on_note=...)`. `paged_search_typed` validates each original page before merging it, then validates the combined response. A schema failure raises `RegridDecodeError` immediately. Progress retains only previously accepted pages, and `request_count` includes the failed request.
+Both pagers require a mutable mapping for `progress` when supplied. They clear the dictionary, then update `merged`, `features` and `pages` for recovery with `partial_paged_result(progress, on_note=...)`. `paged_search_typed` validates each original page before merging it, then validates the combined response. A schema failure raises `RegridDecodeError` immediately. Progress retains only previously accepted pages, and `request_count` includes the failed request.
 
 ## Typed responses with Pydantic v2
 
