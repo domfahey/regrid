@@ -73,9 +73,9 @@ def evaluate_report(
         raw_percent = summary.get("percent_covered") if isinstance(summary, dict) else None
         if isinstance(raw_percent, bool) or not isinstance(raw_percent, (int, float)):
             raise ValueError(f"Invalid coverage summary for {path}")
-        percent = float(raw_percent)
-        if not math.isfinite(percent):
+        if not 0 <= raw_percent <= 100:
             raise ValueError(f"Invalid coverage summary for {path}")
+        percent = float(raw_percent)
         display = display_covered(percent, precision)
         entry = (path, percent, display)
         measured_resolved.add(Path(path).resolve())

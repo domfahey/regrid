@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- The coverage gate rejects impossible percentages before converting them to floats.
 - Smoke checks retain same-cycle usage deltas when unrelated response metadata changes.
 
 - The full smoke check fails immediately if the first page does not advance strictly beyond offset zero.
