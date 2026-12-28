@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Plugin builds and distribution checks reject duplicate JSON keys in manifests and MCP configurations.
 - Distribution checks report corrupt LZMA streams in wheels and plugin ZIPs as archive errors.
 - GET and POST smoke comparisons treat decimal strings and integers as the same parcel ID and keep booleans distinct.
 - Direct calls to `load_neighbours` accept unmodified subject UUIDs just like the map renderer.

@@ -1297,3 +1297,21 @@ def test_corrupt_lzma_member_reports_invalid_archive(tmp_path, variant):
             verify_dist.verify_wheel(path)
         else:
             verify_dist.verify_plugin_archive(path, variant=variant)
+
+
+@pytest.mark.parametrize(
+    "name,key", [(".claude-plugin/plugin.json", "version"), (".mcp.json", "url")]
+)
+def test_archive_rejects_duplicate_metadata_keys(tmp_path, name, key):
+    members = _valid_plugin_members("cowork")
+    marker = b'"' + key.encode() + b'":'
+    members[name] = members[name].replace(marker, marker + b"null," + marker)
+    path = _make_wheel(tmp_path / "duplicate.zip", members)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist.verify_plugin_archive(path, variant="cowork")
+
+
+def test_source_manifest_rejects_duplicate_metadata_keys(tmp_path):
+    _write_plugin_manifest(tmp_path).write_bytes(b'{"version":"1.0.0","version":"2.0.0"}')
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist._load_plugin_version(tmp_path)
