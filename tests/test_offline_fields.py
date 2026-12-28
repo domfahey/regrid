@@ -1200,3 +1200,23 @@ def test_standalone_rejects_duplicate_operators(tmp_path, capsys, from_file):
     assert not captured.out
     assert "Expected valid JSON" in captured.err
     assert "private" not in captured.err
+
+
+@pytest.fixture(params=["parcel", "skill"])
+def field_generator(request, tmp_path):
+    if request.param == "skill":
+        _copy_all_data_catalogs(tmp_path)
+        return generator, tmp_path / generator.TARGET
+    module = _load("generate_parcel_fields", ROOT / "scripts/generate_parcel_fields.py")
+    return module, tmp_path / "src/regrid/parcel_fields.py"
+
+
+def test_generator_replaces_hard_link_without_overwriting_other_file(field_generator, tmp_path):
+    module, target = field_generator
+    target.parent.mkdir(parents=True)
+    original = tmp_path / "original"
+    original.write_bytes(b"unrelated")
+    target.hardlink_to(original)
+    assert module.main([], root=tmp_path) == 0
+    assert original.read_bytes() == b"unrelated"
+    assert module.main(["--check"], root=tmp_path) == 0

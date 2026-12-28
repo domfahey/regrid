@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HEADER = r'''"""Generated parcel field model; regenerate with scripts/generate_parcel_fields.py.
 
@@ -106,7 +107,10 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
             return 1
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(generated, encoding="utf-8", newline="\n")
+        with TemporaryDirectory(dir=target.parent) as directory:
+            staged = Path(directory) / target.name
+            staged.write_text(generated, encoding="utf-8", newline="\n")
+            staged.replace(target)
     return 0
 
 

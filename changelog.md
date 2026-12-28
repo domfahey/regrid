@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Field generation replaces each output atomically so rewriting a linked target preserves the other file.
+
 - SDK GeoJSON strings reject duplicate keys before a second geometry can silently replace the first.
 - Parcel lookup rejects malformed numeric UUID spellings before they can be converted to another ID and sent.
 - UTFGrid discovery reports malformed IDNA hostnames through the sanitized template error.

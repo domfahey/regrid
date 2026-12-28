@@ -9,6 +9,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,7 +93,10 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
             stale.append(target_rel.name)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8", newline="\n")
+            with TemporaryDirectory(dir=target.parent) as directory:
+                staged = Path(directory) / target.name
+                staged.write_text(text, encoding="utf-8", newline="\n")
+                staged.replace(target)
     if stale:
         verb = "is" if len(stale) == 1 else "are"
         joined = ", ".join(stale)
