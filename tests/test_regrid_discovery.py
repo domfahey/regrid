@@ -699,3 +699,11 @@ def test_metadata_requires_a_delimiter_line(tmp_path):
     path.write_text(header, encoding="utf-8")
     with pytest.raises(ValueError, match="Missing YAML frontmatter"):
         discovery.metadata(path)
+
+
+@pytest.mark.parametrize("blank", ["", "   ", '""', "'   '"])
+def test_metadata_rejects_blank_name_before_description(tmp_path, blank):
+    path = tmp_path / "SKILL.md"
+    path.write_text(f"---\nname: {blank}\ndescription: Maps\n---\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing name metadata"):
+        discovery.metadata(path)

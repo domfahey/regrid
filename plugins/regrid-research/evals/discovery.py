@@ -89,10 +89,13 @@ def metadata(path: Path) -> dict[str, str]:
     front = parts[1]
     result = {}
     for key in ("name", "description"):
-        match = re.search(rf"^{key}:\s*(.+)$", front, re.MULTILINE)
-        if not match:
+        match = re.search(rf"^{key}:[ \t]*(.*)$", front, re.MULTILINE)
+        value = match.group(1).strip() if match else ""
+        if len(value) >= 2 and value[0] in {"'", '"'} and value[-1] == value[0]:
+            value = value[1:-1]
+        if not value.strip():
             raise ValueError(f"Missing {key} metadata")
-        result[key] = match.group(1).strip().strip("\"'")
+        result[key] = value
     return result
 
 

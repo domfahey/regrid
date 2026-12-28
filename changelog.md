@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Discovery metadata rejects blank values and preserves apostrophes within unquoted text.
 - Discovery staging recognizes closing frontmatter markers only on their own line.
 - Wheel and plugin checks report encrypted ZIP entries and unsupported compression without a traceback.
 - Distribution checks report excessively nested plugin and smoke-test JSON as validation failures.
