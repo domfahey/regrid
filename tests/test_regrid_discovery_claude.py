@@ -668,3 +668,11 @@ def test_parse_trace_counts_excessive_nesting_as_one_bad_line():
     events, invalid = runner.parse_trace("{}\n" + deep + '\n{"type":"result"}')
     assert events == [{}, {"type": "result"}]
     assert invalid == 1
+
+
+def test_duplicate_case_ids_fail_before_cli_probe(tmp_path, monkeypatch):
+    cases = [{"id": "same", "query": query} for query in ("first", "second")]
+    monkeypatch.setattr(runner.discovery, "read_json", lambda path: cases)
+    monkeypatch.setattr(runner.subprocess, "run", lambda *a, **kw: pytest.fail("CLI invoked"))
+    with pytest.raises(ValueError, match="Duplicate discovery case"):
+        runner.run_suite(tmp_path / "results")

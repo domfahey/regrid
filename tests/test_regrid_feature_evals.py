@@ -815,3 +815,13 @@ def test_trigger_text_required(tmp_path, monkeypatch, key, bad):
     _write(tmp_path, monkeypatch, triggers=triggers)
     with pytest.raises(AssertionError, match=f"Invalid or duplicate {key}"):
         run.load_trigger_cases()
+
+
+def test_discovery_duplicate_ids_rejected(tmp_path, monkeypatch):
+    _copy_all_eval_files(tmp_path)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    cases = _load("discovery-cases.json")
+    cases.append({**cases[0], "query": "Different task"})
+    (tmp_path / "discovery-cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    with pytest.raises(AssertionError, match="Duplicate discovery case"):
+        run.load_discovery_rubric()

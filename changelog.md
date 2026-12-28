@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Discovery validation and trial setup reject duplicate case IDs before selecting a prompt or invoking the CLI.
 - Trigger validation checks IDs and prompts for nonblank text before checking uniqueness.
 - Discovery validation rejects blank and non-text critical failure criteria.
 - The discovery runner keeps valid events around a trace line that exceeds the JSON nesting limit.

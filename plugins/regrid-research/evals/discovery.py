@@ -79,6 +79,14 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def cases_by_id() -> dict[str, dict[str, Any]]:
+    cases = read_json(ROOT / "discovery-cases.json")
+    indexed = {case["id"]: case for case in cases}
+    if len(indexed) != len(cases):
+        raise ValueError("Duplicate discovery case IDs")
+    return indexed
+
+
 def metadata(path: Path) -> dict[str, str]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith(("---\n", "---\r\n")):
@@ -105,8 +113,7 @@ def stage(
     """Create a new workspace. An existing directory is never overwritten."""
     if variant not in {"skill", "baseline"}:
         raise ValueError("variant must be skill or baseline")
-    cases = read_json(ROOT / "discovery-cases.json")
-    case = next((item for item in cases if item["id"] == case_id), None)
+    case = cases_by_id().get(case_id)
     if case is None:
         raise ValueError("Unknown case")
     if output.exists():

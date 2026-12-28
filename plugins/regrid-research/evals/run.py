@@ -313,6 +313,7 @@ def load_discovery_rubric() -> dict[str, Any]:
         json.loads((ROOT / "discovery-cases.json").read_text(encoding="utf-8")),
         "Discovery cases must be a list of objects",
     )
+    _check(len({case["id"] for case in cases}) == len(cases), "Duplicate discovery case IDs")
     raw_rubric = json.loads((ROOT / "discovery-rubric.json").read_text(encoding="utf-8"))
     if not isinstance(raw_rubric, dict):
         raise AssertionError("Discovery rubric must be an object")
