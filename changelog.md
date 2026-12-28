@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Paging rejects a shared progress and request dictionary before it can erase request options.
 - Bounded searches reject invalid progress containers before clearing them or making a request.
 - Packet and composability validation require nonblank text for the request and context.
 - Standalone fields and freshness commands report output encoding errors without a traceback.

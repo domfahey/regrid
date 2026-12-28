@@ -379,6 +379,10 @@ def _paged_search(
             raise PagingError(
                 "paged_search requires mutable mapping progress", code=PAGING_ERR_INVALID_PROGRESS
             )
+        if progress is args or progress is options:
+            raise PagingError(
+                "progress must be separate from args and options", code=PAGING_ERR_INVALID_PROGRESS
+            )
         progress.clear()
     if operation not in _SUPPORTED_OPERATIONS:
         raise PagingError(

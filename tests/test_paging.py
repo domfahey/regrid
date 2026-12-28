@@ -1388,3 +1388,21 @@ def test_invalid_progress_fails_before_request() -> None:
     assert caught.value.code == paging.PAGING_ERR_INVALID_PROGRESS
     assert client.request_count == 0
     assert progress == ["previous result"]
+
+
+def test_progress_cannot_erase_conflicting_options_before_validation() -> None:
+    options = {"return_count": True}
+    with _client_for_bodies([_body([1])]) as client:
+        with pytest.raises(PagingError) as caught:
+            paged_search(
+                client,
+                "point",
+                max_records=1,
+                limit=1,
+                args={"lat": 30, "lon": -90},
+                options=options,
+                progress=options,
+            )
+    assert caught.value.code == paging.PAGING_ERR_INVALID_PROGRESS
+    assert client.request_count == 0
+    assert options == {"return_count": True}
