@@ -513,3 +513,16 @@ def test_live_address_and_building_fields_validate_strictly():
     for bad_height in ("24.75", True, False):
         with pytest.raises(ValidationError):
             BuildingProperties.model_validate({"ed_max_height": bad_height})
+
+
+def test_direct_schema_cache_tracks_reordered_fields_and_examples():
+    result = SchemaResponse.model_validate(
+        {"owner": {"examples": [{"first": 1, "last": 2}]}, "address": {}}
+    )
+    extra = result.model_extra
+    extra["owner"] = extra.pop("owner")
+    example = extra["owner"]["examples"][0]
+    example["first"] = example.pop("first")
+    fields = result.field_definitions
+    assert list(fields) == list(result.to_dict()) == ["address", "owner"]
+    assert list(fields["owner"].examples[0]) == ["last", "first"]

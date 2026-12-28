@@ -394,7 +394,7 @@ class SchemaField(RegridModel):
 
 def _schema_extras_fingerprint(extra: dict[str, Any]) -> str | None:
     try:
-        return json.dumps(extra, sort_keys=True, allow_nan=False)
+        return json.dumps(extra, allow_nan=False)
     except (TypeError, ValueError, OverflowError, RecursionError):
         return None
 

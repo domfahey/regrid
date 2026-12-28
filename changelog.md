@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Direct schema definitions reflect reordered fields and nested example keys after edits.
+
 - Malformed list and object TileJSON formats now return the standard format validation error.
 
 - List and object schema selectors raise the same validation error as other unknown schema names.
