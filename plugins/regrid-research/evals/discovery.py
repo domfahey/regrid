@@ -216,7 +216,7 @@ def terminal_status(events: object) -> str:
 
 def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) -> dict[str, Any]:
     """Preserve raw stream-json and extract observed tool calls without grading."""
-    if not model.strip() or model in {"haiku", "sonnet", "opus"} or not cli_version.strip():
+    if not model.strip() or model.strip() in {"haiku", "sonnet", "opus"} or not cli_version.strip():
         raise ValueError("An explicit model ID and CLI version are required")
     raw_bytes = trace.read_bytes()
     raw = raw_bytes.decode("utf-8")

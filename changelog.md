@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Manual discovery recording rejects model aliases even when padded with whitespace.
 - The 15-minute discovery suite budget now includes the CLI version probe.
 - The discovery runner skips trials if the version probe returns only whitespace.
 - Discovery trace readers preserve Unicode line separators inside JSON strings.

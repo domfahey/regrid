@@ -681,3 +681,11 @@ def test_record_preserves_unicode_line_separators(tmp_path):
     report = discovery.record({}, trace, "claude-sonnet-test-1", "2.test")
     assert report["trace"] == [event]
     assert report["status"] == "completed"
+
+
+@pytest.mark.parametrize("alias", [" haiku", "sonnet\n", "\u2003opus "])
+def test_manual_record_rejects_padded_model_aliases(tmp_path, alias):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_bytes(b"")
+    with pytest.raises(ValueError, match="explicit model"):
+        discovery.record({}, trace, alias, "2.test")
