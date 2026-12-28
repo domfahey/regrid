@@ -138,20 +138,20 @@ def _has_positive_var(expr: _MarkExpr, target: str, *, negated: bool = False) ->
     return False
 
 
-def _substitute(expr: _MarkExpr, name: str, value: bool) -> _MarkExpr:
+def _substitute(expr: _MarkExpr, values: dict[str, bool]) -> _MarkExpr:
     if isinstance(expr, _Const):
         return expr
     if isinstance(expr, _Var):
-        return _Const(value) if expr.name == name else expr
+        return _Const(values[expr.name]) if expr.name in values else expr
     if isinstance(expr, _Not):
-        inner = _substitute(expr.operand, name, value)
+        inner = _substitute(expr.operand, values)
         if isinstance(inner, _Const):
             return _Const(not inner.value)
         return _Not(inner)
     if isinstance(expr, _And):
         kept: list[_MarkExpr] = []
         for term in expr.terms:
-            sub = _substitute(term, name, value)
+            sub = _substitute(term, values)
             if isinstance(sub, _Const):
                 if not sub.value:
                     return _Const(False)
@@ -162,7 +162,7 @@ def _substitute(expr: _MarkExpr, name: str, value: bool) -> _MarkExpr:
         return kept[0] if len(kept) == 1 else _And(tuple(kept))
     kept = []
     for term in expr.terms:
-        sub = _substitute(term, name, value)
+        sub = _substitute(term, values)
         if isinstance(sub, _Const):
             if sub.value:
                 return _Const(True)
@@ -197,14 +197,9 @@ def _is_satisfiable(expr: _MarkExpr) -> bool:
         pure_negative = negative - positive
         if not pure_positive and not pure_negative:
             break
-        for name in sorted(pure_positive):
-            expr = _substitute(expr, name, True)
-            if isinstance(expr, _Const):
-                return expr.value
-        for name in sorted(pure_negative):
-            expr = _substitute(expr, name, False)
-            if isinstance(expr, _Const):
-                return expr.value
+        assignments = dict.fromkeys(pure_positive, True)
+        assignments.update(dict.fromkeys(pure_negative, False))
+        expr = _substitute(expr, assignments)
     if isinstance(expr, _Const):
         return expr.value
     positive, negative = _var_polarities(expr)
@@ -226,8 +221,8 @@ def _browser_selected_by_marker(markexpr: str) -> bool:
         return False
     if not _has_positive_var(expr, "browser"):
         return False
-    when_true = _substitute(expr, "browser", True)
-    when_false = _substitute(expr, "browser", False)
+    when_true = _substitute(expr, {"browser": True})
+    when_false = _substitute(expr, {"browser": False})
     if when_true == when_false:
         return False
     not_when_false = (
