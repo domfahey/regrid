@@ -56,12 +56,20 @@ def _finite_float(token: str) -> float:
     return value
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise MapError("Duplicate JSON object key")
+    return result
+
+
 def _load_json(path: Path, invalid_message: str) -> Any:
     try:
         return json.loads(
             Path(path).read_text(encoding="utf-8"),
             parse_constant=_reject_non_finite,
             parse_float=_finite_float,
+            object_pairs_hook=_unique_object,
         )
     except MapError:
         raise
@@ -439,6 +447,13 @@ def _check_us_paths(feature: dict[str, Any], *, prefix: str = "") -> None:
             raise MapError(f"{prefix}{OUTSIDE_US}")
 
 
+def uuid_key(value: str) -> str:
+    """Compare standard and compact UUIDs by value, leaving opaque IDs untouched."""
+    if re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+        return value.replace("-", "").lower()
+    return value
+
+
 def feature_uuid(feature: Any) -> str | None:
     """The parcel's non-empty ll_uuid from ``properties``, ``properties.fields``, or the root."""
     if not isinstance(feature, dict):
@@ -563,6 +578,7 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
 
 def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, Any]], list[str]]:
     """Drawable neighbour outlines and a warning for each skipped entry."""
+    subject_ids = {uuid_key(value) for value in subject_ids}
     document = _load_json(path, "Neighbours file is not valid JSON")
     parcels = document.get("parcels") if isinstance(document, dict) else None
     features = parcels.get("features") if isinstance(parcels, dict) else None
@@ -572,7 +588,7 @@ def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, A
     warnings: list[str] = []
     for number, feature in enumerate(features):
         uuid = feature_uuid(feature)
-        if uuid is not None and uuid in subject_ids:
+        if uuid is not None and uuid_key(uuid) in subject_ids:
             continue
         try:
             data, dropped = _neighbour_data(feature)

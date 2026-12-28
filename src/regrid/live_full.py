@@ -29,7 +29,7 @@ from .models import (
     VerseFeature,
     VerseResponse,
 )
-from .offline.map import feature_uuid
+from .offline.map import feature_uuid, uuid_key
 from .schema_check import SchemaName, compare_schema
 
 MAX_REQUESTS = 30
@@ -76,7 +76,7 @@ class Subject:
 
 def _features(payload: dict[str, Any]) -> list[dict[str, Any]]:
     features = payload["parcels"]["features"]
-    if not isinstance(features, list):
+    if not isinstance(features, list) or any(not isinstance(item, dict) for item in features):
         raise CheckFailed("malformed feature list")
     return features
 
@@ -131,8 +131,19 @@ def _cursor(value: Any) -> int | None:
     if isinstance(value, int):
         return value if value >= 0 else None
     if isinstance(value, str) and value.isascii() and value.isdigit():
-        return int(value)
+        try:
+            return int(value.lstrip("0") or "0")
+        except ValueError:
+            return None
     return None
+
+
+def _same_id(first: Any, second: Any) -> bool:
+    """Compare numeric parcel IDs across wire types without coercing opaque IDs."""
+    numeric = _cursor(first)
+    if numeric is not None:
+        return numeric == _cursor(second)
+    return type(first) in (int, str) and type(first) is type(second) and first == second
 
 
 class Runner:
@@ -148,6 +159,7 @@ class Runner:
             raise ValueError("max_requests must be a positive integer")
         self.client = client
         self.bad_client = bad_client
+        self._initial_count = self._total_requests()
         self.address = address
         self.enterprise = enterprise
         self.max_requests = max_requests
@@ -159,6 +171,11 @@ class Runner:
         self.area_id: Any = None
 
     def requests_made(self) -> int:
+        return self._total_requests() - self._initial_count
+
+    def _total_requests(self) -> int:
+        if self.client is self.bad_client:
+            return self.client.request_count
         return self.client.request_count + self.bad_client.request_count
 
     def step(self, name: str, cost: int, fn: Callable[[], Outcome | None]) -> bool:
@@ -287,7 +304,7 @@ class Runner:
         features = _features(payload)
         if len(features) != 1:
             raise CheckFailed(f"expected one feature, got {len(features)}")
-        if feature_uuid(features[0]) != subject.ll_uuid:
+        if Runner._match_note(features[0], subject) != "true":
             raise CheckFailed("returned a different parcel")
         return Outcome("1 feature; same parcel")
 
@@ -331,7 +348,7 @@ class Runner:
         returned_uuid = feature_uuid(feature)
         if subject.ll_uuid is None or returned_uuid is None:
             return "unknown"
-        return str(returned_uuid == subject.ll_uuid).lower()
+        return str(uuid_key(returned_uuid) == uuid_key(subject.ll_uuid)).lower()
 
     def point_get(self) -> None:
         subject = self.needs("point GET", lat=True, lon=True)
@@ -361,7 +378,7 @@ class Runner:
             features = _features(payload)
             if not features:
                 raise CheckFailed("no features")
-            same = self.point_id is not None and features[0].get("id") == self.point_id
+            same = _same_id(self.point_id, features[0].get("id"))
             return Outcome(
                 f"{len(features)} feature(s)", [f"same first id as GET: {str(same).lower()}"]
             )
@@ -388,7 +405,7 @@ class Runner:
             if method == "GET":
                 self.area_id = features[0].get("id")
             else:
-                same = self.area_id is not None and features[0].get("id") == self.area_id
+                same = _same_id(self.area_id, features[0].get("id"))
                 notes.append(f"same first id as GET: {str(same).lower()}")
             return Outcome(f"{len(features)} feature(s); geometry present", notes)
 

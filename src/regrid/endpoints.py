@@ -71,7 +71,7 @@ class _InvalidJsonKeyError(Exception):
     pass
 
 
-def _plain_json(value: Any) -> Any:
+def _plain_json(value: Any, *, kind: str = "GeoJSON") -> Any:
     def convert(item: Any) -> Any:
         if isinstance(item, Mapping):
             out: dict[str, Any] = {}
@@ -90,7 +90,7 @@ def _plain_json(value: Any) -> Any:
     except _InvalidJsonKeyError:
         reason = "Invalid Regrid request parameters"
     except RecursionError:
-        reason = "Invalid Regrid GeoJSON request"
+        reason = f"Invalid Regrid {kind} request"
     # Raise outside the except block: __context__ would retain the raw input.
     raise ValueError(reason)
 
@@ -522,6 +522,8 @@ class EndpointsMixin:
             params["ll_uuid"] = _text(ll_uuid)
         if details is not None:
             params["details"] = (
-                _json(dict(details)) if isinstance(details, Mapping) else _text(details)
+                _json(_plain_json(details, kind="JSON"))
+                if isinstance(details, Mapping)
+                else _text(details)
             )
         return self._request("POST", "/report", params=params)

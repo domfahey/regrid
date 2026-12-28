@@ -1280,3 +1280,38 @@ def test_unsupported_zip_reports_invalid_archive(tmp_path, variant, encrypted):
             verify_dist.verify_wheel(path)
         else:
             verify_dist.verify_plugin_archive(path, variant=variant)
+
+
+@pytest.mark.parametrize("variant", ["wheel", "skill"])
+def test_corrupt_lzma_member_reports_invalid_archive(tmp_path, variant):
+    pytest.importorskip("lzma")
+    path = tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_LZMA) as archive:
+        archive.writestr("entry", b"data")
+    data = bytearray(path.read_bytes())
+    # Keep the ZIP and LZMA headers intact, corrupt the first range coder byte.
+    data[30 + len("entry") + 9] = 255
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="Invalid .* archive"):
+        if variant == "wheel":
+            verify_dist.verify_wheel(path)
+        else:
+            verify_dist.verify_plugin_archive(path, variant=variant)
+
+
+@pytest.mark.parametrize(
+    "name,key", [(".claude-plugin/plugin.json", "version"), (".mcp.json", "url")]
+)
+def test_archive_rejects_duplicate_metadata_keys(tmp_path, name, key):
+    members = _valid_plugin_members("cowork")
+    marker = b'"' + key.encode() + b'":'
+    members[name] = members[name].replace(marker, marker + b"null," + marker)
+    path = _make_wheel(tmp_path / "duplicate.zip", members)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist.verify_plugin_archive(path, variant="cowork")
+
+
+def test_source_manifest_rejects_duplicate_metadata_keys(tmp_path):
+    _write_plugin_manifest(tmp_path).write_bytes(b'{"version":"1.0.0","version":"2.0.0"}')
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist._load_plugin_version(tmp_path)

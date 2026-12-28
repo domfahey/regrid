@@ -130,11 +130,20 @@ def write_archive(path: Path, files: dict[str, bytes]) -> None:
         staged.replace(path)
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate key in plugin metadata")
+    return result
+
+
 def build(source: Path, output: Path) -> list[Path]:
     if source.is_symlink():
         raise ValueError("Plugin source cannot be a symlink")
     common = {name: read_public_file(source, name) for name in BASE_FILES}
-    manifest = json.loads(common[".claude-plugin/plugin.json"].decode("utf-8"))
+    manifest = json.loads(
+        common[".claude-plugin/plugin.json"].decode("utf-8"), object_pairs_hook=_unique_object
+    )
     version = manifest["version"]
     if not isinstance(version, str) or not re.fullmatch(
         r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version
@@ -145,7 +154,7 @@ def build(source: Path, output: Path) -> list[Path]:
     for name in SKILLS:
         skills_only.update(skill_files(source, name))
     common = {**skills_only, **command_files(source), LICENSE_FILE: license_bytes}
-    local_config = json.loads(common[".mcp.json"].decode("utf-8"))
+    local_config = json.loads(common[".mcp.json"].decode("utf-8"), object_pairs_hook=_unique_object)
     expected = {
         "mcpServers": {
             "regrid": {

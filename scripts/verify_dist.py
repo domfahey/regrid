@@ -19,6 +19,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+ZIP_ERRORS: tuple[type[Exception], ...] = (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error)
+try:
+    import lzma
+except ImportError:  # Optional in CPython, as in zipfile.
+    pass
+else:
+    ZIP_ERRORS += (lzma.LZMAError,)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 ADDON_SCHEMAS: frozenset[str] = frozenset({"zoning", "building", "address", "enhanced_ownership"})
@@ -354,7 +362,7 @@ def verify_wheel(
                 _check_member_bytes(archive.read(info), archive_kind="wheel", member_name=name)
                 seen.add(name)
                 members.append(name)
-    except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error) as exc:
+    except ZIP_ERRORS as exc:
         raise ValueError(f"Invalid wheel archive {wheel_path.name}: {exc}") from exc
 
     _check_directory_conflicts(seen, directories)
@@ -445,10 +453,19 @@ def smoke_install_wheel(
         raise ValueError("Isolated wheel smoke install output is missing addon schema entries")
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate key in plugin metadata")
+    return result
+
+
 def _load_plugin_version(project_root: Path) -> str:
     manifest_path = project_root / PLUGIN_MANIFEST_REL
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json.loads(
+            manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+        )
     except (ValueError, RecursionError):
         raise ValueError("Invalid plugin manifest JSON") from None
     version = raw.get("version") if isinstance(raw, dict) else None
@@ -499,7 +516,7 @@ def verify_plugin_archive(
                     mcp_bytes = data
                 seen.add(name)
                 members.append(name)
-    except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error) as exc:
+    except ZIP_ERRORS as exc:
         raise ValueError(f"Invalid plugin archive {zip_path.name}: {exc}") from exc
 
     _check_directory_conflicts(seen)
@@ -512,7 +529,9 @@ def verify_plugin_archive(
         if manifest_bytes is None:
             raise ValueError("Missing required plugin archive file(s): .claude-plugin/plugin.json")
         try:
-            manifest_doc: Any = json.loads(manifest_bytes.decode("utf-8"))
+            manifest_doc: Any = json.loads(
+                manifest_bytes.decode("utf-8"), object_pairs_hook=_unique_object
+            )
         except (ValueError, RecursionError):
             raise ValueError(f"Invalid .claude-plugin/plugin.json in {zip_path.name}") from None
         archived_version = manifest_doc.get("version") if isinstance(manifest_doc, dict) else None
@@ -528,7 +547,7 @@ def verify_plugin_archive(
         if mcp_bytes is None:
             raise ValueError("Missing required plugin archive file(s): .mcp.json")
         try:
-            mcp_doc: Any = json.loads(mcp_bytes.decode("utf-8"))
+            mcp_doc: Any = json.loads(mcp_bytes.decode("utf-8"), object_pairs_hook=_unique_object)
         except (ValueError, RecursionError):
             raise ValueError(f"Invalid .mcp.json in {zip_path.name}") from None
         expected_server: dict[str, Any] = {"type": "http", "url": PLUGIN_MCP_URL}

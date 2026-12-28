@@ -321,3 +321,15 @@ def test_mixed_failures_and_public_requests_on_reused_client():
         assert client.schema() == {"ok": True}
         assert client.request_count == len(seen) == 4
     assert [r.headers.get("x-regrid-token") for r in seen] == [TOKEN, None, TOKEN, None]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b'{"status":"error","status":"ok"}', rb'{"parcels":{"features":[1],"featur\u0065s":[]}}'],
+)
+def test_duplicate_response_keys_cannot_hide_errors_or_results(body):
+    with client_for(lambda request: httpx.Response(200, content=body)) as client:
+        with pytest.raises(RegridDecodeError, match="Regrid returned invalid JSON") as caught:
+            client.address("123 Main St")
+        assert caught.value.__context__ is None
+        assert client.request_count == 1

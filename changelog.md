@@ -16,6 +16,31 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Manual discovery records reject non-object event lines consistently with the automated runner.
+- Manual and automated discovery trials reject conflicting JSON keys in trace events, including duplicate terminal statuses.
+- Discovery validation and staging reject blank or non-text tasks before creating trial workspaces.
+- Plugin builds and distribution checks reject duplicate JSON keys in manifests and MCP configurations.
+- Distribution checks report corrupt LZMA streams in wheels and plugin ZIPs as archive errors.
+- GET and POST smoke comparisons treat decimal strings and integers as the same parcel ID and keep booleans distinct.
+- Direct calls to `load_neighbours` accept unmodified subject UUIDs just like the map renderer.
+- SDK report details reject non-string object keys before transmission to prevent duplicate JSON keys.
+- A non-object parcel in a later page now returns an error and preserves the earlier pages for recovery.
+- Paging now retains shared records and removes records linked only to trimmed parcels across UUID spelling differences.
+- Full smoke lookups recognize the same parcel across compact and mixed-case UUID spellings.
+- Neighbour maps exclude the subject even when its UUID changes case or uses compact notation. Exported spelling stays unchanged.
+- Reusing SDK clients no longer consumes the full smoke check’s request budget with earlier calls.
+- Full smoke searches fail on malformed feature entries even when the first result is valid.
+- The full smoke check accepts long zero-padded decimal page IDs consistently with the SDK pager.
+- Unhashable paging operations now produce the same invalid-operation error as unknown names.
+- SDK response decoding rejects duplicate JSON keys that could hide an API error or discard results.
+- Freshness rejects duplicate JSON keys in saved county data and preserves ambiguous explicit cache files.
+- Offline map, export and merge reject duplicate JSON keys before conflicting IDs or fields can silently replace each other.
+- Paging rejects a shared progress and request dictionary before it can erase request options.
+- Bounded searches reject invalid progress containers before clearing them or making a request.
+- Packet and composability validation require nonblank text for the request and context.
+- Standalone fields and freshness commands report output encoding errors without a traceback.
+- Manual discovery commands report JSON nesting failures when reading or serializing records.
+- Matching empty or non-text input hashes now leave discovery comparisons incomplete.
 - Freshness limits cache reads to the original file size and discards changed snapshots.
 - Discovery comparisons reject malformed model lists and synthetic placeholders.
 - Failed checkpoint writes check file identity before removing a partial file on systems without hard links.

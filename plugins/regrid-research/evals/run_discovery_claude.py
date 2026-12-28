@@ -107,9 +107,7 @@ def parse_trace(raw: str) -> tuple[list[dict[str, Any]], int]:
         if not line.strip():
             continue
         try:
-            event = json.loads(line)
-            if not isinstance(event, dict):
-                raise ValueError("non-object event")
+            event = discovery.parse_trace_event(line)
             events.append(event)
         except (ValueError, RecursionError):
             invalid += 1

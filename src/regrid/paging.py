@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any, Literal
 
 from .client import RegridClient
@@ -53,7 +53,7 @@ def _parse_page(result: Any) -> list[Any] | None:
     page = parcels.get("features") if isinstance(parcels, dict) else None
     if page is None and isinstance(parcels, dict):
         return None
-    if not isinstance(page, list):
+    if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
         raise PagingError(
             "paging stopped: malformed page in response",
             code=PAGING_ERR_MALFORMED_PAGE,
@@ -266,15 +266,17 @@ def _drop_trimmed_siblings(merged: dict[str, Any], kept: list[Any], trimmed: lis
     if not trimmed:
         return
 
+    from .offline.map import uuid_key
+
     def uuids(features: list[Any]) -> set[Any]:
         found = set()
         for feature in features:
             if (own := _feature_uuid(feature)) is not None:
-                found.add(own)
+                found.add(uuid_key(own))
             properties = feature.get("properties") if isinstance(feature, dict) else None
             many = properties.get("ll_uuids") if isinstance(properties, dict) else None
             if isinstance(many, list):
-                found.update(u for u in many if isinstance(u, str) and u)
+                found.update(uuid_key(u) for u in many if isinstance(u, str) and u)
         return found
 
     kept_uuids = uuids(kept)
@@ -375,8 +377,16 @@ def _paged_search(
     typed: bool = False,
 ) -> dict[str, Any]:
     if progress is not None:
+        if not isinstance(progress, MutableMapping):
+            raise PagingError(
+                "paged_search requires mutable mapping progress", code=PAGING_ERR_INVALID_PROGRESS
+            )
+        if progress is args or progress is options:
+            raise PagingError(
+                "progress must be separate from args and options", code=PAGING_ERR_INVALID_PROGRESS
+            )
         progress.clear()
-    if operation not in _SUPPORTED_OPERATIONS:
+    if not isinstance(operation, str) or operation not in _SUPPORTED_OPERATIONS:
         raise PagingError(
             "paged_search is only supported for point, area, and query searches",
             code=PAGING_ERR_INVALID_OPERATION,

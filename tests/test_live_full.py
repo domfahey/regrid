@@ -950,3 +950,69 @@ def test_first_page_must_advance_past_initial_offset(zero, capsys):
         assert runner.failed
         assert client.request_count == 1
     assert "FAIL paging: pages not in ascending id order from offset_id=0" in lines(capsys)
+
+
+def test_paging_accepts_zero_padded_decimal_cursor(capsys):
+    transport = response_transport([collection("0" * 5000 + "7"), collection(8)])
+    with RegridClient(TOKEN, transport=transport) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(lat=39, lon=-75)
+        runner.paging()
+        assert not runner.failed
+        assert client.request_count == 2
+    assert "PASS paging: page 1: 1, page 2: 1" in lines(capsys)
+
+
+@pytest.mark.parametrize("bad", [None, "bad", [], 1])
+def test_query_rejects_non_object_features_after_valid_result(bad, capsys):
+    payload = collection(7)
+    payload["parcels"]["features"].append(bad)
+    with RegridClient(TOKEN, transport=response_transport([payload])) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(county="/us/nj/camden", geoid="34007")
+        runner.query()
+        assert runner.failed
+    assert "FAIL query: malformed feature list" in lines(capsys)
+
+
+def test_full_run_counts_only_requests_since_start(capsys):
+    transport = httpx.MockTransport(Server())
+    with (
+        RegridClient(TOKEN, transport=transport, max_limit=2, default_limit=1) as client,
+        RegridClient(live_full.BAD_TOKEN, transport=transport) as bad,
+    ):
+        client.schema("parcel")
+        bad.schema("parcel")
+        assert live_full.run(client, "private-address", bad_client=bad, max_requests=2) == 0
+        assert client.request_count == 3
+        assert bad.request_count == 1
+    assert "NOTE requests made: 2" in lines(capsys)
+
+
+@pytest.mark.parametrize("spelling", [UUID.upper(), UUID.replace("-", "")])
+def test_smoke_parcel_identity_uses_uuid_value(spelling):
+    subject = live_full.Subject(ll_uuid=UUID)
+    payload = collection(1)
+    feature = payload["parcels"]["features"][0]
+    feature["properties"]["ll_uuid"] = spelling
+    assert live_full.Runner._match_note(feature, subject) == "true"
+    assert live_full.Runner._same_parcel(payload, subject).detail == "1 feature; same parcel"
+
+
+@pytest.mark.parametrize("operation", ["point", "area"])
+@pytest.mark.parametrize(
+    ("first", "second", "same"),
+    [(7, "007", "true"), ("07", 7, "true"), (1, True, "false"), ("A", "a", "false")],
+)
+def test_search_method_comparison_uses_parcel_ids(operation, first, second, same, capsys):
+    transport = response_transport([collection(first), collection(second)])
+    with RegridClient(TOKEN, transport=transport) as client:
+        runner = live_full.Runner(client, client, "private-address", False, 8)
+        runner.subject = live_full.Subject(lat=39, lon=-75)
+        if operation == "point":
+            runner.point_get()
+            runner.point_post()
+        else:
+            runner.area("GET")
+            runner.area("POST")
+    assert f"NOTE {operation} POST: same first id as GET: {same}" in lines(capsys)

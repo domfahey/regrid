@@ -765,3 +765,12 @@ def test_geojson_string_rejects_duplicate_coordinates(recording_client):
         client.point(geojson=raw)
     assert caught.value.__context__ is None
     assert not requests
+
+
+def test_report_rejects_colliding_nested_detail_keys(recording_client):
+    client, requests = recording_client
+    with pytest.raises(ValueError) as caught:
+        client.report(details={"changes": [{1: "first", "1": "second"}]})
+    assert caught.value.__context__ is None
+    assert requests == []
+    assert client.request_count == 0

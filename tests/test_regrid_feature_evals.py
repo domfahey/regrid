@@ -825,3 +825,26 @@ def test_discovery_duplicate_ids_rejected(tmp_path, monkeypatch):
     (tmp_path / "discovery-cases.json").write_text(json.dumps(cases), encoding="utf-8")
     with pytest.raises(AssertionError, match="Duplicate discovery case"):
         run.load_discovery_rubric()
+
+
+@pytest.mark.parametrize("filename", ["cases.json", "composability-regressions.json"])
+@pytest.mark.parametrize("key,bad", [("user_request", "\u2003"), ("context", True)])
+def test_packet_requires_request_and_context_text(tmp_path, monkeypatch, filename, key, bad):
+    _copy_all_eval_files(tmp_path)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    data = _load(filename)
+    data["cases"][0][key] = bad
+    (tmp_path / filename).write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AssertionError, match="user_request or context"):
+        run.load_cases("all")
+
+
+@pytest.mark.parametrize("query", ["\u2003", None, 1])
+def test_discovery_rubric_rejects_invalid_task(tmp_path, monkeypatch, query):
+    _copy_all_eval_files(tmp_path)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    cases = _load("discovery-cases.json")
+    cases[0]["query"] = query
+    (tmp_path / "discovery-cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    with pytest.raises(AssertionError, match="query"):
+        run.load_discovery_rubric()

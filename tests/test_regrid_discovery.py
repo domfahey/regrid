@@ -722,3 +722,59 @@ def test_comparison_rejects_malformed_model_evidence(models):
     }
     with pytest.raises(ValueError, match="observed_models"):
         discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})
+
+
+@pytest.mark.parametrize("digest", ["", "  ", None, False])
+def test_comparison_requires_shared_input_hash_values(digest):
+    record = {
+        "case_id": "case",
+        "requested_model": "requested",
+        "cli_version": "1",
+        "observed_models": ["model"],
+        "files": {"data/evidence.json": digest},
+        "read_paths": [],
+        "tool_calls": [],
+    }
+    result = discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})
+    assert result["comparison_status"] == "incomplete"
+
+
+def test_manual_record_reports_excessive_trace_depth(tmp_path, monkeypatch, capsys):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text("[" * 100000 + "0" + "]" * 100000, encoding="utf-8")
+    args = ["record", "--manifest", str(manifest), "--trace", str(trace)]
+    monkeypatch.setattr(
+        sys, "argv", ["discovery.py", *args, "--model", "model-1", "--cli-version", "1"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        discovery.main()
+    assert exc.value.code == 2
+    assert "Discovery evaluation failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("query", ["\u2003", None, 1])
+def test_stage_rejects_invalid_task_before_writing(tmp_path, monkeypatch, query):
+    cases = [{"id": "example", "fixture": "evidence", "query": query}]
+    monkeypatch.setattr(discovery, "ROOT", tmp_path)
+    (tmp_path / "discovery-cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    output = tmp_path / "trial"
+    with pytest.raises(ValueError, match="query"):
+        discovery.stage("example", "baseline", output)
+    assert not output.exists()
+
+
+def test_record_rejects_duplicate_trace_keys(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text('{"type":"result","subtype":"error","subtype":"success"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate"):
+        discovery.record({}, trace, "fixture-model", "2.test")
+
+
+@pytest.mark.parametrize("line", ["[]", "null", "123"])
+def test_manual_record_rejects_non_object_event(tmp_path, line):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(line + '\n{"type":"result","subtype":"success"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="non-object event"):
+        discovery.record({}, trace, "fixture-model", "2.test")

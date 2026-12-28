@@ -147,10 +147,16 @@ class RegridClient(EndpointsMixin):
 
     @staticmethod
     def _decode(response: httpx.Response) -> dict[str, Any]:
+        from .offline.fields import unique_json_object
+
         valid = True
         data: Any = None
         try:
-            data = response.json(parse_float=_finite_float, parse_constant=_reject_json_constant)
+            data = response.json(
+                parse_float=_finite_float,
+                parse_constant=_reject_json_constant,
+                object_pairs_hook=unique_json_object,
+            )
         except (ValueError, UnicodeError, RecursionError):
             valid = False
         # Raise outside the except block: __context__ would retain the raw response body.

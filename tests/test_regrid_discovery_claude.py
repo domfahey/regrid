@@ -676,3 +676,8 @@ def test_duplicate_case_ids_fail_before_cli_probe(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.subprocess, "run", lambda *a, **kw: pytest.fail("CLI invoked"))
     with pytest.raises(ValueError, match="Duplicate discovery case"):
         runner.run_suite(tmp_path / "results")
+
+
+def test_runner_counts_duplicate_trace_keys_as_invalid():
+    raw = '{"type":"result","subtype":"error","subtype":"success"}\n'
+    assert runner.parse_trace(raw) == ([], 1)

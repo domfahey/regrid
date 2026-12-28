@@ -2794,3 +2794,30 @@ def test_failed_exclusive_write_preserves_concurrent_replacement(tmp_path, monke
     with pytest.raises(OSError, match="disk full"):
         parcel_map.write_atomic_bytes(target, b"partial", replace=False)
     assert target.read_bytes() == b"other writer"
+
+
+def test_merge_rejects_duplicate_id_keys_before_deduplication(tmp_path):
+    source = tmp_path / "input.json"
+    source.write_text(
+        r'{"parcels":{"type":"FeatureCollection","features":[{"id":1,"\u0069d":2},{"id":2}]}}',
+        encoding="utf-8",
+    )
+    output = tmp_path / "merged.json"
+    with pytest.raises(MapError, match="Duplicate JSON object key"):
+        parcel_map.merge_responses([source], output)
+    assert not output.exists()
+
+
+def test_neighbours_exclude_equivalent_uuid_spellings(tmp_path):
+    uuid = "123e4567-e89b-42d3-a456-426614174000"
+    response = write_response(tmp_path / "r.json", _root_only(uuid))
+    near = write_response(tmp_path / "n.json", _root_only(uuid.upper().replace("-", "")))
+    summary = parcel_map.render(response, tmp_path / "m.html", neighbours_path=near)
+    assert summary["neighbours"] == 0
+    assert parcel_map.uuid_key("Opaque") != parcel_map.uuid_key("opaque")
+
+
+def test_load_neighbours_accepts_raw_subject_ids(tmp_path):
+    uuid = "123e4567-e89b-42d3-a456-426614174000"
+    near = write_response(tmp_path / "n.json", _root_only(uuid))
+    assert parcel_map.load_neighbours(near, {uuid}) == ([], [])

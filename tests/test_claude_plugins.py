@@ -875,3 +875,15 @@ def test_builder_rejects_metadata_encoding_incompatible_with_verifier(
     with pytest.raises(ValueError):
         builder.build(source, output)
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "name,key", [(".claude-plugin/plugin.json", "version"), (".mcp.json", "mcpServers")]
+)
+def test_build_rejects_duplicate_metadata_keys(source, tmp_path, name, key):
+    path = source / name
+    path.write_bytes(b'{"' + key.encode() + b'":null,' + path.read_bytes()[1:])
+    output = tmp_path / "out"
+    with pytest.raises(ValueError):
+        builder.build(source, output)
+    assert not output.exists()

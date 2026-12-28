@@ -84,6 +84,10 @@ def cases_by_id() -> dict[str, dict[str, Any]]:
     indexed = {case["id"]: case for case in cases}
     if len(indexed) != len(cases):
         raise ValueError("Duplicate discovery case IDs")
+    for case in cases:
+        query = case.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("Invalid discovery query")
     return indexed
 
 
@@ -228,13 +232,27 @@ def terminal_status(events: object) -> str:
     return "incomplete"
 
 
+def _unique_trace_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key in discovery trace")
+    return result
+
+
+def parse_trace_event(line: str) -> dict[str, Any]:
+    event = json.loads(line, object_pairs_hook=_unique_trace_object)
+    if not isinstance(event, dict):
+        raise ValueError("non-object event")
+    return event
+
+
 def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) -> dict[str, Any]:
     """Preserve raw stream-json and extract observed tool calls without grading."""
     if not model.strip() or model.strip() in {"haiku", "sonnet", "opus"} or not cli_version.strip():
         raise ValueError("An explicit model ID and CLI version are required")
     raw_bytes = trace.read_bytes()
     raw = raw_bytes.decode("utf-8")
-    events = [json.loads(line) for line in raw.split("\n") if line.strip()]
+    events = [parse_trace_event(line) for line in raw.split("\n") if line.strip()]
     observed_models, calls = extract_calls(events)
     return {
         **manifest,
@@ -285,7 +303,10 @@ def compare(skill: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
         and ("trace" not in record or terminal_status(record["trace"]) == "completed")
         for record in (skill, baseline)
     )
-    comparable = bool(skill_models and baseline_models and skill_inputs and statuses_ok)
+    hashes_present = bool(skill_inputs) and all(
+        isinstance(digest, str) and digest.strip() for digest in skill_inputs.values()
+    )
+    comparable = bool(skill_models and baseline_models and hashes_present and statuses_ok)
     return {
         "comparison_status": "comparable" if comparable else "incomplete",
         "read_paths_semantics": "requested reads; verify successful tool_result evidence separately",
@@ -323,9 +344,10 @@ def main() -> None:
             result = record(read_json(args.manifest), args.trace, args.model, args.cli_version)
         else:
             result = compare(read_json(args.skill), read_json(args.baseline))
-    except (ValueError, OSError, KeyError) as exc:
+        output = json.dumps(result, indent=2)
+    except (ValueError, OSError, KeyError, RecursionError) as exc:
         parser.exit(2, f"Discovery evaluation failed: {exc}\n")
-    print(json.dumps(result, indent=2))
+    print(output)
 
 
 if __name__ == "__main__":
