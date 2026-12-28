@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- UTFGrid discovery reports malformed IDNA hostnames through the sanitized template error.
 - Opt-in parcel validation rejects UUIDs containing signs, underscores, numeric prefixes or non-ASCII digits.
 - CLI JSON arguments and standalone `fields.py validate-query` inputs reject repeated object keys so later values cannot silently replace earlier filters.
 - Fixture validation no longer accepts JSON true as schema version 1.
