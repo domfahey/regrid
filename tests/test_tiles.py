@@ -87,3 +87,18 @@ def test_retina_vector_is_rejected():
         with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
             client.tile(10, 0, 0, format="mvt", retina=True)
         assert client.request_count == 0
+
+
+def test_tile_path_uses_validated_values():
+    from enum import Enum
+
+    class Format(str, Enum):
+        RASTER = "png"
+
+    class Zoom(int, Enum):
+        COUNTY = 10
+
+    seen = []
+    with RegridClient("mock", transport=response_transport([{}], seen=seen)) as client:
+        client.tile(Zoom.COUNTY, 1, 2, format=Format.RASTER, retina=True)
+    assert seen[0].url.path == "/api/v1/parcels/10/1/2@2x.png"

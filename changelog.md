@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Tile paths use validated coordinates and extensions when callers supply enum members.
+
 - Scalar parcel filters send string and numeric enum values consistently with array filters.
 
 - The plugin builder and verifier reject NaN and Infinity literals in JSON manifests.
