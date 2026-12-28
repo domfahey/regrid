@@ -228,6 +228,12 @@ def _check_criteria(criteria: object, message: str = "Invalid rubric criteria li
     )
 
 
+def _check_prompt(case: dict[str, Any]) -> None:
+    for key in ("user_request", "context"):
+        value = case.get(key)
+        _check(isinstance(value, str) and bool(value.strip()), "Missing user_request or context")
+
+
 def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     if suite == "all":
         cases = load_cases("research") + load_cases("composition") + load_cases("feature")
@@ -246,7 +252,7 @@ def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     _check(len(ids) == len(set(ids)), "Duplicate case IDs")
     _check(set(ids) == set(rubric["criteria"]), "Case IDs must match rubric criteria")
     for case in cases:
-        _check(bool(case["user_request"] and case["context"]), "Missing user_request or context")
+        _check_prompt(case)
         _check_criteria(rubric["criteria"][case["id"]])
         names = {tool["name"] for tool in case["available_tools"]}
         _check(bool(names or case.get("supplied_evidence")), "Missing tools or supplied_evidence")
@@ -288,7 +294,7 @@ def load_composability_cases() -> list[dict[str, Any]]:
     _check(len(ids) == len(set(ids)), "Duplicate case IDs")
     _check(set(ids) == set(rubric["criteria"]), "Case IDs must match rubric criteria")
     for case in cases:
-        _check(bool(case["user_request"] and case["context"]), "Missing user_request or context")
+        _check_prompt(case)
         _check_criteria(rubric["criteria"][case["id"]])
         names = {tool["name"] for tool in case["available_tools"]}
         _check(bool(names or case.get("supplied_evidence")), "Missing tools or supplied_evidence")
