@@ -239,8 +239,11 @@ def _unique_trace_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def parse_trace_event(line: str) -> Any:
-    return json.loads(line, object_pairs_hook=_unique_trace_object)
+def parse_trace_event(line: str) -> dict[str, Any]:
+    event = json.loads(line, object_pairs_hook=_unique_trace_object)
+    if not isinstance(event, dict):
+        raise ValueError("non-object event")
+    return event
 
 
 def record(manifest: dict[str, Any], trace: Path, model: str, cli_version: str) -> dict[str, Any]:

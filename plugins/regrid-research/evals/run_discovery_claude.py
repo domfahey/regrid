@@ -108,8 +108,6 @@ def parse_trace(raw: str) -> tuple[list[dict[str, Any]], int]:
             continue
         try:
             event = discovery.parse_trace_event(line)
-            if not isinstance(event, dict):
-                raise ValueError("non-object event")
             events.append(event)
         except (ValueError, RecursionError):
             invalid += 1

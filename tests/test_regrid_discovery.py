@@ -770,3 +770,11 @@ def test_record_rejects_duplicate_trace_keys(tmp_path):
     trace.write_text('{"type":"result","subtype":"error","subtype":"success"}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="Duplicate"):
         discovery.record({}, trace, "fixture-model", "2.test")
+
+
+@pytest.mark.parametrize("line", ["[]", "null", "123"])
+def test_manual_record_rejects_non_object_event(tmp_path, line):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(line + '\n{"type":"result","subtype":"success"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="non-object event"):
+        discovery.record({}, trace, "fixture-model", "2.test")
