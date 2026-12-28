@@ -805,3 +805,13 @@ def test_discovery_critical_failures_require_text(tmp_path, monkeypatch, bad):
     (tmp_path / "discovery-rubric.json").write_text(json.dumps(rubric), encoding="utf-8")
     with pytest.raises(AssertionError, match="Discovery rubric critical_failures"):
         run.load_discovery_rubric()
+
+
+@pytest.mark.parametrize("key", ["id", "prompt"])
+@pytest.mark.parametrize("bad", ["\u2003", 42, ["text"]])
+def test_trigger_text_required(tmp_path, monkeypatch, key, bad):
+    triggers = _load("trigger-cases.json")
+    triggers["cases"][0][key] = bad
+    _write(tmp_path, monkeypatch, triggers=triggers)
+    with pytest.raises(AssertionError, match=f"Invalid or duplicate {key}"):
+        run.load_trigger_cases()

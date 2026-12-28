@@ -339,8 +339,12 @@ def load_trigger_cases() -> list[dict[str, Any]]:
     _check(data["synthetic"] is True, "Fixture must be synthetic")
     cases = _as_dict_list(data["cases"], "Trigger cases must be a list of objects")
     for key in ("id", "prompt"):
-        values = [case[key] for case in cases]
-        _check(all(values) and len(values) == len(set(values)), f"Invalid or duplicate {key}")
+        values = [case.get(key) for case in cases]
+        _check(
+            all(isinstance(value, str) and value.strip() for value in values)
+            and len(values) == len(set(values)),
+            f"Invalid or duplicate {key}",
+        )
     _check(
         all(case["expected_skill"] in TRIGGER_LABELS for case in cases),
         "Unknown expected_skill label",
