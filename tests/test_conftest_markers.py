@@ -183,3 +183,18 @@ def test_pytest_collection_modifyitems_browser_gating(
         assert browser_item.markers[0].name == "skip"
     else:
         assert browser_item.markers == []
+
+
+def test_browser_marker_batches_independent_terms(monkeypatch):
+    visits = 0
+    substitute = conftest._substitute
+
+    def counted(*args):
+        nonlocal visits
+        visits += 1
+        return substitute(*args)
+
+    monkeypatch.setattr(conftest, "_substitute", counted)
+    terms = [f"v{i}" if i % 2 else f"not v{i}" for i in range(128)]
+    assert conftest._browser_selected_by_marker("browser and " + " and ".join(terms))
+    assert visits < 8 * len(terms)
