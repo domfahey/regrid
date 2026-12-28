@@ -79,6 +79,10 @@ def test_absent_null_and_empty_fields_are_distinct(fields):
         ("ll_updated_at", "2026-07-09T12:00:00"),
         ("ll_updated_at", "not-a-timestamp"),
         ("ll_uuid", "not-a-uuid"),
+        ("ll_uuid", "１" * 32),
+        ("ll_uuid", "+" + "1" * 31),
+        ("ll_uuid", "1_" + "1" * 30),
+        ("ll_uuid", "0x" + "1" * 30),
     ],
 )
 def test_opt_in_rejects_bad_known_fields_without_changing_raw(field, value):
