@@ -643,3 +643,21 @@ def test_parse_trace_preserves_unicode_line_separators():
     event = {"type": "assistant", "message": {"model": "test", "text": "a\u2028b\u2029c\u0085d"}}
     raw = json.dumps(event, ensure_ascii=False) + "\r\n" + '{"type":"result"}\n'
     assert runner.parse_trace(raw) == ([event, {"type": "result"}], 0)
+
+
+def test_suite_deadline_includes_version_probe(tmp_path, monkeypatch):
+    now = [0.0]
+    timeouts = []
+
+    def fake_run(command, **kwargs):
+        if command[-1] == "--version":
+            now[0] += 8
+            return SimpleNamespace(stdout="2.test", returncode=0)
+        timeouts.append(kwargs["timeout"])
+        now[0] += kwargs["timeout"]
+        return SimpleNamespace(stdout=success_trace(), stderr="", returncode=0)
+
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner.run_suite(tmp_path / "results", timeout=600)
+    assert timeouts == [600, 292]

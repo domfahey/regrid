@@ -237,6 +237,7 @@ def run_suite(
     models: tuple[str, ...] | None = None,
     case_ids: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
+    deadline = time.monotonic() + 900  # Include the CLI version probe.
     if not math.isfinite(timeout) or not 1 <= timeout <= 600:
         raise ValueError("timeout must be between 1 and 600 seconds")
     if not math.isfinite(budget) or not 0 < budget <= 5:
@@ -271,7 +272,6 @@ def run_suite(
     except (OSError, subprocess.TimeoutExpired):
         version = "unavailable"
     reports, blocked = [], not version or version == "unavailable"
-    deadline = time.monotonic() + 900  # Bound the complete suite to 15 minutes.
     for model in selected_models:
         for case in cases:
             for variant in ("skill", "baseline"):
