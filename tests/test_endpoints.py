@@ -244,11 +244,11 @@ def test_specific_invalid_requests_name_the_problem_before_transport(
     assert not requests
 
 
-def test_invalid_uuid_does_not_retain_input_context(recording_client):
+@pytest.mark.parametrize("invalid", ["z" * 32, "１" * 32, "+" + "1" * 31, "0x" + "1" * 30])
+def test_invalid_uuid_does_not_retain_input_context(recording_client, invalid):
     client, requests = recording_client
-    # 32 non-hex characters reach UUID's integer parser, which echoes the rejected value.
     with pytest.raises(ValueError, match="^ll_uuid must be a valid UUID$") as excinfo:
-        client.parcel("z" * 32)
+        client.parcel(invalid)
     assert excinfo.value.__context__ is None and excinfo.value.__cause__ is None
     assert not requests
 

@@ -8,9 +8,10 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from typing import Annotated, Any
-from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict
+
+from ._uuid import parcel_uuid
 
 
 def _date_string(value: str) -> str:
@@ -40,11 +41,7 @@ def _timestamp_string(value: str) -> str:
 
 
 def _uuid_string(value: str) -> str:
-    # UUID delegates to int(..., 16), which also accepts signs and Unicode digits.
-    digits = value.removeprefix("urn:uuid:").strip("{}").replace("-", "")
-    if not re.fullmatch(r"[0-9a-fA-F]{32}", digits):
-        raise ValueError("Expected 32 hexadecimal UUID digits")
-    UUID(value)
+    parcel_uuid(value)
     return value
 
 

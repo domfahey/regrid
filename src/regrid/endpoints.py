@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from typing import Any
-from uuid import UUID
 
+from ._uuid import parcel_uuid
 from .config import validate_limit
 from .requests import (
     CountryInput,
@@ -452,7 +452,7 @@ class EndpointsMixin:
         prefix = _country(country)
         params = _options(options, _parcel_options_for_prefix(prefix))
         try:
-            parcel_id = str(UUID(_text(ll_uuid)))
+            parcel_id = str(parcel_uuid(_text(ll_uuid)))
         except (ValueError, AttributeError):
             pass  # Leave the parser exception and its rejected input behind.
         else:

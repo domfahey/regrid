@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Parcel lookup rejects malformed numeric UUID spellings before they can be converted to another ID and sent.
 - UTFGrid discovery reports malformed IDNA hostnames through the sanitized template error.
 - Opt-in parcel validation rejects UUIDs containing signs, underscores, numeric prefixes or non-ASCII digits.
 - CLI JSON arguments and standalone `fields.py validate-query` inputs reject repeated object keys so later values cannot silently replace earlier filters.
