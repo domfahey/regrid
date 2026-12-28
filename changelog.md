@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Direct schema maps containing a field named `schema_` no longer acquire a null `schema` during serialization.
 - County date lookup now skips records rejected by the verse feature type check.
 - Parcel area checks now accept differences of exactly 5% in either direction.
 - **UTFGrid credential path boundary (`src/regrid/grids.py`)**: when `tiles_base_url` has a non-root path, `grid()` now rejects TileJSON templates that resolve outside that path (sibling paths, dot segments, encoded `/`) or contain nested percent-encoding such as `%252e` before sending the account token.

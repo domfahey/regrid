@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ModelWrapValidatorHandler,
     PrivateAttr,
     SecretStr,
     ValidationError,
@@ -441,6 +442,17 @@ class SchemaResponse(RegridModel):
         return {
             key: _copy_schema_field(field, extra[key]) for key, field in self._direct_fields.items()
         }
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _preserve_schema_presence(
+        cls, value: Any, handler: ModelWrapValidatorHandler[SchemaResponse]
+    ) -> SchemaResponse:
+        model = handler(value)
+        # An extra named schema_ also marks the aliased field as set in Pydantic.
+        if isinstance(value, dict) and "schema_" in value and "schema" not in value:
+            model.model_fields_set.discard("schema_")
+        return model
 
     @model_validator(mode="after")
     def validate_direct_fields(self) -> SchemaResponse:
