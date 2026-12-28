@@ -297,3 +297,27 @@ def test_send_sanitizes_local_protocol_error_without_leaking_token(monkeypatch):
     assert TOKEN not in rendered
     assert excinfo.value.__context__ is None
     assert excinfo.value.__cause__ is None
+
+
+def test_mixed_failures_and_public_requests_on_reused_client():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if len(seen) == 1:
+            raise httpx.ReadTimeout("interrupted", request=request)
+        if len(seen) == 2:
+            return httpx.Response(200, content=b'{"partial":')
+        return httpx.Response(200, json={"ok": True})
+
+    with client_for(handler) as client:
+        with pytest.raises(RegridError, match="transport"):
+            client.address("First")
+        with pytest.raises(ValueError):
+            client.point(91, 0)
+        with pytest.raises(RegridDecodeError):
+            client.schema()
+        assert client.usage() == {"ok": True}
+        assert client.schema() == {"ok": True}
+        assert client.request_count == len(seen) == 4
+    assert [r.headers.get("x-regrid-token") for r in seen] == [TOKEN, None, TOKEN, None]
