@@ -466,3 +466,13 @@ def test_main_handles_configparser_error_cleanly(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(checker.configparser.ConfigParser, "read", broken_read)
     assert checker.main([]) == 1
     assert capsys.readouterr().err.startswith("module-coverage:")
+
+
+@pytest.mark.parametrize("percent", [-0.01, 100.01, 10**400])
+def test_rejects_impossible_module_percentages(percent):
+    report = {
+        "meta": {"branch_coverage": True},
+        "files": {"bad.py": {"summary": {"percent_covered": percent}}},
+    }
+    with pytest.raises(ValueError, match="Invalid coverage summary"):
+        checker.evaluate_report(report, 95.0)

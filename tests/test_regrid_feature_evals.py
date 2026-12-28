@@ -771,3 +771,12 @@ def test_packet_allows_symlinked_parent_directory(tmp_path):
     result = run.packet([], include_skill=True, skill_dir=link_parent / "property-research")
     assert result["skill"] == "# Skill\n"
     assert result["references"] == {"answers.md": "# Answers\n"}
+
+
+@pytest.mark.parametrize("criteria", ["grade", ["\u2003"], [None], [True]])
+def test_packet_rejects_invalid_criteria(tmp_path, monkeypatch, criteria):
+    rubric = _load("feature-rubric.json")
+    rubric["criteria"]["map_single_address"] = criteria
+    _write(tmp_path, monkeypatch, rubric=rubric)
+    with pytest.raises(AssertionError, match="Invalid rubric criteria list"):
+        run.load_cases("feature")

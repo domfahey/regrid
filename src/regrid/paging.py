@@ -224,7 +224,7 @@ def _cursor(feature: Any) -> int | None:
         return value
     if isinstance(value, str) and value.isascii() and value.isdigit():
         try:
-            return int(value)
+            return int(value.lstrip("0") or "0")
         except ValueError:
             return None
     return None
@@ -282,9 +282,12 @@ def _drop_trimmed_siblings(merged: dict[str, Any], kept: list[Any], trimmed: lis
     if not dropped:
         return
     for key, value in merged.items():
-        if key != "parcels" and _is_collection(value):
-            value["features"] = [
-                f for f in value["features"] if not _only_dropped(uuids([f]), dropped, kept_uuids)
+        if key == "parcels":
+            continue
+        siblings = value["features"] if _is_collection(value) else value
+        if isinstance(siblings, list):
+            siblings[:] = [
+                f for f in siblings if not _only_dropped(uuids([f]), dropped, kept_uuids)
             ]
 
 

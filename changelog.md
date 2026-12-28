@@ -16,6 +16,33 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Evaluation packets now reject malformed grading criteria just like composability fixtures.
+- Manual discovery recording rejects model aliases even when padded with whitespace.
+- The 15-minute discovery suite budget now includes the CLI version probe.
+- The discovery runner skips trials if the version probe returns only whitespace.
+- Discovery trace readers preserve Unicode line separators inside JSON strings.
+- Plugin rebuilds publish each ZIP atomically so interrupted or overlapping writes cannot corrupt it.
+- Plugin builds and verification reject Unicode digits and leading zeros in release versions.
+- The coverage gate rejects impossible percentages before converting them to floats.
+- Smoke checks retain same-cycle usage deltas when unrelated response metadata changes.
+
+- The full smoke check fails immediately if the first page does not advance strictly beyond offset zero.
+
+- Workflow updates check each distinct prior observation once when rejecting conflicting evidence.
+
+- Workflow creation rejects malformed input ID containers before a string can be split into individual row IDs.
+
+- Workflow checkpoints accept resubmitted tuple evidence after JSON reload while still distinguishing booleans from numbers.
+
+- Overlapping schema and smoke checks keep request logging disabled until all checks finish and restore the original logging level.
+
+- Query validation rejects nested object keys that would serialize to the same name and silently lose an operand.
+- The pager now removes list entries linked only to trimmed parcels, just as it does for FeatureCollections.
+- On filesystems without hard links, failed exclusive writes check file identity before removing partial output.
+- Paging and offline merge recognize numeric parcel IDs even when leading zeros exceed Python's integer digit limit.
+- Direct schema maps containing a field named `schema_` no longer acquire a null `schema` during serialization.
+- County date lookup now skips records rejected by the verse feature type check.
+- Parcel area checks now accept differences of exactly 5% in either direction.
 - **UTFGrid credential path boundary (`src/regrid/grids.py`)**: when `tiles_base_url` has a non-root path, `grid()` now rejects TileJSON templates that resolve outside that path (sibling paths, dot segments, encoded `/`) or contain nested percent-encoding such as `%252e` before sending the account token.
 - **Root-level `ll_uuid` in offline maps (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: `feature_uuid()` and CSV/GeoJSON export now fall back to a feature-root `ll_uuid` after `properties` and `properties.fields`, matching `paging.py`, so such subjects export their identifier and are excluded from neighbours.
 - **Paging preflight matches the bounded pager (`src/regrid/endpoints.py`)**: `validate_query(..., paging=True)`, `validate_query_offline(..., paging=True)`, and `regrid validate-query --paging` now raise `QueryPagingError` for `offset_id`, `return_count=True`, or `return_parcels=False` (which `paged_search()` rejects), and an explicit `offset_id` alongside an `order` filter is reported as a paging conflict rather than a plain `ValueError`.

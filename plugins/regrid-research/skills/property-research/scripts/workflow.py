@@ -407,9 +407,8 @@ def _json_equal(left: Any, right: Any) -> bool:
             for key in a:
                 stack.append((a[key], b[key]))
             continue
-        if (isinstance(a, list) and isinstance(b, list)) or (
-            isinstance(a, tuple) and isinstance(b, tuple)
-        ):
+        # JSON checkpoints deserialize both tuples and lists as arrays.
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
             if len(a) != len(b):
                 return False
             stack.extend(zip(a, b, strict=True))
@@ -727,6 +726,7 @@ def new_workflow(
 ) -> Document:
     """Keep caller IDs, or assign positional IDs once and retain them on every handoff."""
     if input_ids is not None:
+        _require(isinstance(input_ids, list), "Input IDs must be a list of strings")
         _require(len(input_ids) == len(requests), "Input ID count does not match requests")
     results: list[Document] = []
     document: Document = {
@@ -1006,13 +1006,19 @@ def set_result(document: Document, row: Document) -> Document:
                 obs_key = _observation_key(candidate)
                 if obs_key is not None:
                     by_obs.setdefault(obs_key, []).append(candidate)
+            # validate(document) guarantees identical snapshots for repeated keys.
+            checked: set[tuple[str, str, str | None, str | None]] = set()
             for old in current["candidates"]:
                 old_key = _observation_key(old)
+                if old_key is not None and old_key in checked:
+                    continue
                 _require(
                     old_key is not None
                     and any(_json_equal(old, new) for new in by_obs.get(old_key, ())),
                     "Cannot discard existing candidate evidence",
                 )
+                assert old_key is not None
+                checked.add(old_key)
             observations: dict[tuple[str, str, str | None, str | None], Document] = {}
             if candidates:
                 for other_index, other in enumerate(document["results"]):

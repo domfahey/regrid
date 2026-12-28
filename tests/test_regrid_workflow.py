@@ -1535,3 +1535,46 @@ def test_batch_loop_100_completes_cleanly_and_accurately(tmp_path):
         check=True,
     )
     assert proc.stdout.strip() == "Valid handoff/checkpoint"
+
+
+def test_checkpoint_arrays_can_be_resubmitted_as_original_evidence(tmp_path):
+    doc = state()
+    row = success(doc["results"][0])
+    row["candidates"][0]["facts"]["aliases"] = ("Å", (True, 3))
+    doc = workflow.set_result(doc, row)
+    path = tmp_path / "resume.json"
+    workflow.save_checkpoint(doc, path, requested=True)
+    resumed = workflow.load_checkpoint(path)
+    workflow.validate(workflow.set_result(resumed, row))
+    row["candidates"][0]["facts"]["aliases"] = ("Å", (1, 3))
+    with pytest.raises(workflow.ValidationError, match="discard"):
+        workflow.set_result(resumed, row)
+
+
+@pytest.mark.parametrize("ids", ["AB", {0: "A", 1: "B"}, 42])
+def test_new_workflow_rejects_non_list_input_ids(ids):
+    with pytest.raises(workflow.ValidationError, match="Input IDs"):
+        workflow.new_workflow("batch", [request(), request()], 2, 2, input_ids=ids)
+
+
+def test_conflicting_repeated_evidence_checked_in_linear_work(monkeypatch):
+    doc = state()
+    row = success(doc["results"][0])
+    count = 64
+    row["candidates"] *= count
+    doc = workflow.set_result(doc, row)
+    conflict = deepcopy(row["candidates"][0])
+    conflict["facts"]["recorded_owner"] = "Different"
+    row["candidates"] = [conflict] * count + row["candidates"][:1]
+    comparisons = 0
+    equal = workflow._json_equal
+
+    def counted(left, right):
+        nonlocal comparisons
+        comparisons += 1
+        return equal(left, right)
+
+    monkeypatch.setattr(workflow, "_json_equal", counted)
+    with pytest.raises(workflow.ValidationError, match="Conflicting snapshots"):
+        workflow.set_result(doc, row)
+    assert comparisons <= 4 * count

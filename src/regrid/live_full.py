@@ -8,13 +8,14 @@ names, paths below county level, response bodies or exception details.
 from __future__ import annotations
 
 import datetime
-import logging
 import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
+from ._diagnostics import suppress_logging
 from .client import RegridClient, RegridHTTPError
 from .live import DEFAULT_ADDRESS, report_final_usage
 from .models import (
@@ -425,6 +426,8 @@ class Runner:
             if not first or None in ids:
                 raise CheckFailed("page 1 has no usable cursor")
             usable = [i for i in ids if i is not None]
+            if any(a >= b for a, b in pairwise([0, *usable])):
+                raise CheckFailed("pages not in ascending id order from offset_id=0")
             last = usable[-1]
             second = _features(
                 self.client.point(subject.lat, subject.lon, offset_id=last, **options)
@@ -435,11 +438,7 @@ class Runner:
             later = [i for i in second_ids if i is not None]
             if set(usable) & set(later):
                 raise CheckFailed("cursor record repeated; pager assumptions broke")
-            ordered = (
-                usable == sorted(set(usable))
-                and later == sorted(set(later))
-                and all(i > max(usable) for i in later)
-            )
+            ordered = all(a < b for a, b in pairwise([last, *later]))
             if not ordered:
                 raise CheckFailed("pages not in ascending id order from offset_id=0")
             return Outcome(
@@ -627,17 +626,12 @@ def main() -> int:
     if not token or token == "replace_with_your_regrid_api_token":
         print("NOT RUN: set REGRID_TOKEN in your environment")
         return 2
-    # HTTPX logging can reveal query-string credentials. Suppress it for this process.
-    previous_level = logging.root.manager.disable
-    logging.disable(logging.CRITICAL)
     try:
-        with RegridClient(token, max_limit=2, default_limit=1) as client:
+        with suppress_logging(), RegridClient(token, max_limit=2, default_limit=1) as client:
             return run(client, address, enterprise=enterprise)
     except Exception:
         print("FAIL live full check initialization")
         return 1
-    finally:
-        logging.disable(previous_level)
 
 
 if __name__ == "__main__":

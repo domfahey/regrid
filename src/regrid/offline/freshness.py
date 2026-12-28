@@ -109,7 +109,9 @@ def county_dates(verse: dict[str, Any], path: str) -> dict[str, Any]:
     """Return the county's published dates, matching ``properties.path`` exactly."""
     county = county_path(path)
     for feature in _features(verse):
-        properties = feature.get("properties") if isinstance(feature, dict) else None
+        if not isinstance(feature, dict) or feature.get("type", "Feature") != "Feature":
+            continue
+        properties = feature.get("properties")
         if isinstance(properties, dict) and properties.get("path") == county:
             return {
                 "path": county,

@@ -233,3 +233,12 @@ def test_module_entrypoint(monkeypatch, capsys):
         runpy.run_module("regrid.live", run_name="__main__")
     assert exc.value.code == 2
     assert lines(capsys) == ["NOT RUN: set REGRID_TOKEN in your environment"]
+
+
+def test_cycle_metadata_changes_do_not_hide_same_cycle_delta(capsys):
+    final = usage(26)
+    final["usage"]["cycle_dates"]["label"] = "current"
+    transport = response_transport([SCHEMA, usage(23), lookup(FEATURE), final])
+    with RegridClient(TOKEN, transport=transport) as client:
+        assert live.run(client, ADDRESS) == 0
+    assert DELTA in lines(capsys)

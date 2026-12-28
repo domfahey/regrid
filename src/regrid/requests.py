@@ -155,14 +155,9 @@ class QueryRequest(StrictRequest):
     @field_validator("fields")
     @classmethod
     def valid_filters(cls, value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        for operators in value.values():
-            if not operators:
-                raise ValueError("Each field requires an operator")
-        try:
-            json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
-        except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError):
-            raise ValueError("Filters require finite JSON values") from None
-        return value
+        from .offline.fields import validate_filter_structure
+
+        return validate_filter_structure(value)
 
 
 def _iso_date(value: str) -> str:

@@ -360,3 +360,12 @@ def test_generic_feature_collection_rejects_invalid_known_fields(field, value):
     with pytest.raises(ValidationError) as caught:
         FeatureCollection.model_validate({"features": [{"id": "001"}, {field: value}]})
     assert caught.value.errors()[0]["loc"][:3] == ("features", 1, field)
+
+
+@pytest.mark.parametrize("envelope", [{}, {"schema": None}, {"schema": {"name": {"type": "text"}}}])
+def test_schema_alias_collision_round_trip(envelope):
+    payload = {**envelope, "schema_": {"type": "text", "examples": ["東京", None]}}
+    for _ in range(2):
+        model = SchemaResponse.model_validate(payload)
+        assert model.to_dict() == payload
+        payload = model.to_dict()

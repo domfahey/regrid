@@ -214,6 +214,15 @@ def _as_dict_list(value: object, message: str) -> list[dict[str, Any]]:
     return items
 
 
+def _check_criteria(criteria: object) -> None:
+    _check(
+        isinstance(criteria, list)
+        and bool(criteria)
+        and all(isinstance(item, str) and bool(item.strip()) for item in criteria),
+        "Invalid rubric criteria list",
+    )
+
+
 def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     if suite == "all":
         cases = load_cases("research") + load_cases("composition") + load_cases("feature")
@@ -232,7 +241,7 @@ def load_cases(suite: str = "research") -> list[dict[str, Any]]:
     _check(set(ids) == set(rubric["criteria"]), "Case IDs must match rubric criteria")
     for case in cases:
         _check(bool(case["user_request"] and case["context"]), "Missing user_request or context")
-        _check(bool(rubric["criteria"][case["id"]]), "Empty rubric criteria")
+        _check_criteria(rubric["criteria"][case["id"]])
         names = {tool["name"] for tool in case["available_tools"]}
         _check(bool(names or case.get("supplied_evidence")), "Missing tools or supplied_evidence")
         if suite == "composition":
@@ -273,13 +282,7 @@ def load_composability_cases() -> list[dict[str, Any]]:
     _check(set(ids) == set(rubric["criteria"]), "Case IDs must match rubric criteria")
     for case in cases:
         _check(bool(case["user_request"] and case["context"]), "Missing user_request or context")
-        criteria = rubric["criteria"][case["id"]]
-        _check(
-            isinstance(criteria, list)
-            and bool(criteria)
-            and all(isinstance(item, str) and bool(item.strip()) for item in criteria),
-            "Invalid rubric criteria list",
-        )
+        _check_criteria(rubric["criteria"][case["id"]])
         names = {tool["name"] for tool in case["available_tools"]}
         _check(bool(names or case.get("supplied_evidence")), "Missing tools or supplied_evidence")
         for event in case["tool_history"]:

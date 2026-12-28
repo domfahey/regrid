@@ -377,7 +377,7 @@ def area_check(
             "recorded_sqft": recorded,
             "ratio": None,
         }
-    status = "ok" if abs(ratio - 1) <= tolerance else "mismatch"
+    status = "ok" if abs(computed - recorded) / recorded <= tolerance else "mismatch"
     return {"status": status, "computed_sqft": computed, "recorded_sqft": recorded, "ratio": ratio}
 
 
@@ -837,12 +837,16 @@ def _write_atomic_bytes(path: Path, data: bytes, *, replace: bool) -> None:
                 handle = open(path, "xb")
             except FileExistsError:
                 raise MapError(EXISTS) from None
+            opened = None
             try:
                 with handle:
+                    opened = os.fstat(handle.fileno())
                     handle.write(data)
             except BaseException:
                 try:
-                    path.unlink(missing_ok=True)
+                    # A different writer may have replaced our partial file.
+                    if opened is not None and os.path.samestat(opened, path.lstat()):
+                        path.unlink(missing_ok=True)
                 except OSError:
                     pass
                 raise
@@ -1149,7 +1153,7 @@ def _parcel_identity(feature: dict[str, Any]) -> tuple[object, ...] | None:
         return ("num", value)
     if isinstance(value, str) and value.isascii() and value.isdigit():
         try:
-            return ("num", int(value))
+            return ("num", int(value.lstrip("0") or "0"))
         except ValueError:
             pass
     try:

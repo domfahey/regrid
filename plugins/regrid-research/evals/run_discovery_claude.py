@@ -103,7 +103,7 @@ def text_output(value: str | bytes | None) -> str:
 
 def parse_trace(raw: str) -> tuple[list[dict[str, Any]], int]:
     events, invalid = [], 0
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
         if not line.strip():
             continue
         try:
@@ -237,6 +237,7 @@ def run_suite(
     models: tuple[str, ...] | None = None,
     case_ids: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
+    deadline = time.monotonic() + 900  # Include the CLI version probe.
     if not math.isfinite(timeout) or not 1 <= timeout <= 600:
         raise ValueError("timeout must be between 1 and 600 seconds")
     if not math.isfinite(budget) or not 0 < budget <= 5:
@@ -270,8 +271,7 @@ def run_suite(
         version = version_result.stdout.strip() if version_result.returncode == 0 else "unavailable"
     except (OSError, subprocess.TimeoutExpired):
         version = "unavailable"
-    reports, blocked = [], version == "unavailable"
-    deadline = time.monotonic() + 900  # Bound the complete suite to 15 minutes.
+    reports, blocked = [], not version or version == "unavailable"
     for model in selected_models:
         for case in cases:
             for variant in ("skill", "baseline"):

@@ -801,7 +801,7 @@ def test_missing_commands_directory_is_handled_cleanly(source, tmp_path):
         assert not any(name.startswith("commands/") for name in contents), path
 
 
-@pytest.mark.parametrize("bad_version", ["1.0", "1.0.0-alpha"])
+@pytest.mark.parametrize("bad_version", ["1.0", "1.0.0-alpha", "1.０.2", "01.0.2"])
 def test_non_semver_plugin_version_is_rejected(source, tmp_path, bad_version):
     manifest_path = source / ".claude-plugin" / "plugin.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -831,3 +831,34 @@ def test_main_cli_builds_archives_to_output(source, tmp_path, monkeypatch, capsy
     for path in printed:
         assert path.parent == out and path.is_file()
         assert archive_contents(path)
+
+
+def test_failed_archive_rebuild_preserves_previous_zip(tmp_path, monkeypatch):
+    output = tmp_path / "release.zip"
+    builder.write_archive(output, {"original": b"good"})
+
+    def fail_write(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ZipFile, "writestr", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        builder.write_archive(output, {"replacement": b"new"})
+    assert archive_contents(output) == {"original": b"good"}
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_overlapping_archive_builds_publish_only_complete_files(tmp_path, monkeypatch):
+    output = tmp_path / "release.zip"
+    first = {"a": b"short"}
+    second = {"b": bytes(range(256)) * 10}
+    write = ZipFile.writestr
+
+    def interleave(archive, info, data):
+        if info.filename == "a":
+            builder.write_archive(output, second)
+            assert archive_contents(output) == second
+        write(archive, info, data)
+
+    monkeypatch.setattr(ZipFile, "writestr", interleave)
+    builder.write_archive(output, first)
+    assert archive_contents(output) == first

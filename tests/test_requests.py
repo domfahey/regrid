@@ -341,3 +341,34 @@ def test_usage_dates_require_valid_ascii_iso_calendar_dates(client, field_name, 
         with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
             sdk.usage(detailed=True, **{field_name: value})
         assert calls == []
+
+
+@pytest.mark.parametrize(
+    "key, spelling", [(1, "1"), (None, "null"), (False, "false"), (1.5, "1.5")]
+)
+def test_query_rejects_nested_keys_that_collide_on_wire(client, key, spelling):
+    from regrid.offline.fields import validate_filter_structure
+
+    sdk, calls = client
+    filters = {"custom": {"in": [{"meta": {key: "private", spelling: "other"}}]}}
+    for validate in (validate_filter_structure, sdk.validate_query, sdk.query):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as error:
+            validate(filters)
+        assert error.value.__context__ is None
+    assert not calls and sdk.request_count == 0
+
+
+def test_usage_month_end_boundaries_across_leap_centuries(client):
+    from calendar import monthrange
+
+    sdk, calls = client
+    for year in (1, 1900, 2000, 2100, 9999):
+        for month in range(1, 13):
+            last = monthrange(year, month)[1]
+            prefix = f"{year:04}-{month:02}-"
+            day = f"{prefix}{last}"
+            sdk.usage(begin_date=day, end_date=day)
+            assert calls[-1].url.params["begin_date"] == calls[-1].url.params["end_date"] == day
+            with pytest.raises(ValueError, match="Invalid Regrid request parameters"):
+                sdk.usage(end_date=f"{prefix}{last + 1}")
+    assert len(calls) == sdk.request_count == 60
