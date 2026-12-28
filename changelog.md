@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Matching empty or non-text input hashes now leave discovery comparisons incomplete.
 - Freshness limits cache reads to the original file size and discards changed snapshots.
 - Discovery comparisons reject malformed model lists and synthetic placeholders.
 - Failed checkpoint writes check file identity before removing a partial file on systems without hard links.

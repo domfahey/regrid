@@ -285,7 +285,10 @@ def compare(skill: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
         and ("trace" not in record or terminal_status(record["trace"]) == "completed")
         for record in (skill, baseline)
     )
-    comparable = bool(skill_models and baseline_models and skill_inputs and statuses_ok)
+    hashes_present = bool(skill_inputs) and all(
+        isinstance(digest, str) and digest.strip() for digest in skill_inputs.values()
+    )
+    comparable = bool(skill_models and baseline_models and hashes_present and statuses_ok)
     return {
         "comparison_status": "comparable" if comparable else "incomplete",
         "read_paths_semantics": "requested reads; verify successful tool_result evidence separately",

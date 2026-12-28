@@ -722,3 +722,18 @@ def test_comparison_rejects_malformed_model_evidence(models):
     }
     with pytest.raises(ValueError, match="observed_models"):
         discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})
+
+
+@pytest.mark.parametrize("digest", ["", "  ", None, False])
+def test_comparison_requires_shared_input_hash_values(digest):
+    record = {
+        "case_id": "case",
+        "requested_model": "requested",
+        "cli_version": "1",
+        "observed_models": ["model"],
+        "files": {"data/evidence.json": digest},
+        "read_paths": [],
+        "tool_calls": [],
+    }
+    result = discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})
+    assert result["comparison_status"] == "incomplete"
