@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Direct calls to `load_neighbours` accept unmodified subject UUIDs just like the map renderer.
 - SDK report details reject non-string object keys before transmission to prevent duplicate JSON keys.
 - A non-object parcel in a later page now returns an error and preserves the earlier pages for recovery.
 - Paging now retains shared records and removes records linked only to trimmed parcels across UUID spelling differences.

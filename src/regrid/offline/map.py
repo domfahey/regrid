@@ -578,6 +578,7 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
 
 def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, Any]], list[str]]:
     """Drawable neighbour outlines and a warning for each skipped entry."""
+    subject_ids = {uuid_key(value) for value in subject_ids}
     document = _load_json(path, "Neighbours file is not valid JSON")
     parcels = document.get("parcels") if isinstance(document, dict) else None
     features = parcels.get("features") if isinstance(parcels, dict) else None
@@ -940,7 +941,7 @@ def render(
         for feature in chosen:
             uuid = feature_uuid(feature)
             if uuid is not None:
-                subject_ids.add(uuid_key(uuid))
+                subject_ids.add(uuid)
         try:
             neighbours, skipped = load_neighbours(neighbours_path, subject_ids)
             warnings.extend(skipped)

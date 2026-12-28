@@ -2815,3 +2815,9 @@ def test_neighbours_exclude_equivalent_uuid_spellings(tmp_path):
     summary = parcel_map.render(response, tmp_path / "m.html", neighbours_path=near)
     assert summary["neighbours"] == 0
     assert parcel_map.uuid_key("Opaque") != parcel_map.uuid_key("opaque")
+
+
+def test_load_neighbours_accepts_raw_subject_ids(tmp_path):
+    uuid = "123e4567-e89b-42d3-a456-426614174000"
+    near = write_response(tmp_path / "n.json", _root_only(uuid))
+    assert parcel_map.load_neighbours(near, {uuid}) == ([], [])
