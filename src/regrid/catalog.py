@@ -140,7 +140,7 @@ def load_addon_catalog(name: AddonSchemaName) -> AddonCatalog:
     if name not in ADDON_SCHEMAS:
         raise ValueError(f"Unknown addon schema: {name}")
     return AddonCatalog.model_validate_json(
-        files("regrid").joinpath(f"data/{name}_fields.json").read_text(encoding="utf-8")
+        files("regrid").joinpath("data/" + name + "_fields.json").read_text(encoding="utf-8")
     )
 
 

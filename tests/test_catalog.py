@@ -276,3 +276,12 @@ def test_parcel_field_defaults_units_and_aliases_when_omitted():
     )
     assert field.units is None
     assert field.aliases == ()
+
+
+def test_addon_catalog_uses_schema_value_for_resource():
+    from enum import Enum
+
+    class Schema(str, Enum):
+        ADDRESS = "address"
+
+    assert load_addon_catalog(Schema.ADDRESS) == load_addon_catalog("address")

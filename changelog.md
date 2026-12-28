@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Addon catalog lookup uses the schema string value for the packaged filename.
+
 - Public schema requests use the selected schema string even when supplied as an enum.
 
 - UTFGrid coordinate placeholders use the validated integers even for numeric enums.
