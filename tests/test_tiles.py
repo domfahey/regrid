@@ -92,7 +92,7 @@ def test_retina_vector_is_rejected():
 def test_tile_path_uses_validated_values():
     from enum import Enum
 
-    class Format(str, Enum):
+    class Format(str, Enum):  # noqa: UP042 - StrEnum would hide the wire regression.
         RASTER = "png"
 
     class Zoom(int, Enum):

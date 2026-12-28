@@ -281,7 +281,7 @@ def test_parcel_field_defaults_units_and_aliases_when_omitted():
 def test_addon_catalog_uses_schema_value_for_resource():
     from enum import Enum
 
-    class Schema(str, Enum):
+    class Schema(str, Enum):  # noqa: UP042 - StrEnum would hide the wire regression.
         ADDRESS = "address"
 
     assert load_addon_catalog(Schema.ADDRESS) == load_addon_catalog("address")

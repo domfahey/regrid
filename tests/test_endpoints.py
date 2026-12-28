@@ -779,7 +779,7 @@ def test_report_rejects_colliding_nested_detail_keys(recording_client):
 def test_scalar_filters_preserve_enum_values(recording_client):
     from enum import Enum
 
-    class Owner(str, Enum):
+    class Owner(str, Enum):  # noqa: UP042 - StrEnum would hide the wire regression.
         NAME = "Peña"
 
     class Size(int, Enum):
@@ -795,7 +795,7 @@ def test_scalar_filters_preserve_enum_values(recording_client):
 def test_schema_uses_string_enum_value(recording_client):
     from enum import Enum
 
-    class Schema(str, Enum):
+    class Schema(str, Enum):  # noqa: UP042 - StrEnum would hide the wire regression.
         PARCEL = "parcel"
 
     client, requests = recording_client
