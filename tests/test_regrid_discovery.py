@@ -707,3 +707,18 @@ def test_metadata_rejects_blank_name_before_description(tmp_path, blank):
     path.write_text(f"---\nname: {blank}\ndescription: Maps\n---\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Missing name metadata"):
         discovery.metadata(path)
+
+
+@pytest.mark.parametrize("models", ["abc", [" "], [None], ["<synthetic>"], [[]]])
+def test_comparison_rejects_malformed_model_evidence(models):
+    record = {
+        "case_id": "case",
+        "requested_model": "requested",
+        "cli_version": "1",
+        "files": {"data/evidence.json": "abc"},
+        "observed_models": models,
+        "read_paths": [],
+        "tool_calls": [],
+    }
+    with pytest.raises(ValueError, match="observed_models"):
+        discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})

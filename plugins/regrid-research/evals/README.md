@@ -166,6 +166,7 @@ means `completed`, an explicit error means `failed`, and an absent or unrecogniz
 result means `incomplete`. A supplied manifest status cannot override that evidence.
 Comparison requires the same case, requested model and CLI version. It rejects differing observed model IDs or shared input
 hashes, and marks missing model/input evidence or non-completed status incomplete.
+Provide observed model IDs as a list of nonblank, nonsynthetic strings.
 Historical summaries without a status remain supported. Any embedded trace must
 show successful completion. The comparison reports observations without assigning
 a quality score.
