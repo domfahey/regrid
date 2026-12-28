@@ -1549,3 +1549,9 @@ def test_checkpoint_arrays_can_be_resubmitted_as_original_evidence(tmp_path):
     row["candidates"][0]["facts"]["aliases"] = ("Å", (1, 3))
     with pytest.raises(workflow.ValidationError, match="discard"):
         workflow.set_result(resumed, row)
+
+
+@pytest.mark.parametrize("ids", ["AB", {0: "A", 1: "B"}, 42])
+def test_new_workflow_rejects_non_list_input_ids(ids):
+    with pytest.raises(workflow.ValidationError, match="Input IDs"):
+        workflow.new_workflow("batch", [request(), request()], 2, 2, input_ids=ids)

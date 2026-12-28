@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Workflow creation rejects malformed input ID containers before a string can be split into individual row IDs.
+
 - Workflow checkpoints accept resubmitted tuple evidence after JSON reload while still distinguishing booleans from numbers.
 
 - Overlapping schema and smoke checks keep request logging disabled until all checks finish and restore the original logging level.

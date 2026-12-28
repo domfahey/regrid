@@ -726,6 +726,7 @@ def new_workflow(
 ) -> Document:
     """Keep caller IDs, or assign positional IDs once and retain them on every handoff."""
     if input_ids is not None:
+        _require(isinstance(input_ids, list), "Input IDs must be a list of strings")
         _require(len(input_ids) == len(requests), "Input ID count does not match requests")
     results: list[Document] = []
     document: Document = {
