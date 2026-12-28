@@ -302,7 +302,7 @@ The catalogs are packaged with the library, so imports and validation never fetc
 | `schema(name='parcel', **options)` | `/schemas/{name}`; public request without a token |
 | `verse(*, country='us', **options)` | `/verse` |
 | `usage(*, country='us', detailed=False, **options)` | `/usage` or `/usage/detailed` |
-| `report(comment=None, *, path=None, ll_uuid=None, details=None)` | POST `/report`; creates an external data issue report |
+| `report(comment=None, *, path=None, ll_uuid=None, details=None)` | POST `/report`; creates an external data issue report. Mapping details require string keys at every level. |
 | `tilejson(*, format='mvt')` | Tileserver metadata; `mvt` or `png` |
 | `tile(z, x, y, *, format='mvt', retina=False)` | Tile bytes; retina applies to PNG |
 | `grid(z, x, y, *, metadata=None)` | UTFGrid JSON from the raster TileJSON-advertised endpoint |

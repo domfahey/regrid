@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- SDK report details reject non-string object keys before transmission to prevent duplicate JSON keys.
 - A non-object parcel in a later page now returns an error and preserves the earlier pages for recovery.
 - Paging now retains shared records and removes records linked only to trimmed parcels across UUID spelling differences.
 - Full smoke lookups recognize the same parcel across compact and mixed-case UUID spellings.
