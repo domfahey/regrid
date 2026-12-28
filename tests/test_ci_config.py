@@ -82,7 +82,19 @@ def test_jobs_pin_checkout_and_setup_python_and_set_timeout(job_name):
 
 def test_check_job_matrix_python_versions():
     versions = job_section(ci_text(), "check")["strategy"]["matrix"]["python"]
-    assert versions == ["3.11", "3.12", "3.13", "3.14"]
+    assert (
+        versions
+        == """${{ github.event_name == 'workflow_dispatch' && fromJSON('["3.11", "3.12", "3.13", "3.14"]') || fromJSON('["3.12"]') }}"""
+    )
+
+
+def test_ci_triggers_only_main_pushes_prs_and_manual_runs():
+    events = load_yaml(ci_text())["on"]
+    assert events["push"]["branches"] == ["main"]
+    assert set(events["push"]) == {"branches"}
+    assert events["pull_request"] is None
+    assert events["workflow_dispatch"] is None
+    assert set(events) == {"push", "pull_request", "workflow_dispatch"}
 
 
 def step_guard(step: CommentedMap) -> str | bool | _EmptyGuard | None:
@@ -103,9 +115,14 @@ def run_commands(job: CommentedMap) -> list[Command]:
     ]
 
 
-def assert_run_commands(job: CommentedMap, expected: list[Command]) -> None:
-    """Require an unguarded, fail-fast job whose executable commands match in order."""
-    assert "if" not in job, f"Job must not be conditional: {job.get('if')!r}"
+def assert_run_commands(
+    job: CommentedMap, expected: list[Command], *, job_guard: str | None = None
+) -> None:
+    """Require the intended job guard and fail-fast commands in order."""
+    if job_guard is None:
+        assert "if" not in job, f"Job must not be conditional: {job.get('if')!r}"
+    else:
+        assert job.get("if") == job_guard
     assert job.get("continue-on-error", False) is False, (
         f"Job must not ignore errors: {job.get('continue-on-error')!r}"
     )
@@ -224,7 +241,11 @@ def test_windows_job_runs_full_non_e2e_suite_on_python_312():
     job = job_section(ci_text(), "windows")
     assert job["runs-on"] == "windows-latest"
     assert action_step(job, "actions/setup-python")["with"]["python-version"] == "3.12"
-    assert_run_commands(job, [("uv sync --group dev", None), ('uv run pytest -m "not e2e"', None)])
+    assert_run_commands(
+        job,
+        [("uv sync --group dev", None), ('uv run pytest -m "not e2e"', None)],
+        job_guard="github.event_name == 'workflow_dispatch'",
+    )
 
 
 def test_job_section_keeps_unguarded_build_after_job_level_comment():
