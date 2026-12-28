@@ -1149,7 +1149,7 @@ def _parcel_identity(feature: dict[str, Any]) -> tuple[object, ...] | None:
         return ("num", value)
     if isinstance(value, str) and value.isascii() and value.isdigit():
         try:
-            return ("num", int(value))
+            return ("num", int(value.lstrip("0") or "0"))
         except ValueError:
             pass
     try:
