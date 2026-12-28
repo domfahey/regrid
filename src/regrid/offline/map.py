@@ -56,12 +56,20 @@ def _finite_float(token: str) -> float:
     return value
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise MapError("Duplicate JSON object key")
+    return result
+
+
 def _load_json(path: Path, invalid_message: str) -> Any:
     try:
         return json.loads(
             Path(path).read_text(encoding="utf-8"),
             parse_constant=_reject_non_finite,
             parse_float=_finite_float,
+            object_pairs_hook=_unique_object,
         )
     except MapError:
         raise
