@@ -1195,3 +1195,53 @@ def test_main_verify_plugins_passes_and_fails_cleanly(
     assert captured.out == ""
     assert captured.err.startswith("verify_dist: ")
     assert "regrid-property-research-skill-0.9.14.zip" in captured.err
+
+
+@pytest.mark.parametrize("variant", ["wheel", "sdist", "skill"])
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_archive_rejects_file_used_as_directory(tmp_path, variant, parent_first):
+    if variant == "sdist":
+        _write_pyproject(tmp_path)
+        members = _valid_sdist_members()
+        parent = "src/regrid/data"
+    elif variant == "wheel":
+        members = _valid_wheel_members()
+        parent = "regrid/data"
+    else:
+        members = _valid_plugin_members("skill")
+        parent = "property-research/scripts"
+    extra = {parent: b"file"}
+    members = extra | members if parent_first else members | extra
+    if variant == "sdist":
+        path = _make_sdist(tmp_path / "sample.tar.gz", members)
+        with pytest.raises(ValueError, match="directory"):
+            verify_dist.verify_sdist(path, tmp_path)
+    else:
+        path = _make_wheel(tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl", members)
+        with pytest.raises(ValueError, match="directory"):
+            if variant == "wheel":
+                verify_dist.verify_wheel(path)
+            else:
+                verify_dist.verify_plugin_archive(path, variant="skill")
+
+
+@pytest.mark.parametrize("variant", ["wheel", "sdist"])
+def test_archive_rejects_directory_below_regular_file(tmp_path, variant):
+    if variant == "sdist":
+        _write_pyproject(tmp_path)
+        members = _valid_sdist_members()
+        members["src/regrid/leaf"] = b"file"
+        path = _make_sdist(
+            tmp_path / "sample.tar.gz",
+            members,
+            directories=["regrid_sdk-0.8.0/src/regrid/leaf/sub/"],
+        )
+        with pytest.raises(ValueError, match="directory"):
+            verify_dist.verify_sdist(path, tmp_path)
+    else:
+        path = _make_wheel(
+            tmp_path / "regrid_sdk-0.8.0-py3-none-any.whl",
+            _valid_wheel_members() | {"regrid/leaf": b"file", "regrid/leaf/sub/": b""},
+        )
+        with pytest.raises(ValueError, match="directory"):
+            verify_dist.verify_wheel(path)

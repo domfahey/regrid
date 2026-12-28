@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Distribution verification rejects files that also serve as directories, regardless of archive order.
 - Field generation replaces each output atomically so rewriting a linked target preserves the other file.
 
 - SDK GeoJSON strings reject duplicate keys before a second geometry can silently replace the first.
