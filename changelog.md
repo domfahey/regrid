@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Wheel and plugin checks report encrypted ZIP entries and unsupported compression without a traceback.
 - Distribution checks report excessively nested plugin and smoke-test JSON as validation failures.
 - Plugin builds reject metadata encodings that would fail UTF-8 archive verification before publishing ZIPs.
 - Field generators limit stale output reads to the expected byte count plus one.
