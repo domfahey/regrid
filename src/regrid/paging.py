@@ -266,15 +266,17 @@ def _drop_trimmed_siblings(merged: dict[str, Any], kept: list[Any], trimmed: lis
     if not trimmed:
         return
 
+    from .offline.map import uuid_key
+
     def uuids(features: list[Any]) -> set[Any]:
         found = set()
         for feature in features:
             if (own := _feature_uuid(feature)) is not None:
-                found.add(own)
+                found.add(uuid_key(own))
             properties = feature.get("properties") if isinstance(feature, dict) else None
             many = properties.get("ll_uuids") if isinstance(properties, dict) else None
             if isinstance(many, list):
-                found.update(u for u in many if isinstance(u, str) and u)
+                found.update(uuid_key(u) for u in many if isinstance(u, str) and u)
         return found
 
     kept_uuids = uuids(kept)

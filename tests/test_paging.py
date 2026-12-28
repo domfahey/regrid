@@ -1406,3 +1406,20 @@ def test_progress_cannot_erase_conflicting_options_before_validation() -> None:
     assert caught.value.code == paging.PAGING_ERR_INVALID_PROGRESS
     assert client.request_count == 0
     assert options == {"return_count": True}
+
+
+def test_overrun_matches_equivalent_uuid_references():
+    keep = "123e4567-e89b-42d3-a456-426614174000"
+    drop = "123e4567-e89b-42d3-a456-426614174001"
+    shared = {"properties": {"ll_uuids": [keep.upper(), drop]}}
+    siblings = [
+        {"ll_uuid": drop.upper()},
+        {"properties": {"ll_uuids": [drop.replace("-", "")]}},
+        shared,
+    ]
+    page = _body([1, 2], matches=siblings)
+    for parcel, uuid in zip(page["parcels"]["features"], [keep, drop], strict=True):
+        parcel["ll_uuid"] = uuid
+    with _client_for_bodies([page]) as client:
+        result = paged_search(client, "point", max_records=1, limit=1, args={"lat": 30, "lon": -90})
+    assert result["matches"] == [shared]
