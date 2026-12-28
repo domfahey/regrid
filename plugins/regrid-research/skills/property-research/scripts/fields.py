@@ -118,7 +118,9 @@ def _compact_entry(entry: dict[str, Any], *, schema_tag: str | None = None) -> d
 
 def load_catalog(path: Path, *, schema_tag: str | None = None) -> list[dict[str, Any]]:
     """Load field definitions, reduced to compact keys (plus populated optional keys) and sorted."""
-    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document = json.loads(
+        Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_json_object
+    )
     entries = document.get("fields") if isinstance(document, dict) else None
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise ValueError("Unrecognized field catalog format")
@@ -384,7 +386,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--catalog",
         default=None,
-        help="Catalog JSON file (default: bundled catalog)",
+        help="Catalog JSON file with unique object keys (default: bundled catalog)",
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -396,7 +398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     common.add_argument(
         "--catalog",
         default=argparse.SUPPRESS,
-        help="Catalog JSON file (default: bundled catalog)",
+        help="Catalog JSON file with unique object keys (default: bundled catalog)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     explain_parser = commands.add_parser(

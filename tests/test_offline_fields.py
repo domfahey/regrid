@@ -1245,3 +1245,16 @@ def test_generator_bounds_stale_output_reads(field_generator, tmp_path, monkeypa
 
     monkeypatch.setattr(Path, "open", observe)
     assert module.main(["--check"], root=tmp_path) == 1
+
+
+def test_catalog_duplicate_queryable_cannot_reverse_restriction(tmp_path, capsys):
+    path = tmp_path / "catalog.json"
+    path.write_text(
+        '{"fields":[{"name":"owner","datatype":"text","queryable":false,"queryable":true}]}',
+        encoding="utf-8",
+    )
+    args = ["validate-query", "--catalog", str(path), "--fields", '{"owner":{"eq":"Example"}}']
+    assert fields.main(args) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Duplicate JSON object key" in output.err
