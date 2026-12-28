@@ -1006,13 +1006,19 @@ def set_result(document: Document, row: Document) -> Document:
                 obs_key = _observation_key(candidate)
                 if obs_key is not None:
                     by_obs.setdefault(obs_key, []).append(candidate)
+            # validate(document) guarantees identical snapshots for repeated keys.
+            checked: set[tuple[str, str, str | None, str | None]] = set()
             for old in current["candidates"]:
                 old_key = _observation_key(old)
+                if old_key is not None and old_key in checked:
+                    continue
                 _require(
                     old_key is not None
                     and any(_json_equal(old, new) for new in by_obs.get(old_key, ())),
                     "Cannot discard existing candidate evidence",
                 )
+                assert old_key is not None
+                checked.add(old_key)
             observations: dict[tuple[str, str, str | None, str | None], Document] = {}
             if candidates:
                 for other_index, other in enumerate(document["results"]):

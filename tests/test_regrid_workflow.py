@@ -1555,3 +1555,26 @@ def test_checkpoint_arrays_can_be_resubmitted_as_original_evidence(tmp_path):
 def test_new_workflow_rejects_non_list_input_ids(ids):
     with pytest.raises(workflow.ValidationError, match="Input IDs"):
         workflow.new_workflow("batch", [request(), request()], 2, 2, input_ids=ids)
+
+
+def test_conflicting_repeated_evidence_checked_in_linear_work(monkeypatch):
+    doc = state()
+    row = success(doc["results"][0])
+    count = 64
+    row["candidates"] *= count
+    doc = workflow.set_result(doc, row)
+    conflict = deepcopy(row["candidates"][0])
+    conflict["facts"]["recorded_owner"] = "Different"
+    row["candidates"] = [conflict] * count + row["candidates"][:1]
+    comparisons = 0
+    equal = workflow._json_equal
+
+    def counted(left, right):
+        nonlocal comparisons
+        comparisons += 1
+        return equal(left, right)
+
+    monkeypatch.setattr(workflow, "_json_equal", counted)
+    with pytest.raises(workflow.ValidationError, match="Conflicting snapshots"):
+        workflow.set_result(doc, row)
+    assert comparisons <= 4 * count

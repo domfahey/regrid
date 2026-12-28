@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Workflow updates check each distinct prior observation once when rejecting conflicting evidence.
+
 - Workflow creation rejects malformed input ID containers before a string can be split into individual row IDs.
 
 - Workflow checkpoints accept resubmitted tuple evidence after JSON reload while still distinguishing booleans from numbers.
