@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Smoke checks retain same-cycle usage deltas when unrelated response metadata changes.
+
 - The full smoke check fails immediately if the first page does not advance strictly beyond offset zero.
 
 - Workflow updates check each distinct prior observation once when rejecting conflicting evidence.

@@ -22,7 +22,9 @@ def report_final_usage(baseline: UsageResponse | None, final: UsageResponse) -> 
         and dates is not None
         and dates.begin is not None
         and dates.end is not None
-        and dates == before.cycle_dates
+        and before.cycle_dates is not None
+        and dates.begin == before.cycle_dates.begin
+        and dates.end == before.cycle_dates.end
         and before.cycle_usage is not None
         and after.cycle_usage is not None
         and before.cycle_usage.results is not None
