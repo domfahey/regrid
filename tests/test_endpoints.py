@@ -739,3 +739,20 @@ def test_endpoints_reject_oversized_offset_id_without_context(recording_client, 
     assert excinfo.value.__context__ is None
     assert excinfo.value.__cause__ is None
     assert requests == []
+
+
+def test_query_wire_round_trip_preserves_nested_values_and_repeated_operands(recording_client):
+    client, requests = recording_client
+    terms = ["", "0007", "a&b=+%#[]", "é", "e\u0301", "東京", "0007"]
+    nested = {"1": None, "true": False, "amounts": [0, 2**53 + 1, 1e-20]}
+    filters = {"owner": {"in": terms}, "custom": {"eq": nested}}
+    before = json.dumps(filters)
+    for fields in (filters, dict(reversed(filters.items()))):
+        client.validate_query(fields)
+        client.query(fields)
+    assert client.request_count == len(requests) == 2
+    for request in requests:
+        params = request.url.params
+        assert json.loads(params["fields[owner][in]"]) == terms
+        assert json.loads(params["fields[custom][eq]"]) == nested
+    assert json.dumps(filters) == before
