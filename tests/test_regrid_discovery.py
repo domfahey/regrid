@@ -737,3 +737,18 @@ def test_comparison_requires_shared_input_hash_values(digest):
     }
     result = discovery.compare({**record, "variant": "skill"}, {**record, "variant": "baseline"})
     assert result["comparison_status"] == "incomplete"
+
+
+def test_manual_record_reports_excessive_trace_depth(tmp_path, monkeypatch, capsys):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text("[" * 100000 + "0" + "]" * 100000, encoding="utf-8")
+    args = ["record", "--manifest", str(manifest), "--trace", str(trace)]
+    monkeypatch.setattr(
+        sys, "argv", ["discovery.py", *args, "--model", "model-1", "--cli-version", "1"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        discovery.main()
+    assert exc.value.code == 2
+    assert "Discovery evaluation failed" in capsys.readouterr().err

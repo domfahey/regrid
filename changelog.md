@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Manual discovery commands report JSON nesting failures when reading or serializing records.
 - Matching empty or non-text input hashes now leave discovery comparisons incomplete.
 - Freshness limits cache reads to the original file size and discards changed snapshots.
 - Discovery comparisons reject malformed model lists and synthetic placeholders.

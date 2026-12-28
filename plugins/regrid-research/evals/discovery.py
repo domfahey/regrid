@@ -326,9 +326,10 @@ def main() -> None:
             result = record(read_json(args.manifest), args.trace, args.model, args.cli_version)
         else:
             result = compare(read_json(args.skill), read_json(args.baseline))
-    except (ValueError, OSError, KeyError) as exc:
+        output = json.dumps(result, indent=2)
+    except (ValueError, OSError, KeyError, RecursionError) as exc:
         parser.exit(2, f"Discovery evaluation failed: {exc}\n")
-    print(json.dumps(result, indent=2))
+    print(output)
 
 
 if __name__ == "__main__":
