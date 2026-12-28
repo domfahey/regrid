@@ -58,6 +58,11 @@ def _check_json_depth(value: Any) -> None:
         current, depth = stack.pop()
         if depth >= _MAX_JSON_DEPTH:
             raise RecursionError("JSON nesting depth limit exceeded")
+        if isinstance(current, dict):
+            # JSON converts numeric, boolean and null keys to strings.
+            for key in current:
+                if not isinstance(key, str) and json.dumps(key, allow_nan=False) in current:
+                    raise ValueError("Duplicate JSON object key")
         children = current.values() if isinstance(current, dict) else current
         next_depth = depth + 1
         for item in children:

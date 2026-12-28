@@ -341,3 +341,18 @@ def test_usage_dates_require_valid_ascii_iso_calendar_dates(client, field_name, 
         with pytest.raises(ValueError, match="^Invalid Regrid request parameters$"):
             sdk.usage(detailed=True, **{field_name: value})
         assert calls == []
+
+
+@pytest.mark.parametrize(
+    "key, spelling", [(1, "1"), (None, "null"), (False, "false"), (1.5, "1.5")]
+)
+def test_query_rejects_nested_keys_that_collide_on_wire(client, key, spelling):
+    from regrid.offline.fields import validate_filter_structure
+
+    sdk, calls = client
+    filters = {"custom": {"in": [{"meta": {key: "private", spelling: "other"}}]}}
+    for validate in (validate_filter_structure, sdk.validate_query, sdk.query):
+        with pytest.raises(ValueError, match="^Invalid Regrid request parameters$") as error:
+            validate(filters)
+        assert error.value.__context__ is None
+    assert not calls and sdk.request_count == 0

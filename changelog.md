@@ -16,6 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Query validation rejects nested object keys that would serialize to the same name and silently lose an operand.
 - The pager now removes list entries linked only to trimmed parcels, just as it does for FeatureCollections.
 - On filesystems without hard links, failed exclusive writes check file identity before removing partial output.
 - Paging and offline merge recognize numeric parcel IDs even when leading zeros exceed Python's integer digit limit.
