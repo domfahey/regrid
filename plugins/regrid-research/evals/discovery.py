@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import math
 import re
 import shutil
 import sys
@@ -239,8 +240,20 @@ def _unique_trace_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _finite_trace_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite number in discovery trace")
+    return number
+
+
 def parse_trace_event(line: str) -> dict[str, Any]:
-    event = json.loads(line, object_pairs_hook=_unique_trace_object)
+    event = json.loads(
+        line,
+        object_pairs_hook=_unique_trace_object,
+        parse_float=_finite_trace_number,
+        parse_constant=_finite_trace_number,
+    )
     if not isinstance(event, dict):
         raise ValueError("non-object event")
     return event

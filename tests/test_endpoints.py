@@ -774,3 +774,53 @@ def test_report_rejects_colliding_nested_detail_keys(recording_client):
     assert caught.value.__context__ is None
     assert requests == []
     assert client.request_count == 0
+
+
+def test_scalar_filters_preserve_enum_values(recording_client):
+    from enum import Enum
+
+    class Owner(str, Enum):  # noqa: UP042 - StrEnum would hide the wire regression.
+        NAME = "Peña"
+
+    class Size(int, Enum):
+        LARGE = 20
+
+    client, requests = recording_client
+    client.query({"owner": {"eq": Owner.NAME, "in": [Owner.NAME]}, "acres": {"gt": Size.LARGE}})
+    params = requests[0].url.params
+    assert params["fields[owner][eq]"] == json.loads(params["fields[owner][in]"])[0] == "Peña"
+    assert params["fields[acres][gt]"] == "20"
+
+
+def test_schema_uses_string_enum_value(recording_client):
+    from enum import Enum
+
+    class Schema(str, Enum):  # noqa: UP042 - StrEnum would hide the wire regression.
+        PARCEL = "parcel"
+
+    client, requests = recording_client
+    client.schema(Schema.PARCEL, premium_only=True)
+    assert requests[0].url.path == "/api/v2/schemas/parcel"
+
+
+def test_query_does_not_coerce_non_json_geometry_properties(recording_client):
+    from dataclasses import dataclass
+
+    @dataclass
+    class Note:
+        text: str
+
+    geometry = {**POINT, "properties": {"note": Note("private")}}
+    client, requests = recording_client
+    with pytest.raises(ValueError, match="Invalid Regrid request parameters") as error:
+        client.query({"owner": {"eq": "example"}}, geojson=geometry)
+    assert error.value.__context__ is None
+    assert requests == []
+
+
+@pytest.mark.parametrize("name", [[], {}])
+def test_unhashable_schema_name_is_a_validation_error(recording_client, name):
+    client, requests = recording_client
+    with pytest.raises(ValueError, match="Unknown schema name"):
+        client.schema(name)
+    assert requests == []

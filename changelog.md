@@ -16,6 +16,28 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Replacing a supplementary Unicode field name with its raw surrogate pair no longer causes a schema cache lookup error.
+
+- Direct schema definitions reflect reordered fields and nested example keys after edits.
+
+- Malformed list and object TileJSON formats now return the standard format validation error.
+
+- List and object schema selectors raise the same validation error as other unknown schema names.
+
+- Query geometry validation rejects non-JSON objects that option serialization previously converted into request data.
+
+- Addon catalog lookup uses the schema string value for the packaged filename.
+
+- Public schema requests use the selected schema string even when supplied as an enum.
+
+- UTFGrid coordinate placeholders use the validated integers even for numeric enums.
+
+- Tile paths use validated coordinates and extensions when callers supply enum members.
+
+- Scalar parcel filters send string and numeric enum values consistently with array filters.
+
+- The plugin builder and verifier reject NaN and Infinity literals in JSON manifests.
+- Discovery readers reject non-finite trace numbers before they can produce invalid JSON records.
 - Manual discovery records reject non-object event lines consistently with the automated runner.
 - Manual and automated discovery trials reject conflicting JSON keys in trace events, including duplicate terminal statuses.
 - Discovery validation and staging reject blank or non-text tasks before creating trial workspaces.

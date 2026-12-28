@@ -453,6 +453,10 @@ def smoke_install_wheel(
         raise ValueError("Isolated wheel smoke install output is missing addon schema entries")
 
 
+def _reject_constant(value: str) -> None:
+    raise ValueError("Nonstandard JSON number in plugin metadata")
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -464,7 +468,9 @@ def _load_plugin_version(project_root: Path) -> str:
     manifest_path = project_root / PLUGIN_MANIFEST_REL
     try:
         raw = json.loads(
-            manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+            manifest_path.read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
         )
     except (ValueError, RecursionError):
         raise ValueError("Invalid plugin manifest JSON") from None
@@ -530,7 +536,9 @@ def verify_plugin_archive(
             raise ValueError("Missing required plugin archive file(s): .claude-plugin/plugin.json")
         try:
             manifest_doc: Any = json.loads(
-                manifest_bytes.decode("utf-8"), object_pairs_hook=_unique_object
+                manifest_bytes.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_constant,
             )
         except (ValueError, RecursionError):
             raise ValueError(f"Invalid .claude-plugin/plugin.json in {zip_path.name}") from None
@@ -547,7 +555,11 @@ def verify_plugin_archive(
         if mcp_bytes is None:
             raise ValueError("Missing required plugin archive file(s): .mcp.json")
         try:
-            mcp_doc: Any = json.loads(mcp_bytes.decode("utf-8"), object_pairs_hook=_unique_object)
+            mcp_doc: Any = json.loads(
+                mcp_bytes.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_constant,
+            )
         except (ValueError, RecursionError):
             raise ValueError(f"Invalid .mcp.json in {zip_path.name}") from None
         expected_server: dict[str, Any] = {"type": "http", "url": PLUGIN_MCP_URL}

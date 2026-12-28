@@ -681,3 +681,8 @@ def test_duplicate_case_ids_fail_before_cli_probe(tmp_path, monkeypatch):
 def test_runner_counts_duplicate_trace_keys_as_invalid():
     raw = '{"type":"result","subtype":"error","subtype":"success"}\n'
     assert runner.parse_trace(raw) == ([], 1)
+
+
+def test_runner_rejects_nonfinite_trace_numbers():
+    raw = '{"cost":1e999}\n{"cost":NaN}\n{"cost":1.25e-1}\n'
+    assert runner.parse_trace(raw) == ([{"cost": 0.125}], 2)

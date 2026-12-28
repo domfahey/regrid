@@ -778,3 +778,13 @@ def test_manual_record_rejects_non_object_event(tmp_path, line):
     trace.write_text(line + '\n{"type":"result","subtype":"success"}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="non-object event"):
         discovery.record({}, trace, "fixture-model", "2.test")
+
+
+@pytest.mark.parametrize("value", ["1e999", "-1e999", "NaN", "Infinity"])
+def test_record_rejects_nonfinite_trace_numbers(tmp_path, value):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(
+        '{"type":"result","subtype":"success","cost":' + value + "}\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Non-finite"):
+        discovery.record({}, trace, "fixture-model", "2.test")

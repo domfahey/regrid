@@ -257,8 +257,8 @@ def _query_params(
         raise ValueError("order operator cannot be used with offset_id paging")
     for field, operators in validated.items():
         for operator, value in operators.items():
-            if isinstance(value, (list, tuple, dict, bool)) or value is None:
-                value = _json(value)
+            # HTTPX uses str(value), which can return an enum name instead of its value.
+            value = str.__str__(value) if isinstance(value, str) else _json(value)
             params[f"fields[{field}][{operator}]"] = value
     return prefix, params
 
@@ -481,10 +481,10 @@ class EndpointsMixin:
 
     def schema(self, name: str = "parcel", **options: Any) -> dict[str, Any]:
         """Fetch a public schema; parcel accepts premium_only=True or False."""
-        if name not in _SCHEMA_NAMES:
+        if not isinstance(name, str) or name not in _SCHEMA_NAMES:
             raise ValueError("Unknown schema name")
         params = _options(options, {"premium_only"} if name == "parcel" else set())
-        return self._request("GET", f"/schemas/{name}", params=params)
+        return self._request("GET", "/schemas/" + name, params=params)
 
     def verse(self, *, country: str = "us", **options: Any) -> dict[str, Any]:
         """Retrieve county or Canadian administrative-area source metadata."""

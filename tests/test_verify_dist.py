@@ -1315,3 +1315,18 @@ def test_source_manifest_rejects_duplicate_metadata_keys(tmp_path):
     _write_plugin_manifest(tmp_path).write_bytes(b'{"version":"1.0.0","version":"2.0.0"}')
     with pytest.raises(ValueError, match="Invalid"):
         verify_dist._load_plugin_version(tmp_path)
+
+
+def test_archive_rejects_nonstandard_manifest_number(tmp_path):
+    members = _valid_plugin_members("cowork")
+    name = ".claude-plugin/plugin.json"
+    members[name] = b'{"weight":-Infinity,' + members[name][1:]
+    path = _make_wheel(tmp_path / "invalid.zip", members)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist.verify_plugin_archive(path, variant="cowork")
+
+
+def test_source_rejects_nonstandard_manifest_number(tmp_path):
+    _write_plugin_manifest(tmp_path).write_bytes(b'{"version":"1.0.0","weight":Infinity}')
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_dist._load_plugin_version(tmp_path)

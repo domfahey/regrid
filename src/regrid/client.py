@@ -192,7 +192,7 @@ class RegridClient(EndpointsMixin):
 
     def tilejson(self, *, format: str = "mvt") -> dict[str, Any]:
         """Return TileJSON metadata for vector (mvt) or raster (png) tiles."""
-        if format not in {"mvt", "png"}:
+        if format not in ("mvt", "png"):
             raise ValueError("format must be mvt or png")
         params = {"format": "mvt"} if format == "mvt" else {}
         return self._decode(
@@ -203,9 +203,11 @@ class RegridClient(EndpointsMixin):
 
     def tile(self, z: int, x: int, y: int, *, format: str = "mvt", retina: bool = False) -> bytes:
         """Fetch a tile without decoding it. Empty successful responses return b''."""
-        safe_validate(TileRequest, {"z": z, "x": x, "y": y, "format": format, "retina": retina})
-        suffix = "@2x" if retina else ""
-        url = f"{self._tiles_base_url}/api/v1/parcels/{z}/{x}/{y}{suffix}.{format}"
+        tile = safe_validate(
+            TileRequest, {"z": z, "x": x, "y": y, "format": format, "retina": retina}
+        )
+        suffix = "@2x" if tile.retina else ""
+        url = f"{self._tiles_base_url}/api/v1/parcels/{tile.z}/{tile.x}/{tile.y}{suffix}.{tile.format}"
         return self._send("GET", url, params={}, auth_in="query").content
 
     def grid(

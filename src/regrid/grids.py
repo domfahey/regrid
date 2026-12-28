@@ -126,10 +126,10 @@ def fetch_grid(
     request is always limited to the configured tileserver origin. Metadata
     credentials are discarded in favor of the client's own account token.
     """
-    safe_validate(TileRequest, {"z": z, "x": x, "y": y})
+    tile = safe_validate(TileRequest, {"z": z, "x": x, "y": y})
     if metadata is None:
         metadata = client.tilejson(format="png")
     if not isinstance(metadata, Mapping):
         raise ValueError("UTFGrid metadata must be a TileJSON object")
-    url, params = _grid_request(_template(metadata), client._tiles_base_url, z, x, y)
+    url, params = _grid_request(_template(metadata), client._tiles_base_url, tile.z, tile.x, tile.y)
     return client._decode(client._send("GET", url, params=params, auth_in="query"))
