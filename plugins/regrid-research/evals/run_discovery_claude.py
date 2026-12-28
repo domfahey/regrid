@@ -111,7 +111,7 @@ def parse_trace(raw: str) -> tuple[list[dict[str, Any]], int]:
             if not isinstance(event, dict):
                 raise ValueError("non-object event")
             events.append(event)
-        except ValueError:
+        except (ValueError, RecursionError):
             invalid += 1
     return events, invalid
 
