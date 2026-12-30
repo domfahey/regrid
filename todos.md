@@ -42,7 +42,39 @@ features/polish (`P2`–`P3`).
 
 ## Recently completed
 
-- [x] **Released SDK `0.10.0` (`sdk-v0.10.0`) and Regrid Research `0.9.14` (`regrid-research-v0.9.14`)** (2026-12-26, PR #56–#57):
+- [x] **Map neighbour identity & subject validation (`6c75f89`)** (2026-12-30, PR #67):
+  updated `regrid.offline.map` (synced to skill `scripts/map.py`), docs, `changelog.md`, and
+  regression tests so neighbour matching falls back to full 5-segment US parcel paths when
+  either record lacks a non-blank `ll_uuid` (ignoring conflicting `path` values, malformed
+  place segments, feature IDs, and city/county paths, leaving uncertain outlines visible with
+  a possible-duplicate warning), `feature_uuid()` ignores whitespace-only `ll_uuid` values,
+  and `load_neighbours()` validates `subject_ids` inputs and subject US scope with
+  `MapError`; verified `make check` (`3126 passed`, `99.44%` combined coverage, `>= 95.00%`
+  across all 24 `src/regrid` modules), `scripts/sync_skill_helpers.py --check`,
+  `evals/run.py validate --suite all` (normal + `python -O`), and GitHub CI `check (3.12)` +
+  `browser-qa` green on `4f7240a` before squash-merge (`6c75f89`).
+
+- [x] **Reduced automatic CI matrix (`4ca7b67`)** (2026-12-28, PR #66):
+  narrowed automatic `push` (`main` only) and `pull_request` CI in `.github/workflows/ci.yml`
+  to Ubuntu Python `3.12` (with `browser-qa`), gating the Python `3.11`/`3.13`/`3.14` matrix
+  and `windows` job behind manual `workflow_dispatch`.
+
+- [x] **2026-12-27 code audit & multi-part hardening batch (`775be6f^..85f8d5e`)** (2026-12-28, PR #60–#65):
+  landed 6 hardening PRs adding shared `src/regrid/_diagnostics.py` and `src/regrid/_uuid.py`
+  (24 `src/regrid` modules total) and tightening path-prefixed UTFGrid
+  credentials/percent-encoding, root-level `ll_uuid` and overflowing JSON literals in offline
+  maps, duplicate-key and `NaN`/`Infinity` JSON rejection across
+  SDK/CLI/offline/catalog/checkpoint/eval loaders, equivalent UUID matching, scalar/path enum
+  serialization, Unicode/surrogate schema snapshot cache keys, atomic skill-helper sync and
+  field/archive generation, and discovery/eval input validation.
+
+- [x] **Cycle 3 hygiene, antimeridian, `schema_check`, and `dist` verification (`ab446e5`, `7faf035`)** (2026-12-27, PR #59):
+  added `make verify-dist` / `scripts/verify_dist.py --verify-plugins` (enabled in CI on
+  Python 3.12), antimeridian `+360` display shifting in `regrid.offline.map`, `schema_check`
+  and E2E file tests, `ruff >=0.13`, simplified `workflow.py` JSON traversal, and removed
+  unused `_eval_markexpr` from `tests/conftest.py`.
+
+- [x] **Released SDK `0.10.0` (`sdk-v0.10.0`) and Regrid Research `0.9.14` (`regrid-research-v0.9.14`)** (2026-12-26, PR #56–#58, `2f24df5`):
   published wheel (33 files) + 34-file allowlisted sdist and 3 deterministic plugin/skill
   ZIPs with zero-token `make schema-check` passing all 5 public US `/schemas/*` endpoints
   (0 drift, 0 parcel charges), authorized `make doctor` and `make live` passing end-to-end
@@ -197,7 +229,7 @@ features/polish (`P2`–`P3`).
 ## Watch
 
 - Keep `property-research/SKILL.md` under its 950-word cap (`tests/test_claude_plugins.py`;
-  currently **814 words**, 136 words of headroom); move verbose guidance into references when
+  currently **824 words**, 126 words of headroom); move verbose guidance into references when
   adding features.
 
 ## Not doing (left out on purpose)
