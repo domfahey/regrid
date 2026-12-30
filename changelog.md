@@ -6,6 +6,14 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ## Unreleased
 
+### Changed
+
+- **Documentation & metadata (`README.md`, `docs/`, `pyproject.toml`, `src/regrid/__init__.py`, `plugins/regrid-research/`)**: clarified independent, unofficial non-affiliated status with Regrid (Loveland Technologies, LLC) across package/plugin metadata and docs, added [docs/README.md](docs/README.md), and recorded Proposal 021 (county coverage helper) as deferred under Option C (`ParcelField.coverage_column` retained as catalog metadata only).
+
+### Fixed
+
+- **Discovery eval JSON nesting guard for Python 3.14 (`plugins/regrid-research/evals/discovery.py`, `plugins/regrid-research/evals/run_discovery_claude.py`)**: added iterative `check_json_depth` (`MAX_JSON_DEPTH = 500`) and `dumps_indented` (`_MAX_OUTPUT_JSON_DEPTH = 600`) checks in `discovery.py` across trace parsing, manifest/record reads, and indented output serialization, wired `run_discovery_claude.py` to `discovery.dumps_indented()` with `RecursionError` handling in `run_discovery_claude.main()`, and switched discovery and endpoint tests to reuse existing `tests/json_depth.py` probes (verified 6/6 green across Python 3.11–3.14, Windows, and `browser-qa`).
+
 ## [SDK 0.10.1][sdk-v0.10.1] and [Regrid Research 0.9.15][regrid-research-v0.9.15] - 2026-12-30
 
 Patch SDK/CLI and plugin release adding `make verify-dist` / `scripts/verify_dist.py --verify-plugins` archive verification, reorganizing documentation under `docs/`, narrowing automatic CI to Ubuntu Python 3.12 (`ruff >= 0.13`), and landing validation and security hardening across SDK/CLI JSON/enum/UUID handling, UTFGrid path-prefix credential boundaries, `validate-query --paging`, offline `map`/`merge`/`freshness`/`fields` helpers, `workflow.py` checkpoints, live diagnostics, and eval/packaging tooling. Verified at release (`2026-12-30`):

@@ -41,6 +41,21 @@ features/polish (`P2`–`P3`).
 
 ## Recently completed
 
+- [x] **Post-release disclaimers, docs index, Proposal 021 deferral, and Python 3.14 depth fix (`a590faf..b92bb8c`)** (2026-12-30):
+  added unofficial/non-affiliated disclaimers (referencing `Regrid (Loveland Technologies, LLC)`
+  in primary docs/privacy/security notices) and `docs/README.md` (`a590faf`), updated GitHub
+  repo/release notes and cleaned up merged branches and old worktrees; deferred Proposal 021
+  under Option C (`c19680f`); and fixed a Python 3.14 full-matrix CI failure by adding
+  iterative `check_json_depth` (`MAX_JSON_DEPTH = 500`) and `dumps_indented`
+  (`_MAX_OUTPUT_JSON_DEPTH = 600`) guards in `plugins/regrid-research/evals/discovery.py`,
+  wiring `run_discovery_claude.py` to `discovery.dumps_indented()` and catching
+  `RecursionError` in `run_discovery_claude.main()`, and switching discovery/endpoint tests to
+  reuse existing `tests/json_depth.py` probes (`b92bb8c`). Verified local `make check` (`3135 passed`,
+  `99.44%` coverage across all 24 `src/regrid` modules, `mypy --strict` on 38 files, Ruff
+  format-check on 168 files), `make eval-validate` (normal + `python -O`, `27` fixtures/rubrics),
+  and manual full-matrix GitHub Actions CI run `52803842044` passing **6/6** (`check (3.11)`,
+  `check (3.12)`, `check (3.13)`, `check (3.14)`, `windows`, `browser-qa`).
+
 - [x] **Released SDK `0.10.1` (`sdk-v0.10.1`) and Regrid Research `0.9.15` (`regrid-research-v0.9.15`)** (2026-12-30):
   published 35-file wheel + 36-file allowlisted sdist and 3 deterministic plugin/skill
   ZIPs (`30`/`30`/`22` files) with zero-token `make schema-check` passing all 5 public US
