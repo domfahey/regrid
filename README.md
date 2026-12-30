@@ -1,6 +1,8 @@
-# Regrid Python SDK
+# Regrid Python SDK (Unofficial)
 
-Unofficial synchronous Python SDK and CLI for the [Regrid](https://regrid.com/) Parcel API v2 and Tileserver v1, built on HTTPX and Pydantic v2. Also includes a bundled Claude Code and Cowork plugin for US property research, offline satellite maps, and field catalog tooling.
+> **Unofficial project:** This independent community project (SDK, CLI, and Claude plugin) is not affiliated with, maintained by, or endorsed by Regrid (Loveland Technologies, LLC).
+
+Synchronous Python SDK and CLI for the [Regrid](https://regrid.com/) Parcel API v2 and Tileserver v1, built on HTTPX and Pydantic v2. Also includes a bundled Claude Code and Cowork plugin for US property research, offline satellite maps, and field catalog tooling.
 
 ## Scope
 
@@ -124,6 +126,8 @@ See [plugins/regrid-research/README.md](plugins/regrid-research/README.md) for i
 
 ## Documentation
 
+See the [full documentation index](docs/README.md), or jump directly to:
+
 **User Guides**
 - [CLI & Offline Workflows](docs/cli.md): full command reference, bounded paging, maps, exports, merges, and county freshness.
 - [API Coverage](docs/api-coverage.md): all 33 supplied OpenAPI operations and parameter profiles.
@@ -140,4 +144,4 @@ See [plugins/regrid-research/README.md](plugins/regrid-research/README.md) for i
 
 ## License
 
-This community-maintained project is unofficial and is not affiliated with or endorsed by Regrid. Code is licensed under the [MIT License](LICENSE); Regrid trademarks, service access, and parcel data remain subject to their respective owners' terms.
+This community-maintained project is unofficial and is not affiliated with or endorsed by Regrid (Loveland Technologies, LLC). Code is licensed under the [MIT License](LICENSE); Regrid trademarks, service access, and parcel data remain subject to their respective owners' terms.

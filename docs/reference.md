@@ -1,6 +1,6 @@
 # Regrid API reference
 
-Reference saved October 27, 2026 from the Regrid OpenAPI specification and two guides supplied in conversation. This is a condensed reference, not a verbatim copy of the OpenAPI YAML. Account entitlements, prices, and live behavior have not been verified.
+These are unofficial condensed developer notes (not official Regrid documentation; see [Regrid API documentation](https://support.regrid.com/api) as authoritative). Reference saved October 27, 2026 from the Regrid OpenAPI specification and two guides supplied in conversation; not a verbatim copy of the OpenAPI YAML, and account entitlements, prices, and live behavior have not been verified.
 
 ## Sources
 

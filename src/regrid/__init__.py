@@ -1,4 +1,4 @@
-"""Regrid Parcel and Tileserver API client."""
+"""Unofficial Python client for the Regrid Parcel and Tileserver APIs."""
 
 from .client import (
     AuthenticationError,

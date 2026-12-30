@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports, documentation improvements, and focused pull requests are welcome.
+This is an unofficial community repository not affiliated with Regrid. Bug reports, documentation improvements, and focused pull requests are welcome.
 Read [AGENTS.md](AGENTS.md) for repository conventions and
 [docs/architecture.md](docs/architecture.md) for design boundaries. Follow the
 [code of conduct](CODE_OF_CONDUCT.md).

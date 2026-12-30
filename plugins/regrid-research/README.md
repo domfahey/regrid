@@ -1,8 +1,10 @@
-# Regrid Research for Claude
+# Regrid Research for Claude (Unofficial)
 
-Personal plugin wrapping Regrid's hosted MCP with property-research instructions.
+> **Unofficial plugin:** Independent community plugin wrapping Regrid's hosted MCP server; not affiliated with, maintained by, or endorsed by Regrid (Loveland Technologies, LLC).
+
+Adds US property-research instructions and workflows.
 Scope is US parcels only; Canadian, Global, and Batch APIs are not used.
-Not an official Regrid plugin. Includes `/regrid-research:property-research` and
+Includes `/regrid-research:property-research` and
 `/regrid-research:setup`. No SDK installation is needed. For a requested map or
 boundary, the research skill renders an offline satellite page; see the
 [map guide](skills/property-research/references/map.md).

@@ -1,6 +1,6 @@
 # Privacy
 
-The Regrid Research plugin collects, stores, and sends no data of its own.
+This is an unofficial community plugin and is not affiliated with, maintained by, or endorsed by Regrid (Loveland Technologies, LLC). The Regrid Research plugin collects, stores, and sends no data of its own.
 
 - **Lookups.** Property lookups go to Regrid's MCP server
   (https://support.regrid.com/mcp)—or, when using the optional Claude Code CLI

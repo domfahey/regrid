@@ -1,5 +1,7 @@
 # Security policy
 
+This is an unofficial community repository (not affiliated with Regrid / Loveland Technologies, LLC); advisories here cover only this SDK, CLI, and plugin code, and Regrid platform or API vulnerabilities must be reported directly to Regrid.
+
 ## Supported versions
 
 Security fixes target the latest code on `main`. Older snapshots and plugin
