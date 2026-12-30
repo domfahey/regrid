@@ -74,10 +74,36 @@ DISTRACTORS = {
     "editing-spreadsheets": "Edits spreadsheet files and formats cells. Use when creating or changing spreadsheet files.",
     "planning-meetings": "Plans meeting agendas. Use for meeting preparation and discussion topics.",
 }
+MAX_JSON_DEPTH = 500
+_MAX_OUTPUT_JSON_DEPTH = 600
+
+
+def check_json_depth(value: Any, *, max_depth: int = MAX_JSON_DEPTH) -> None:
+    """Reject deeply nested containers before traversal or indented serialization."""
+    if not isinstance(value, (dict, list, tuple)):
+        return
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= max_depth:
+            raise RecursionError("JSON nesting depth limit exceeded")
+        children = current.values() if isinstance(current, dict) else current
+        next_depth = depth + 1
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                stack.append((item, next_depth))
+
+
+def dumps_indented(value: Any) -> str:
+    """Serialize indented JSON while capping container depth against O(depth^2) expansion."""
+    check_json_depth(value, max_depth=_MAX_OUTPUT_JSON_DEPTH)
+    return json.dumps(value, indent=2)
 
 
 def read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    check_json_depth(data)
+    return data
 
 
 def cases_by_id() -> dict[str, dict[str, Any]]:
@@ -254,6 +280,7 @@ def parse_trace_event(line: str) -> dict[str, Any]:
         parse_float=_finite_trace_number,
         parse_constant=_finite_trace_number,
     )
+    check_json_depth(event)
     if not isinstance(event, dict):
         raise ValueError("non-object event")
     return event
@@ -357,7 +384,7 @@ def main() -> None:
             result = record(read_json(args.manifest), args.trace, args.model, args.cli_version)
         else:
             result = compare(read_json(args.skill), read_json(args.baseline))
-        output = json.dumps(result, indent=2)
+        output = dumps_indented(result)
     except (ValueError, OSError, KeyError, RecursionError) as exc:
         parser.exit(2, f"Discovery evaluation failed: {exc}\n")
     print(output)

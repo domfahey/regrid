@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from json_depth import DEEP_LOADS_DEPTH
 
 ROOT = Path(__file__).resolve().parents[1] / "plugins/regrid-research/evals"
 for name in ("discovery", "run_discovery_claude"):
@@ -639,6 +640,24 @@ def test_main_cli_success_partial_and_errors(tmp_path, monkeypatch, capsys):
     assert "Discovery runner failed:" in capsys.readouterr().err
 
 
+def test_main_exits_on_recursion_error(tmp_path, monkeypatch, capsys):
+    def raise_recursion(*args, **kwargs):
+        raise RecursionError("JSON nesting depth limit exceeded")
+
+    monkeypatch.setattr(runner, "run_suite", raise_recursion)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["run_discovery_claude.py", "--output", str(tmp_path / "out")],
+    )
+    with pytest.raises(SystemExit) as exc:
+        runner.main()
+    err = capsys.readouterr().err
+    assert exc.value.code == 2
+    assert "Discovery runner failed:" in err
+    assert "depth" in err.lower()
+
+
 def test_parse_trace_preserves_unicode_line_separators():
     event = {"type": "assistant", "message": {"model": "test", "text": "a\u2028b\u2029c\u0085d"}}
     raw = json.dumps(event, ensure_ascii=False) + "\r\n" + '{"type":"result"}\n'
@@ -663,11 +682,31 @@ def test_suite_deadline_includes_version_probe(tmp_path, monkeypatch):
     assert timeouts == [600, 292]
 
 
-def test_parse_trace_counts_excessive_nesting_as_one_bad_line():
-    deep = '{"data":' + "[" * 100000 + "0" + "]" * 100000 + "}"
+@pytest.mark.parametrize("depth", [500, 100_000, DEEP_LOADS_DEPTH])
+def test_parse_trace_counts_excessive_nesting_as_one_bad_line(depth):
+    deep = '{"data":' + "[" * depth + "0" + "]" * depth + "}"
     events, invalid = runner.parse_trace("{}\n" + deep + '\n{"type":"result"}')
     assert events == [{}, {"type": "result"}]
     assert invalid == 1
+
+
+def test_run_trial_handles_excessively_nested_error_event(tmp_path, monkeypatch):
+    deep_error = '{"type":"error","detail":' + "[" * 500 + "0" + "]" * 500 + "}"
+    assistant = json.dumps(
+        {"type": "assistant", "message": {"model": "claude-test-20261028", "content": []}}
+    )
+    trace = f"{deep_error}\n{assistant}\n"
+
+    def fake_run(command, **kwargs):
+        return SimpleNamespace(stdout=trace, stderr="", returncode=1)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    report = runner.run_trial(
+        "claude", "haiku", "checkpoint-correction", "skill", tmp_path, "2.test", 1, 0.25
+    )
+    assert report["invalid_trace_lines"] == 1
+    assert report["status"] == "failed"
+    assert (tmp_path / "haiku-checkpoint-correction-skill" / "record.json").is_file()
 
 
 def test_duplicate_case_ids_fail_before_cli_probe(tmp_path, monkeypatch):

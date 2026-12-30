@@ -222,7 +222,7 @@ def run_trial(
             handle.write(raw)
         (destination / "stderr.txt").write_text(stderr, encoding="utf-8")
         (destination / "record.json").write_text(
-            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+            discovery.dumps_indented(report) + "\n", encoding="utf-8"
         )
         return report
 
@@ -295,7 +295,7 @@ def run_suite(
                     blocked = report["auth_blocked"] or report["status"] == "blocked"
                 reports.append(report)
                 (output / "summary.json").write_text(
-                    json.dumps({"runs": reports}, indent=2) + "\n", encoding="utf-8"
+                    discovery.dumps_indented({"runs": reports}) + "\n", encoding="utf-8"
                 )
     return {"runs": reports}
 
@@ -329,7 +329,7 @@ def main() -> None:
             models=tuple(args.models) if args.models else None,
             case_ids=tuple(args.cases) if args.cases else None,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         parser.exit(2, f"Discovery runner failed: {exc}\n")
     completed = sum(item["status"] == "completed" for item in report["runs"])
     print(f"Completed {completed}/{len(report['runs'])} trials; grading remains separate.")

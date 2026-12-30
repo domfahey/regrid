@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from json_depth import DEEP_LOADS_DEPTH
 
 MODULE = Path(__file__).resolve().parents[1] / "plugins/regrid-research/evals/discovery.py"
 spec = importlib.util.spec_from_file_location("discovery", MODULE)
@@ -739,11 +740,19 @@ def test_comparison_requires_shared_input_hash_values(digest):
     assert result["comparison_status"] == "incomplete"
 
 
-def test_manual_record_reports_excessive_trace_depth(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"data":' + "[" * 500 + "0" + "]" * 500 + "}",
+        '{"data":' + "[" * DEEP_LOADS_DEPTH + "0" + "]" * DEEP_LOADS_DEPTH + "}",
+        "[" * 501 + "0" + "]" * 501,
+    ],
+)
+def test_manual_record_reports_excessive_trace_depth(tmp_path, monkeypatch, capsys, payload):
     manifest = tmp_path / "manifest.json"
     manifest.write_text("{}", encoding="utf-8")
     trace = tmp_path / "trace.jsonl"
-    trace.write_text("[" * 100000 + "0" + "]" * 100000, encoding="utf-8")
+    trace.write_text(payload, encoding="utf-8")
     args = ["record", "--manifest", str(manifest), "--trace", str(trace)]
     monkeypatch.setattr(
         sys, "argv", ["discovery.py", *args, "--model", "model-1", "--cli-version", "1"]
@@ -751,7 +760,47 @@ def test_manual_record_reports_excessive_trace_depth(tmp_path, monkeypatch, caps
     with pytest.raises(SystemExit) as exc:
         discovery.main()
     assert exc.value.code == 2
-    assert "Discovery evaluation failed" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Discovery evaluation failed" in err
+    assert "non-object event" not in err
+
+
+def test_parse_trace_event_depth_boundary():
+    parsed = discovery.parse_trace_event('{"data":' + "[" * 499 + "0" + "]" * 499 + "}")
+    assert isinstance(parsed, dict)
+    with pytest.raises(RecursionError, match="depth"):
+        discovery.parse_trace_event('{"data":' + "[" * 500 + "0" + "]" * 500 + "}")
+
+
+def test_manual_record_reports_excessive_manifest_depth(tmp_path, monkeypatch, capsys):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text('{"meta":' + "[" * 500 + "0" + "]" * 500 + "}", encoding="utf-8")
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text('{"type":"result","subtype":"success"}\n', encoding="utf-8")
+    args = ["record", "--manifest", str(manifest), "--trace", str(trace)]
+    monkeypatch.setattr(
+        sys, "argv", ["discovery.py", *args, "--model", "model-1", "--cli-version", "1"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        discovery.main()
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "Discovery evaluation failed" in err
+    assert "depth" in err.lower()
+
+
+def test_dumps_indented_depth_boundary():
+    nested: list[object] = [0]
+    for _ in range(598):
+        nested = [nested]
+    ok = {"data": nested}
+    serialized = discovery.dumps_indented(ok)
+    assert isinstance(serialized, str)
+    assert json.loads(serialized) == ok
+
+    too_deep = {"data": [nested]}
+    with pytest.raises(RecursionError, match="depth"):
+        discovery.dumps_indented(too_deep)
 
 
 @pytest.mark.parametrize("query", ["\u2003", None, 1])

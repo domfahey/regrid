@@ -5,6 +5,7 @@ from types import MappingProxyType
 
 import httpx
 import pytest
+from json_depth import DEEP_DUMPS_DEPTH, DEEP_LOADS_DEPTH
 
 from regrid import RegridClient
 from regrid.endpoints import QueryPagingError, validate_query_offline
@@ -376,10 +377,10 @@ def test_validate_query_paging_error_has_no_context(recording_client):
 
 def test_deeply_nested_json_is_invalid_input_without_context(recording_client):
     client, requests = recording_client
-    deep_list = "[" * 100000
+    deep_list = "[" * DEEP_LOADS_DEPTH + "]" * DEEP_LOADS_DEPTH
     deep_map: dict = {}
     node = deep_map
-    for _ in range(100000):
+    for _ in range(DEEP_DUMPS_DEPTH):
         node["a"] = {}
         node = node["a"]
     deep_geometry = {"type": "Point", "coordinates": deep_list, "x": deep_map}
