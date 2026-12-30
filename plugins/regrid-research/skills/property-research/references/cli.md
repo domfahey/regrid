@@ -110,8 +110,9 @@ Commands accepting `--country`: `point`, `area`, `address`, `apn`, `owner`, `que
   checks filter structure and `query` options offline by default. To check the US catalog too, run
   `regrid validate-query --validate-fields --fields '{"geoid":{"eq":"48113"}}'`.
   The standalone helper `python3 "<skill>/scripts/fields.py" validate-query --fields JSON|@FILE`
-  always checks US filters against the catalog. Both accept `--allow-unknown-fields` and
-  `--paging` (rejects `order` filters for `offset_id` paging).
+  always checks US filters against the catalog. Both accept `--allow-unknown-fields` (on
+  `validate-query`, effective only with `--validate-fields`) and `--paging` (rejects `order` filters for
+  `offset_id` paging).
 - Raw `regrid verse [--options '{"return_geometry":true}']` is one request returning the full
   payload. County pull dates go through `regrid freshness` (cached, dates only); use raw
   `verse` only when the user explicitly asks for the full payload.

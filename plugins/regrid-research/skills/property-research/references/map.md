@@ -63,9 +63,10 @@ subject skips the neighbour request. The saved subject response remains availabl
 
 The renderer excludes selected parcels from the neighbour layer. It compares
 `ll_uuid` when both records have one. Otherwise it compares full US parcel
-paths ending in a numeric segment, such as `/us/nj/camden/haddonfield/123`.
-Feature IDs and city or county paths alone cannot identify a parcel.
-Distinct parcels can share an outline.
+paths (`/us/<st>/<county>/<city>/<digits>`, e.g. `/us/nj/camden/haddonfield/123`),
+skipping path matching when `properties.path` and `properties.fields.path` conflict.
+Feature IDs and city or county paths
+alone cannot identify a parcel. Distinct parcels can share an outline.
 If the renderer warns that a neighbour may repeat a selected parcel, flag the
 possible duplicate when reporting the neighbour count.
 
