@@ -8,7 +8,7 @@ billable or credentialed call.
 Ranked highest to lowest priority across verification gaps (`P0`–`P1`) and optional
 features/polish (`P2`–`P3`).
 
-## Open (Regrid Research 0.9.14 / SDK 0.10.0)
+## Open (Regrid Research 0.9.15 / SDK 0.10.1)
 
 *No open P0 items.*
 
@@ -19,10 +19,10 @@ features/polish (`P2`–`P3`).
    Cowork), and `/regrid-research:address-map` once each in the Claude apps and Cowork
    (confirming `unpkg.com` Leaflet and Esri imagery load under each host's CSP/sandbox), and
    record `verified` or `failed` in
-   `plugins/regrid-research/evals/results/map-hosts-0.9.14.json` (plain-browser QA passed
-   5/5 offline + 5/5 `--live-cdn` on `2026-12-26` via `make browser-qa`; last verified
+   `plugins/regrid-research/evals/results/map-hosts-0.9.15.json` (plain-browser QA passed
+   5/5 offline + 5/5 `--live-cdn` on `2026-12-30` via `make browser-qa`; last verified
    `claude_code` host check was `2026-12-13` on `0.9.10` in `map-hosts-0.9.10.json`, with
-   HTML template and Leaflet rendering unchanged in `0.9.14`; `claude_apps` and `cowork`
+   HTML template and Leaflet rendering unchanged in `0.9.15`; `claude_apps` and `cowork`
    remain `not_run`).
 2. [ ] **Confirm Tileserver entitlement / tile quota after `2026-12-13` and `2026-12-15` `HTTP 403` on `tile` and `grid`** *(account check; **authorization** before re-running `make live-full`)*:
    during both the `2026-12-13` `make live-full` run (SDK `0.6.1`) and the `2026-12-15`
@@ -41,6 +41,18 @@ features/polish (`P2`–`P3`).
 *No open P3 items.*
 
 ## Recently completed
+
+- [x] **Released SDK `0.10.1` (`sdk-v0.10.1`) and Regrid Research `0.9.15` (`regrid-research-v0.9.15`)** (2026-12-30):
+  published 35-file wheel + 36-file allowlisted sdist and 3 deterministic plugin/skill
+  ZIPs (`30`/`30`/`22` files) with zero-token `make schema-check` passing all 5 public US
+  `/schemas/*` endpoints (0 drift, 0 parcel charges), authorized `make doctor` and
+  `make live` passing end-to-end on `x-regrid-token` header auth (`169` schema
+  definitions, `0` type differences, geometry present, delta `1`), `make check` (`3126 passed`,
+  `99.44%` coverage, `>= 95.00%` across all 24 `src/regrid` modules, `mypy --strict` on 38
+  files, expanded Ruff on 167 files), `make e2e` (`65 passed`), `make browser-qa` (`5/5`
+  offline + `5/5` `--live-cdn`), `evals/run.py validate --suite all` (`27`
+  fixtures/rubrics, normal + `python -O`), `claude plugin validate --strict` (`0`
+  warnings), and `make verify-dist` (`PASS`).
 
 - [x] **Map neighbour identity & subject validation (`6c75f89`)** (2026-12-30, PR #67):
   updated `regrid.offline.map` (synced to skill `scripts/map.py`), docs, `changelog.md`, and

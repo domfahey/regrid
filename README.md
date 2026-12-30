@@ -12,8 +12,8 @@ Requires Python 3.11 or later. The SDK is not published to PyPI; install a prebu
 
 ```sh
 # From a GitHub Releases wheel (uv or pip)
-uv pip install regrid_sdk-0.10.0-py3-none-any.whl
-# Or: pip install regrid_sdk-0.10.0-py3-none-any.whl
+uv pip install regrid_sdk-0.10.1-py3-none-any.whl
+# Or: pip install regrid_sdk-0.10.1-py3-none-any.whl
 
 # Or from source checkout (provides .venv/bin/regrid)
 git clone https://github.com/domfahey/regrid.git && cd regrid
@@ -116,9 +116,9 @@ Every API command prints `regrid: requests made: N` on stderr (tracked via `Regr
 
 The `plugins/regrid-research/` package builds three ZIP archives (`make plugin-build`) from one canonical research skill and standard-library-only offline helpers:
 
-- `dist/regrid-research-cowork-0.9.14.zip`: remote connector declaration and skills for Cowork.
-- `dist/regrid-research-claude-code-0.9.14.zip`: native HTTP MCP connection and skills for Claude Code.
-- `dist/regrid-property-research-skill-0.9.14.zip`: standalone skill bundle with references.
+- `dist/regrid-research-cowork-0.9.15.zip`: remote connector declaration and skills for Cowork.
+- `dist/regrid-research-claude-code-0.9.15.zip`: native HTTP MCP connection and skills for Claude Code.
+- `dist/regrid-property-research-skill-0.9.15.zip`: standalone skill bundle with references.
 
 See [plugins/regrid-research/README.md](plugins/regrid-research/README.md) for installation, request accounting, and offline evaluation details.
 
