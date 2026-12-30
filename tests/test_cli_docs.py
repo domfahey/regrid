@@ -158,6 +158,19 @@ def test_documented_address_map_saves_subject_and_neighbours(argv, tmp_path, mon
     assert "12 Example Ave" in Path(summary["output"]).read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("guide", ["cli.md", "mcp-tools.md"])
+def test_documented_query_validation_checks_the_us_catalog_offline(guide, monkeypatch, capsys):
+    text = CLI_MD.with_name(guide).read_text(encoding="utf-8")
+    requests = install_bodies(monkeypatch, [])
+    checked = []
+    for argv in _examples(text, "validate-query"):
+        assert cli.main(argv) == 0, (argv, capsys.readouterr().err)
+        out, err = capsys.readouterr()
+        assert requests == [] and err == ""
+        checked.append(json.loads(out)["validate_fields"])
+    assert any(checked), f"{guide} needs an example that checks the US field catalog"
+
+
 @pytest.mark.parametrize("argv", _examples(_section(), "export"))
 def test_documented_export_writes_both_formats_offline(argv, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)

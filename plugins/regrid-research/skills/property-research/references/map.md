@@ -61,6 +61,12 @@ Before that request, it checks that the subject has usable coordinates and is
 mappable, including both parcel path locations and boundary validation. An invalid
 subject skips the neighbour request. The saved subject response remains available.
 
+The renderer excludes selected parcels from the neighbour layer. It compares
+`ll_uuid` when both records have one, otherwise the feature `id` or, if either
+ID is missing, the full US parcel path. Distinct parcels can share an outline.
+If the renderer warns that a neighbour may repeat a selected parcel, flag the
+possible duplicate when reporting the neighbour count.
+
 Ledger and budget: follow [batch](batch.md#neighbour-requests); never call when it says
 the budget is short.
 

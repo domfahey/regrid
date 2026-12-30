@@ -123,11 +123,13 @@ Never call `/report` (a POST that files a data issue), `/client_token/typeahead`
 `fields[owner][ilike]=smith` or `fields[geoid][eq]=48113`. Find queryable fields offline first:
 `python3 "<skill>/scripts/fields.py" search TEXT` / `explain FIELD` (reports `queryable`,
 `standardized`, `preferred_alternatives`, `units`, and `aliases` where populated). Validate
-filters offline before sending a request (zero requests, stdlib-only):
-`python3 "<skill>/scripts/fields.py" validate-query --fields '{"geoid":{"eq":"48113"}}'`
-(add `--paging` when paging with `offset_id`, or `--allow-unknown-fields` for absent or
-null-queryable fields; `regrid validate-query` also checks query options and GeoJSON when the
-CLI is available). Operator summary: text uses `eq/ne/isnull/in/nin/ilike`, numeric/date uses
+filters offline before sending a request. The standalone helper always checks the US catalog.
+Run `python3 "<skill>/scripts/fields.py" validate-query --fields '{"geoid":{"eq":"48113"}}'`.
+The CLI requires `--validate-fields` for the same catalog checks. Run
+`regrid validate-query --validate-fields --fields '{"geoid":{"eq":"48113"}}'`.
+The CLI also checks any supplied query options and GeoJSON. Add `--paging` for `offset_id`
+paging or `--allow-unknown-fields` for fields with missing or unknown queryability.
+Text uses `eq/ne/isnull/in/nin/ilike`, numeric/date uses
 `eq/ne/isnull/in/nin/between/gt/gte/lt/lte/order` (no `order` with paging), boolean plus
 `usps_vacancy`/`rdi` use `eq/ne/isnull`, and `zoning` adds `between`/`order`.
 Scope with `path` or `geojson`, and run a `return_count` first.

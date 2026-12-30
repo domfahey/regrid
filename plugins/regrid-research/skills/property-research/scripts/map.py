@@ -20,7 +20,7 @@ import secrets
 import sys
 import unicodedata
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
@@ -576,9 +576,51 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
     return data, dropped
 
 
-def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, Any]], list[str]]:
-    """Drawable neighbour outlines and a warning for each skipped entry."""
-    subject_ids = {uuid_key(value) for value in subject_ids}
+def _map_identifiers(feature: dict[str, Any]) -> dict[str, object]:
+    """Parcel identifiers in decreasing order of precedence."""
+    keys: dict[str, object] = {}
+    uuid = feature_uuid(feature)
+    if uuid is not None:
+        keys["ll_uuid"] = uuid_key(uuid)
+    value = feature.get("id")
+    if type(value) is int or (isinstance(value, str) and value.strip()):
+        keys["id"] = _parcel_identity(feature)
+    path = _parcel_path(feature, _fields(feature))
+    # A state or county scope alone does not identify a parcel.
+    if isinstance(path, str) and re.fullmatch(r"/us/(?:[^/]+/){2,}[^/]+", path):
+        keys["path"] = path
+    return keys
+
+
+def load_neighbours(
+    path: Path, subject_ids: Iterable[str | dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Exclude selected features or raw subject UUIDs from drawable neighbours."""
+    # Group by available identifiers so each comparison uses the strongest shared
+    # key, even when only some of the selected candidates have a UUID.
+    groups: dict[tuple[str, ...], dict[str, set[object]]] = {}
+    for subject in subject_ids:
+        keys = (
+            {"ll_uuid": uuid_key(subject)}
+            if isinstance(subject, str)
+            else _map_identifiers(subject)
+        )
+        group = groups.setdefault(tuple(keys), {})
+        for name, value in keys.items():
+            group.setdefault(name, set()).add(value)
+
+    def is_subject(feature: dict[str, Any]) -> bool | None:
+        """Return None if a selected parcel cannot be ruled out."""
+        keys = _map_identifiers(feature)
+        result: bool | None = False
+        for group in groups.values():
+            shared = next((name for name in keys if name in group), None)
+            if shared is None:
+                result = None
+            elif keys[shared] in group[shared]:
+                return True
+        return result
+
     document = _load_json(path, "Neighbours file is not valid JSON")
     parcels = document.get("parcels") if isinstance(document, dict) else None
     features = parcels.get("features") if isinstance(parcels, dict) else None
@@ -587,8 +629,8 @@ def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, A
     drawn: list[dict[str, Any]] = []
     warnings: list[str] = []
     for number, feature in enumerate(features):
-        uuid = feature_uuid(feature)
-        if uuid is not None and uuid_key(uuid) in subject_ids:
+        match = is_subject(feature) if isinstance(feature, dict) else False
+        if match:
             continue
         try:
             data, dropped = _neighbour_data(feature)
@@ -596,6 +638,11 @@ def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, A
             warnings.append(f"Neighbour {number} skipped: {exc}")
             continue
         drawn.append(data)
+        if match is None:
+            warnings.append(
+                f"Neighbour {number} may repeat a selected parcel "
+                "because the records share no identifier"
+            )
         warnings.extend(f"Neighbour {number}: {text}" for text in dropped)
     return drawn, warnings
 
@@ -937,13 +984,8 @@ def render(
             )
     neighbours: list[dict[str, Any]] = []
     if neighbours_path is not None:
-        subject_ids = set()
-        for feature in chosen:
-            uuid = feature_uuid(feature)
-            if uuid is not None:
-                subject_ids.add(uuid)
         try:
-            neighbours, skipped = load_neighbours(neighbours_path, subject_ids)
+            neighbours, skipped = load_neighbours(neighbours_path, chosen)
             warnings.extend(skipped)
         except MapError as exc:
             warnings.append(f"Neighbours skipped: {' '.join(str(exc).split())}")
