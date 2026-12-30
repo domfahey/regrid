@@ -16,7 +16,7 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
-- Maps exclude the selected parcel from its own neighbours using the feature ID or full parcel path when either record lacks `ll_uuid`. If no identifier is comparable, the map warns of a possible duplicate.
+- Maps now use the full US parcel path to exclude a selected parcel from its own neighbours when either record lacks `ll_uuid`. Feature IDs and city or county paths alone leave the outline visible with a possible-duplicate warning.
 
 - Replacing a supplementary Unicode field name with its raw surrogate pair no longer causes a schema cache lookup error.
 

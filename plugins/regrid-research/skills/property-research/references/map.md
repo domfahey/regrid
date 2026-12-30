@@ -62,8 +62,10 @@ mappable, including both parcel path locations and boundary validation. An inval
 subject skips the neighbour request. The saved subject response remains available.
 
 The renderer excludes selected parcels from the neighbour layer. It compares
-`ll_uuid` when both records have one, otherwise the feature `id` or, if either
-ID is missing, the full US parcel path. Distinct parcels can share an outline.
+`ll_uuid` when both records have one. Otherwise it compares full US parcel
+paths ending in a numeric segment, such as `/us/nj/camden/haddonfield/123`.
+Feature IDs and city or county paths alone cannot identify a parcel.
+Distinct parcels can share an outline.
 If the renderer warns that a neighbour may repeat a selected parcel, flag the
 possible duplicate when reporting the neighbour count.
 

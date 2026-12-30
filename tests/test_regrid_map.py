@@ -942,19 +942,20 @@ def test_neighbours_drawn_and_subject_excluded(tmp_path):
 
 
 @pytest.mark.parametrize("missing", ["subject", "neighbour", "both"])
-def test_neighbours_match_feature_id_when_uuid_missing(tmp_path, missing):
+def test_neighbours_match_full_parcel_path_when_uuid_missing(tmp_path, missing):
     subject = good_feature()
     subject["id"] = 7
-    duplicate = good_feature()
-    duplicate["id"] = "007"
+    # The same parcel can have different feature IDs in two API responses.
+    duplicate = good_feature(path=subject["properties"]["path"])
+    del duplicate["properties"]["path"]
+    duplicate["id"] = 8
     other = _other(square(lon=-75.0289))
-    other["id"] = 8
+    other["id"] = 7
+    other["properties"]["path"] = "/us/nj/camden/haddonfield/2"
     if missing in ("subject", "both"):
         del subject["properties"]["ll_uuid"]
     if missing in ("neighbour", "both"):
         del duplicate["properties"]["ll_uuid"]
-    # No shared path for the duplicate. A distinct parcel can share the fixture's path.
-    del duplicate["properties"]["path"]
     response = write_response(tmp_path / "r.json", subject)
     near = write_response(tmp_path / "n.json", duplicate, other)
     output = tmp_path / "m.html"
@@ -966,36 +967,51 @@ def test_neighbours_match_feature_id_when_uuid_missing(tmp_path, missing):
     ]
 
 
-def test_neighbours_use_parcel_path_only_without_stronger_shared_ids(tmp_path):
+def test_neighbours_prefer_shared_uuids_over_parcel_paths(tmp_path):
     subject = good_feature()
-    subject["id"] = 7
-    duplicate = good_feature(path=subject["properties"]["path"])
-    del duplicate["properties"]["path"]
-    del duplicate["properties"]["ll_uuid"]
+    duplicate = good_feature()
+    duplicate["properties"]["path"] = "/us/nj/camden/haddonfield/2"
     stacked = _other(square(), owner="Stacked")
-    stacked["id"] = 7
-    different_id = good_feature(owner="Different ID")
-    different_id["id"] = 8
-    del different_id["properties"]["ll_uuid"]
     response = write_response(tmp_path / "r.json", subject)
-    near = write_response(tmp_path / "n.json", duplicate, stacked, different_id)
+    near = write_response(tmp_path / "n.json", duplicate, stacked)
     output = tmp_path / "m.html"
     summary = parcel_map.render(response, output, neighbours_path=near)
-    assert summary["neighbours"] == 2
+    assert summary["neighbours"] == 1
     assert summary["warnings"] == []
-    assert [dict(item["facts"])["Owner"] for item in embedded_data(output, "neighbour-data")] == [
-        "Stacked",
-        "Different ID",
-    ]
+    (neighbour,) = embedded_data(output, "neighbour-data")
+    assert dict(neighbour["facts"])["Owner"] == "Stacked"
+
+
+def test_neighbours_fall_back_to_nested_parcel_path_for_place_scope(tmp_path):
+    subject = good_feature()
+    duplicate = good_feature(path=subject["properties"]["path"])
+    del duplicate["properties"]["ll_uuid"]
+    duplicate["properties"]["path"] = "/us/nj/camden/haddonfield"
+    near = write_response(tmp_path / "n.json", duplicate)
+    assert parcel_map.load_neighbours(near, [subject]) == ([], [])
+
+
+@pytest.mark.parametrize("outside", ["properties", "fields"])
+def test_neighbour_path_match_cannot_hide_out_of_scope_path(tmp_path, outside):
+    subject = good_feature()
+    other = good_feature(path=subject["properties"]["path"])
+    properties = other["properties"]
+    del properties["ll_uuid"]
+    source = properties if outside == "properties" else properties["fields"]
+    source["path"] = "/ca/on/example"
+    near = write_response(tmp_path / "n.json", other)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert drawn == []
+    assert warnings == ["Neighbour 0 skipped: Geometry lies outside the United States"]
 
 
 @pytest.mark.parametrize("all_candidates", [False, True])
 def test_neighbours_match_only_selected_subjects(tmp_path, all_candidates):
     first = good_feature(owner="First")
+    del first["properties"]["path"]
     second = _other(square(), owner="Second")
-    second["id"] = 0
     del second["properties"]["ll_uuid"]
-    del second["properties"]["path"]
+    second["properties"]["path"] = "/us/nj/camden/haddonfield/2"
     response = write_response(tmp_path / "r.json", first, second)
     near = write_response(tmp_path / "n.json", first, second)
     output = tmp_path / "m.html"
@@ -1013,19 +1029,49 @@ def test_neighbours_match_only_selected_subjects(tmp_path, all_candidates):
     )
 
 
-@pytest.mark.parametrize("invalid_id", [None, "", True, [], {}])
-def test_neighbours_keep_unidentifiable_parcels(tmp_path, invalid_id):
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/us/nj/camden",
+        "/us/nj/camden/haddonfield",
+        "/us/nj/camden/123",
+        "/us/nj/camden/haddonfield/zone",
+        "/us/nj/camden/haddonfield/١",
+        "/us/nj/camden/haddonfield/extra/1",
+        "/us/nj/camden/haddonfield/1/",
+        "/us/nj/camden/ /1",
+    ],
+)
+def test_neighbours_keep_unidentifiable_parcels(tmp_path, path):
     item = good_feature()
-    item["id"] = invalid_id
     del item["properties"]["ll_uuid"]
-    item["properties"]["path"] = "/us/nj/camden"  # A county alone cannot identify a parcel.
+    item["properties"]["path"] = path
     response = write_response(tmp_path / "r.json", item)
     near = write_response(tmp_path / "n.json", item)
     summary = parcel_map.render(response, tmp_path / "m.html", neighbours_path=near)
     assert summary["neighbours"] == 1
     assert summary["warnings"] == [
-        "Neighbour 0 may repeat a selected parcel because the records share no identifier"
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
     ]
+
+
+@pytest.mark.parametrize("neighbour_id", [7, 8, "007"])
+def test_feature_ids_alone_cannot_identify_neighbours(tmp_path, neighbour_id):
+    subject = good_feature()
+    other = _other(square(lon=-75.0289))
+    for record in (subject, other):
+        del record["properties"]["ll_uuid"]
+        del record["properties"]["path"]
+    subject["id"] = 7
+    other["id"] = neighbour_id
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", other)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, neighbours_path=near)
+    assert summary["neighbours"] == 1
+    assert len(summary["warnings"]) == 1
+    assert "may repeat a selected parcel" in summary["warnings"][0]
+    assert summary["warnings"][0] in output.read_text(encoding="utf-8")
 
 
 def test_bad_neighbour_is_skipped_with_warning(tmp_path):
@@ -1113,11 +1159,13 @@ def test_neighbours_cli_flag_from_extracted_skill(tmp_path):
     subject = good_feature()
     subject["id"] = 7
     del subject["properties"]["ll_uuid"]
+    duplicate = good_feature()
+    duplicate["id"] = 8
     other = _other(square(lon=-75.0289))
-    other["id"] = 8
+    other["id"] = 7
     other["properties"]["path"] = "/us/nj/camden/haddonfield/2"
     response = write_response(tmp_path / "r.json", subject)
-    near = write_response(tmp_path / "n.json", subject, other)
+    near = write_response(tmp_path / "n.json", duplicate, other)
     output = tmp_path / "map.html"
     result = subprocess.run(
         [sys.executable, "-I", str(helper), "render", str(response), str(output)]

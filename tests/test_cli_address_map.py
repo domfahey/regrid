@@ -5,7 +5,7 @@ import re
 import httpx
 import pytest
 from http_fixtures import install_bodies
-from map_fixtures import embedded_data, good_feature, write_response
+from map_fixtures import embedded_data, good_feature, square, write_response
 
 import regrid.offline.map
 from regrid import cli
@@ -254,6 +254,43 @@ def test_neighbours_preserves_both_responses_and_draws_only_other_parcels(
     summary = json.loads(captured.out)
     assert summary["neighbours"] == 1
     assert summary["neighbours_response"] == str(tmp_path / "m.neighbours.json")
+
+
+def test_neighbours_without_uuids_use_full_parcel_paths_not_feature_ids(
+    tmp_path, monkeypatch, capsys
+):
+    city = "/us/nj/camden/haddonfield"
+
+    def parcel(feature_id, path, lon):
+        item = good_feature(lat=39.9, lon=lon)
+        item["id"] = feature_id
+        item["properties"].pop("ll_uuid")
+        item["properties"]["path"] = path
+        item["geometry"] = square(lon=lon)
+        return item
+
+    subject = parcel(7, f"{city}/1", -75.03)
+    other = parcel(7, f"{city}/2", -75.029)
+    repeat = parcel(8, f"{city}/1", -75.03)
+    uncertain = parcel(7, city, -75.031)
+    address = {"parcels": {"features": [subject]}}
+    nearby = {"parcels": {"features": [other, repeat, uncertain]}}
+    seen = install_bodies(monkeypatch, [address, nearby])
+
+    out = tmp_path / "m.html"
+    assert cli.main(["address-map", "x", str(out), "--neighbours"]) == 0
+    captured = capsys.readouterr()
+    assert [r.url.path for r in seen] == ["/api/v2/parcels/address", "/api/v2/parcels/point"]
+    assert captured.err == "regrid: requests made: 2\n"
+    summary = json.loads(captured.out)
+    assert [item["geometry"] for item in embedded_data(out, "neighbour-data")] == [
+        other["geometry"],
+        uncertain["geometry"],
+    ]
+    assert summary["neighbours"] == 2
+    assert summary["warnings"] == [
+        "Neighbour 2 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
 
 
 def test_neighbours_skipped_without_coordinates(tmp_path, monkeypatch, capsys):

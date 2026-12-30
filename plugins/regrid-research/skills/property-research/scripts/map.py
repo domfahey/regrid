@@ -552,12 +552,9 @@ def _feature_data(
     }
 
 
-def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
-    if not isinstance(feature, dict):
-        raise MapError("Neighbour is not a parcel feature")
+def _neighbour_data(feature: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     properties = feature.get("properties")
     properties = properties if isinstance(properties, dict) else {}
-    _check_us_paths(feature)
     geometry = feature.get("geometry")
     if geometry is None:
         raise MapError("Neighbour has no boundary")
@@ -576,19 +573,19 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
     return data, dropped
 
 
-def _map_identifiers(feature: dict[str, Any]) -> dict[str, object]:
+def _map_identifiers(feature: dict[str, Any]) -> dict[str, str]:
     """Parcel identifiers in decreasing order of precedence."""
-    keys: dict[str, object] = {}
+    keys: dict[str, str] = {}
     uuid = feature_uuid(feature)
     if uuid is not None:
         keys["ll_uuid"] = uuid_key(uuid)
-    value = feature.get("id")
-    if type(value) is int or (isinstance(value, str) and value.strip()):
-        keys["id"] = _parcel_identity(feature)
-    path = _parcel_path(feature, _fields(feature))
-    # A state or county scope alone does not identify a parcel.
-    if isinstance(path, str) and re.fullmatch(r"/us/(?:[^/]+/){2,}[^/]+", path):
-        keys["path"] = path
+    # Root feature IDs can change between responses. A parcel path needs the
+    # numeric segment after the state, county and city to distinguish parcels.
+    for source in (feature.get("properties"), _fields(feature)):
+        path = source.get("path") if isinstance(source, dict) else None
+        if isinstance(path, str) and re.fullmatch(r"/us/(?:[^/\s]+/){3}[0-9]+", path):
+            keys["path"] = path
+            break
     return keys
 
 
@@ -598,7 +595,7 @@ def load_neighbours(
     """Exclude selected features or raw subject UUIDs from drawable neighbours."""
     # Group by available identifiers so each comparison uses the strongest shared
     # key, even when only some of the selected candidates have a UUID.
-    groups: dict[tuple[str, ...], dict[str, set[object]]] = {}
+    groups: dict[tuple[str, ...], dict[str, set[str]]] = {}
     for subject in subject_ids:
         keys = (
             {"ll_uuid": uuid_key(subject)}
@@ -629,10 +626,13 @@ def load_neighbours(
     drawn: list[dict[str, Any]] = []
     warnings: list[str] = []
     for number, feature in enumerate(features):
-        match = is_subject(feature) if isinstance(feature, dict) else False
-        if match:
-            continue
         try:
+            if not isinstance(feature, dict):
+                raise MapError("Neighbour is not a parcel feature")
+            _check_us_paths(feature)
+            match = is_subject(feature)
+            if match:
+                continue
             data, dropped = _neighbour_data(feature)
         except MapError as exc:
             warnings.append(f"Neighbour {number} skipped: {exc}")
@@ -641,7 +641,7 @@ def load_neighbours(
         if match is None:
             warnings.append(
                 f"Neighbour {number} may repeat a selected parcel "
-                "because the records share no identifier"
+                "because no UUID or full parcel path can be compared"
             )
         warnings.extend(f"Neighbour {number}: {text}" for text in dropped)
     return drawn, warnings
