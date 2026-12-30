@@ -84,7 +84,7 @@ with httpx.Client(follow_redirects=False, timeout=30) as client:
 ### Blast Radius *(Phase A pre-implementation estimate)*
 1. **Contract Tests (`tests/test_api_contract.py`)**: ~35 test assertions expecting `token=` in query strings updated to assert `x-regrid-token` header presence and absence of query token.
 2. **Mock Transports (`tests/test_client.py`, `tests/test_grids.py`)**: Parcel API v2 test doubles updated to inspect `request.headers.get("x-regrid-token")` (Tileserver/UTFGrid tests in `tests/test_grids.py` stayed on query `token=` under Phase B Option A).
-3. **Documentation (`README.md`, `architecture.md`, `SECURITY.md`)**: Update warnings regarding query-string token logging for Parcel API v2 requests.
+3. **Documentation (`README.md`, `docs/architecture.md`, `SECURITY.md`)**: Update warnings regarding query-string token logging for Parcel API v2 requests.
 
 ### Phase B Checklist (Completed 2026-12-13)
 - [x] Implement header injection (`x-regrid-token`) in `RegridClient._send()` for non-public Parcel API v2 requests (`_request()`).

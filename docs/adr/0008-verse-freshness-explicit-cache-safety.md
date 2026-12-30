@@ -23,5 +23,5 @@ Report published dates strictly without staleness judgements, and enforce defens
 
 ## References
 
-- [architecture.md](../../architecture.md#validation-and-compatibility)
+- [docs/architecture.md](../architecture.md#validation-and-compatibility)
 - `src/regrid/offline/freshness.py`, `src/regrid/cli.py`

@@ -25,5 +25,5 @@ Keep single-request client methods strictly single-request, and isolate bounded 
 ## References
 
 - [docs/proposals/017-sdk-bounded-pager.md](../proposals/017-sdk-bounded-pager.md)
-- [architecture.md](../../architecture.md#request-and-response-flow)
+- [docs/architecture.md](../architecture.md#request-and-response-flow)
 - `src/regrid/paging.py`, `src/regrid/cli.py`

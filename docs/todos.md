@@ -34,7 +34,7 @@ features/polish (`P2`–`P3`).
 ### P2 — Optional feature additions
 
 1. [ ] **County-level parcel attribute coverage helper (`Proposal 021`)** *(**decision**)*:
-   choose Option A (bounded single-state/county live fetcher after verifying Regrid's current external coverage URL), Option B (offline-only CSV parser `regrid coverage FILE --path /us/<st>/<county> --field FIELD` over a user-downloaded Regrid coverage CSV), or Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) in [docs/proposals/021-county-coverage-helper.md](docs/proposals/021-county-coverage-helper.md).
+   choose Option A (bounded single-state/county live fetcher after verifying Regrid's current external coverage URL), Option B (offline-only CSV parser `regrid coverage FILE --path /us/<st>/<county> --field FIELD` over a user-downloaded Regrid coverage CSV), or Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) in [docs/proposals/021-county-coverage-helper.md](proposals/021-county-coverage-helper.md).
 
 ### P3 — Optional directory polish
 
@@ -92,7 +92,7 @@ features/polish (`P2`–`P3`).
   `src/regrid/offline/fields.py` (synced to `plugins/regrid-research/skills/property-research/scripts/fields.py`),
   refactored `src/regrid/query_catalog.py` to delegate via a precomputed read-only `PARCEL_FIELDS`
   index (one canonical rule table under ADR 0005), updated `references/mcp-tools.md`, `SKILL.md`,
-  `references/cli.md`, ADR 0005, `architecture.md`, and `README.md`, and added unit, parity, and
+  `references/cli.md`, ADR 0005, `docs/architecture.md`, and `README.md`, and added unit, parity, and
   extracted-archive `python -I` regression tests.
 
 - [x] **Released SDK `0.9.0` (`sdk-v0.9.0`) and Regrid Research `0.9.13` (`regrid-research-v0.9.13`)** (2026-12-21, PR #53–#54):

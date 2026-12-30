@@ -23,6 +23,6 @@ Prioritize US parcel data across the SDK, CLI, offline helpers, field catalog, a
 ## References
 
 - [README.md](../../README.md#scope)
-- [architecture.md](../../architecture.md)
+- [docs/architecture.md](../architecture.md)
 - [docs/api-coverage.md](../api-coverage.md)
-- [todos.md](../../todos.md#not-doing-left-out-on-purpose)
+- [docs/todos.md](../todos.md#not-doing-left-out-on-purpose)

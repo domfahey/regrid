@@ -8,121 +8,22 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Added
 
-- **Distribution & plugin verification (`Makefile`, `scripts/verify_dist.py`, `.github/workflows/ci.yml`)**: added `make verify-dist` and `scripts/verify_dist.py --verify-plugins` (enabled in CI on Python 3.12) to verify built Cowork, Claude Code, and standalone skill ZIPs in `dist/` for archive integrity, required layout, credential-free `.mcp.json` templates, and embedded secrets.
+- **Distribution & plugin verification (`Makefile`, `scripts/verify_dist.py`, `.github/workflows/ci.yml`)**: added `make verify-dist` and `scripts/verify_dist.py --verify-plugins` (enabled in CI on Python 3.12) to verify Cowork, Claude Code, and standalone skill ZIPs in `dist/` for archive integrity, required layout, credential-free `.mcp.json` templates, and embedded secrets.
 
 ### Changed
 
-- **Development tooling & internal hygiene (`pyproject.toml`, `plugins/regrid-research/skills/property-research/scripts/workflow.py`, `tests/conftest.py`)**: raised the `ruff` dev dependency floor to `>=0.13` to match enabled `RUF059`, collapsed duplicated dict/list traversal branches in `workflow.py` (`_check_json_value()` and `_clone_json()`), and removed the unused `_eval_markexpr` test helper from `tests/conftest.py`.
+- **CI & development tooling (`.github/workflows/ci.yml`, `pyproject.toml`)**: narrowed automatic `push` (`main` only) and `pull_request` CI to Ubuntu Python 3.12 (with `browser-qa`), gating the Python 3.11/3.13/3.14 matrix and Windows suite behind manual `workflow_dispatch`; raised the `ruff` dev dependency floor to `>=0.13` to match enabled `RUF059`.
+- **Documentation & repository layout (`README.md`, `AGENTS.md`, `docs/`, `plugins/regrid-research/skills/property-research/references/`)**: streamlined `README.md` and `AGENTS.md` and moved `architecture.md`, `REFERENCE.md`, and `todos.md` into `docs/` (`docs/architecture.md`, `docs/reference.md`, `docs/todos.md`) alongside new `docs/cli.md` and `docs/verification.md`; clarified first-page missing/null `parcels` handling (`"complete": true` empty collection retaining siblings), `regrid validate-query` vs `regrid validate-query --validate-fields` / `fields.py validate-query`, path-prefixed UTFGrid rules (`docs/utfgrid.md`), neighbour-matching rules and possible-duplicate warnings (`references/map.md`), unique-key JSON requirements (`references/batch.md`), and Cycle 2–3 / hardening alignment across `README.md`, `AGENTS.md`, ADRs `0001`–`0003` and `0006`, Proposal `020`, `docs/parcel-schema-guidance.md`, `references/{cli.md,mcp-tools.md}`, and `evals/README.md`.
 
 ### Fixed
 
-- Neighbour matching falls back to the full US parcel path when either record lacks a non-blank `ll_uuid`, ignoring conflicting `path` values, feature IDs, and city or county paths (leaving uncertain outlines visible with a possible-duplicate warning). `feature_uuid()` ignores whitespace-only `ll_uuid` values, and `load_neighbours()` validates `subject_ids` inputs and subject US scope with `MapError`.
-
-- Replacing a supplementary Unicode field name with its raw surrogate pair no longer causes a schema cache lookup error.
-
-- Direct schema definitions reflect reordered fields and nested example keys after edits.
-
-- Malformed list and object TileJSON formats now return the standard format validation error.
-
-- List and object schema selectors raise the same validation error as other unknown schema names.
-
-- Query geometry validation rejects non-JSON objects that option serialization previously converted into request data.
-
-- Addon catalog lookup uses the schema string value for the packaged filename.
-
-- Public schema requests use the selected schema string even when supplied as an enum.
-
-- UTFGrid coordinate placeholders use the validated integers even for numeric enums.
-
-- Tile paths use validated coordinates and extensions when callers supply enum members.
-
-- Scalar parcel filters send string and numeric enum values consistently with array filters.
-
-- The plugin builder and verifier reject NaN and Infinity literals in JSON manifests.
-- Discovery readers reject non-finite trace numbers before they can produce invalid JSON records.
-- Manual discovery records reject non-object event lines consistently with the automated runner.
-- Manual and automated discovery trials reject conflicting JSON keys in trace events, including duplicate terminal statuses.
-- Discovery validation and staging reject blank or non-text tasks before creating trial workspaces.
-- Plugin builds and distribution checks reject duplicate JSON keys in manifests and MCP configurations.
-- Distribution checks report corrupt LZMA streams in wheels and plugin ZIPs as archive errors.
-- GET and POST smoke comparisons treat decimal strings and integers as the same parcel ID and keep booleans distinct.
-- Direct calls to `load_neighbours` accept unmodified subject UUIDs just like the map renderer.
-- SDK report details reject non-string object keys before transmission to prevent duplicate JSON keys.
-- A non-object parcel in a later page now returns an error and preserves the earlier pages for recovery.
-- Paging now retains shared records and removes records linked only to trimmed parcels across UUID spelling differences.
-- Full smoke lookups recognize the same parcel across compact and mixed-case UUID spellings.
-- Neighbour maps exclude the subject even when its UUID changes case or uses compact notation. Exported spelling stays unchanged.
-- Reusing SDK clients no longer consumes the full smoke check’s request budget with earlier calls.
-- Full smoke searches fail on malformed feature entries even when the first result is valid.
-- The full smoke check accepts long zero-padded decimal page IDs consistently with the SDK pager.
-- Unhashable paging operations now produce the same invalid-operation error as unknown names.
-- SDK response decoding rejects duplicate JSON keys that could hide an API error or discard results.
-- Freshness rejects duplicate JSON keys in saved county data and preserves ambiguous explicit cache files.
-- Offline map, export and merge reject duplicate JSON keys before conflicting IDs or fields can silently replace each other.
-- Paging rejects a shared progress and request dictionary before it can erase request options.
-- Bounded searches reject invalid progress containers before clearing them or making a request.
-- Packet and composability validation require nonblank text for the request and context.
-- Standalone fields and freshness commands report output encoding errors without a traceback.
-- Manual discovery commands report JSON nesting failures when reading or serializing records.
-- Matching empty or non-text input hashes now leave discovery comparisons incomplete.
-- Freshness limits cache reads to the original file size and discards changed snapshots.
-- Discovery comparisons reject malformed model lists and synthetic placeholders.
-- Failed checkpoint writes check file identity before removing a partial file on systems without hard links.
-- Checkpoint loading rejects duplicate JSON keys so one request total cannot silently replace another.
-- Custom field catalogs reject duplicate JSON keys before query validation, lookup or search.
-- Discovery validation and trial setup reject duplicate case IDs before selecting a prompt or invoking the CLI.
-- Trigger validation checks IDs and prompts for nonblank text before checking uniqueness.
-- Discovery validation rejects blank and non-text critical failure criteria.
-- The discovery runner keeps valid events around a trace line that exceeds the JSON nesting limit.
-- Discovery metadata rejects blank values and preserves apostrophes within unquoted text.
-- Discovery staging recognizes closing frontmatter markers only on their own line.
-- Wheel and plugin checks report encrypted ZIP entries and unsupported compression without a traceback.
-- Distribution checks report excessively nested plugin and smoke-test JSON as validation failures.
-- Plugin builds reject metadata encodings that would fail UTF-8 archive verification before publishing ZIPs.
-- Field generators limit stale output reads to the expected byte count plus one.
-- Distribution verification rejects files that also serve as directories, regardless of archive order.
-- Field generation replaces each output atomically so rewriting a linked target preserves the other file.
-
-- SDK GeoJSON strings reject duplicate keys before a second geometry can silently replace the first.
-- Parcel lookup rejects malformed numeric UUID spellings before they can be converted to another ID and sent.
-- UTFGrid discovery reports malformed IDNA hostnames through the sanitized template error.
-- Opt-in parcel validation rejects UUIDs containing signs, underscores, numeric prefixes or non-ASCII digits.
-- CLI JSON arguments and standalone `fields.py validate-query` inputs reject repeated object keys so later values cannot silently replace earlier filters.
-- Fixture validation no longer accepts JSON true as schema version 1.
-- Evaluation packets now reject malformed grading criteria just like composability fixtures.
-- Manual discovery recording rejects model aliases even when padded with whitespace.
-- The 15-minute discovery suite budget now includes the CLI version probe.
-- The discovery runner skips trials if the version probe returns only whitespace.
-- Discovery trace readers preserve Unicode line separators inside JSON strings.
-- Plugin rebuilds publish each ZIP atomically so interrupted or overlapping writes cannot corrupt it.
-- Plugin builds and verification reject Unicode digits and leading zeros in release versions.
-- The coverage gate rejects impossible percentages before converting them to floats.
-- Smoke checks retain same-cycle usage deltas when unrelated response metadata changes.
-
-- The full smoke check fails immediately if the first page does not advance strictly beyond offset zero.
-
-- Workflow updates check each distinct prior observation once when rejecting conflicting evidence.
-
-- Workflow creation rejects malformed input ID containers before a string can be split into individual row IDs.
-
-- Workflow checkpoints accept resubmitted tuple evidence after JSON reload while still distinguishing booleans from numbers.
-
-- Overlapping schema and smoke checks keep request logging disabled until all checks finish and restore the original logging level.
-
-- Query validation rejects nested object keys that would serialize to the same name and silently lose an operand.
-- The pager now removes list entries linked only to trimmed parcels, just as it does for FeatureCollections.
-- On filesystems without hard links, failed exclusive writes check file identity before removing partial output.
-- Paging and offline merge recognize numeric parcel IDs even when leading zeros exceed Python's integer digit limit.
-- Direct schema maps containing a field named `schema_` no longer acquire a null `schema` during serialization.
-- County date lookup now skips records rejected by the verse feature type check.
-- Parcel area checks now accept differences of exactly 5% in either direction.
-- **UTFGrid credential path boundary (`src/regrid/grids.py`)**: when `tiles_base_url` has a non-root path, `grid()` now rejects TileJSON templates that resolve outside that path (sibling paths, dot segments, encoded `/`) or contain nested percent-encoding such as `%252e` before sending the account token.
-- **Root-level `ll_uuid` in offline maps (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: `feature_uuid()` and CSV/GeoJSON export now fall back to a feature-root `ll_uuid` after `properties` and `properties.fields`, matching `paging.py`, so such subjects export their identifier and are excluded from neighbours.
-- **Paging preflight matches the bounded pager (`src/regrid/endpoints.py`)**: `validate_query(..., paging=True)`, `validate_query_offline(..., paging=True)`, and `regrid validate-query --paging` now raise `QueryPagingError` for `offset_id`, `return_count=True`, or `return_parcels=False` (which `paged_search()` rejects), and an explicit `offset_id` alongside an `order` filter is reported as a paging conflict rather than a plain `ValueError`.
-- **Overflowing JSON numbers in offline maps (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: saved responses with exponent-overflow literals such as `1e999` are now rejected as non-finite at load time, so `map` no longer displays `inf` facts while `export`/`merge` reject the same file.
-- **Coherent antimeridian map rendering (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: computed the `+360` antimeridian longitude shift once across all displayed subject geometries, fallback marker points, and neighbour outlines in `render_html()` so adjacent parcels on opposite sides of `180°` stay aligned.
-- **Schema check error classification (`src/regrid/schema_check.py`)**: validated `--base-url` via `ClientSettings` before constructing `RegridClient` so transport/proxy initialization `ValueError`s report `FAIL schema check initialization` (exit `1`) rather than `invalid --base-url` (exit `2`).
-- **Documentation alignment (`README.md`, `AGENTS.md`, `docs/adr/0001`–`0003`, `docs/proposals/020`, `docs/parcel-schema-guidance.md`)**: documented `paging stopped: record budget reached` in ADR `0003` and `README.md`, updated ADR `0001`–`0002` version notes, recorded Cycle 2 updates in Proposal `020`, and linked Proposal `021` from `docs/parcel-schema-guidance.md`.
+- **SDK request validation, enum serialization, and response decoding (`src/regrid/client.py`, `src/regrid/endpoints.py`, `src/regrid/requests.py`, `src/regrid/catalog.py`, `src/regrid/models.py`, `src/regrid/_uuid.py`)**: rejected duplicate JSON keys in API responses, GeoJSON string arguments, `report(..., details=...)` mappings (non-string keys), and nested query-filter keys colliding on JSON encoding; enforced strict 32-hex-digit `parcel_uuid()` validation in `parcel()` (rejecting malformed numeric spellings) and opt-in `ParcelFields` (rejecting signs, underscores, numeric prefixes, and non-ASCII digits); validated `query()` GeoJSON inputs before model coercion; serialized string/numeric `Enum` members by value across scalar query filters, `schema()`, `load_addon_catalog()`, `tile()`, and `grid()`, while returning standard validation errors for malformed list/object TileJSON formats and unhashable `list`/`dict` schema selectors; and fixed `SchemaResponse.field_definitions` caching/serialization for direct schema maps containing a `schema_` field, reordered fields/examples, and supplementary Unicode vs surrogate-pair keys.
+- **UTFGrid credential path boundary (`src/regrid/grids.py`)**: rejected TileJSON templates resolving outside a non-root `tiles_base_url` path prefix (sibling paths, dot segments, encoded `/`, or nested percent-encoding such as `%252e`) before sending `REGRID_TOKEN`, and reported malformed IDNA hostnames through the sanitized template `ValueError`.
+- **Bounded pagination & `validate-query --paging` preflight (`src/regrid/paging.py`, `src/regrid/endpoints.py`, `src/regrid/cli.py`)**: rejected `offset_id`, `return_count=True`, and `return_parcels=False` (and reported `offset_id` + `order` as `QueryPagingError`) in `validate_query(..., paging=True)`, `validate_query_offline(..., paging=True)`, and `regrid validate-query --paging`; rejected unhashable paging operations and invalid or aliased `progress` containers before mutating state or sending requests; rejected non-object entries in later `parcels.features` pages while preserving earlier pages for recovery; trimmed list siblings (in addition to `FeatureCollections`) and normalized UUID spellings when removing trimmed-parcel siblings; recognized zero-padded numeric cursor IDs exceeding Python's integer digit limit; and rejected duplicate JSON object keys in CLI JSON arguments.
+- **Offline maps, neighbour matching, and exports (`src/regrid/offline/map.py`, synced `scripts/map.py`)**: matched and excluded selected parcels from neighbours by normalized non-blank `ll_uuid` (ignoring whitespace-only values, checking `properties`, `properties.fields`, and feature root, and preserving exported spelling) or, when either record lacks a UUID, by non-conflicting full 5-segment US parcel path (rejecting malformed place segments `.`, `..`, `?`, `#`, and Unicode category-C control/format characters, ignoring feature IDs and city/county paths, and warning on uncertain outlines), while accepting unmodified subject UUIDs, raising `MapError` on invalid `subject_ids` and non-US subject paths in `load_neighbours()`, and skipping out-of-scope neighbours with warnings (`_check_us_paths` before matching); shifted antimeridian `+360` display longitudes coherently across subjects, fallback markers, and neighbours; rejected duplicate JSON keys and overflowing literals (`1e999`) at load time; accepted exact ±5% area tolerance boundaries; handled >4300-digit zero-padded parcel IDs in `merge`; and checked file identity before removing failed exclusive writes on systems without hard links.
+- **Offline freshness & field catalog helpers (`src/regrid/offline/freshness.py`, `src/regrid/offline/fields.py`, synced `scripts/freshness.py`, `scripts/fields.py`)**: rejected duplicate JSON keys in `verse` inputs, custom field catalogs, and `fields.py validate-query` inputs while preserving ambiguous explicit cache files; bounded freshness cache reads to the original file size, discarded changed snapshots, and skipped non-`Feature` county records; and reported stdout encoding errors without tracebacks.
+- **Regrid Research workflow helper (`plugins/regrid-research/skills/property-research/scripts/workflow.py`)**: validated `input_ids` containers at workflow creation, rejected duplicate JSON keys when loading checkpoints, checked file identity before removing partial checkpoints on systems without hard links, and accepted resubmitted tuple evidence across JSON reloads while distinguishing booleans from numbers and checking each distinct prior observation once.
+- **Live diagnostics, packaging, and eval tooling (`src/regrid/schema_check.py`, `src/regrid/live.py`, `src/regrid/live_full.py`, `src/regrid/_diagnostics.py`, `scripts/`, `plugins/regrid-research/evals/`)**: classified `ClientSettings` `--base-url` errors (exit `2`) separately from `schema_check` client initialization errors (exit `1`); preserved `suppress_logging()` nesting across overlapping diagnostics; hardened `live`/`live_full` cycle-date, initial-offset, first-page advancement, UUID/ID comparison, malformed-feature, and request-budget checks; hardened plugin build/verification (`NaN`/`Infinity`/duplicate keys, ASCII SemVer without leading zeros, corrupt LZMA/encrypted/unsupported ZIP errors, path/directory collisions, UTF-8 metadata, nesting limits, atomic publishing), field-generator atomic writes and bounded stale reads, and coverage-gate percentage parsing; and fixed discovery/eval validation and staging (non-finite/conflicting trace events, nesting-limit recovery, closing frontmatter markers with inline `---` dashes, preserving unmatched outer quotes/apostrophes, blank metadata, and non-object manual trace event lines, alongside nonblank tasks/criteria/context, unique case IDs, whitespace-padded aliases, version-probe budget/whitespace guards, Unicode line separators, malformed model lists, and boolean schema-version `true`).
 
 ## [SDK 0.10.0][sdk-v0.10.0] and [Regrid Research 0.9.14][regrid-research-v0.9.14] - 2026-12-26
 

@@ -107,7 +107,7 @@ Recommended application controls derived from the guide:
 
 ## Specification quirks handled in the SDK
 
-These upstream OpenAPI quirks from the supplied contract are handled in the SDK and documented in [docs/api-coverage.md](docs/api-coverage.md):
+These upstream OpenAPI quirks from the supplied contract are handled in the SDK and documented in [docs/api-coverage.md](api-coverage.md):
 
 - APNs are preserved as application strings despite the specification's integer type, retaining leading zeros, alphanumeric identifiers, and numeric precision.
 - `return_parcels` is sent explicitly by default (`True`) on endpoints that support it unless overridden, because its documented and schema defaults conflict.

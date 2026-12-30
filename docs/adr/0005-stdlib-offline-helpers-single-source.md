@@ -25,5 +25,5 @@ Keep offline helpers in `src/regrid/offline/` (`map.py`, `fields.py`, `freshness
 
 ## References
 
-- [architecture.md](../../architecture.md#components)
+- [docs/architecture.md](../architecture.md#components)
 - `src/regrid/offline/`, `scripts/sync_skill_helpers.py`, `tests/test_skill_helper_sync.py`

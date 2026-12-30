@@ -2,7 +2,7 @@
 
 Bug reports, documentation improvements, and focused pull requests are welcome.
 Read [AGENTS.md](AGENTS.md) for repository conventions and
-[architecture.md](architecture.md) for design boundaries. Follow the
+[docs/architecture.md](docs/architecture.md) for design boundaries. Follow the
 [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Development
@@ -21,13 +21,15 @@ make check
 
 `make check` runs lint, formatting checks, type checking, and mocked tests with
 at least 95% combined line/branch coverage overall and per module. No credentials are needed.
-Run `make e2e` for local HTTPS tests; OpenSSL and localhost sockets are required.
+Run `make help` to list all available targets, and `make e2e` for local HTTPS tests (OpenSSL
+and localhost sockets are required).
 For HTML map rendering changes, also run the opt-in headless-browser QA suite via
 `uv sync --group dev --group browser` and `make browser-qa` (which also runs in CI on
 Ubuntu Python 3.12 using vendored Leaflet; add `--live-cdn` via
 `.venv/bin/python -m pytest -m browser --live-cdn` to check live Leaflet/Esri loads).
 Do not run `make live` or `make live-full` as ordinary tests: they require your own account and may
-consume paid records. Never attach tokens, `.env`, private records, or unredacted
+consume paid records; see [docs/verification.md](docs/verification.md) for the full verification
+and release QA guide. Never attach tokens, `.env`, private records, or unredacted
 HTTP logs to issues or pull requests. Use synthetic fixtures.
 
 Add regression tests for behavior changes, preserve raw response/CLI compatibility,

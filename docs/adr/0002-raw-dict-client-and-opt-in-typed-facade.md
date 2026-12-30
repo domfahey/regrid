@@ -22,6 +22,6 @@ Split the client into two explicit layers on top of synchronous HTTPX and Pydant
 
 ## References
 
-- [architecture.md](../../architecture.md)
+- [docs/architecture.md](../architecture.md)
 - [docs/model-coverage.md](../model-coverage.md)
 - `src/regrid/client.py`, `src/regrid/typed.py`, `src/regrid/requests.py`, `src/regrid/models.py`

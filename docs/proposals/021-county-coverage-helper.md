@@ -31,7 +31,7 @@
   5. Keep coverage inspection completely separate from parcel retrieval and response validation — a published county fill rate does not establish the availability or accuracy of any individual parcel record.
 
 ### B. Contract Boundary
-Regrid's county attribute coverage report is published separately from the Parcel API v2 OpenAPI specification (`REFERENCE.md`, `docs/api-coverage.md`, `plugins/regrid-research/skills/property-research/references/endpoints.json`) and is not exposed by `/schemas/*` or Regrid's MCP server. Any integration must therefore decide whether to depend on an uncontracted external download surface (Option A), parse user-supplied local CSV exports offline (Option B), or leave coverage lookup outside the SDK/CLI surface (Option C).
+Regrid's county attribute coverage report is published separately from the Parcel API v2 OpenAPI specification (`docs/reference.md`, `docs/api-coverage.md`, `plugins/regrid-research/skills/property-research/references/endpoints.json`) and is not exposed by `/schemas/*` or Regrid's MCP server. Any integration must therefore decide whether to depend on an uncontracted external download surface (Option A), parse user-supplied local CSV exports offline (Option B), or leave coverage lookup outside the SDK/CLI surface (Option C).
 
 ---
 
@@ -91,11 +91,11 @@ Choose **Option B** or **Option C**, and **do not build Option A** unless Regrid
 - [ ] Wire `regrid coverage` into `_OFFLINE` in `src/regrid/cli.py` (no client, no token, no `requests made` stderr line).
 - [ ] If bundled into the skill: sync via `make sync`, update `plugins/regrid-research/skills/property-research/references/cli.md` (and `SKILL.md` within the 950-word cap), and update plugin/discovery tests.
 - [ ] Add unit tests (`>= 95%` module coverage gate), CLI offline tests, and an E2E subprocess test (`tests/test_e2e_inventory.py`).
-- [ ] Update `README.md`, `architecture.md`, `docs/parcel-schema-guidance.md`, `todos.md`, and `changelog.md`; run `make check && make e2e`.
+- [ ] Update `README.md`, `docs/architecture.md`, `docs/parcel-schema-guidance.md`, `docs/todos.md`, and `changelog.md`; run `make check && make e2e`.
 
 ### If Option C (Defer) is selected
 - [ ] Mark Proposal 021 as `Deferred (Option C)` with decision date.
-- [ ] Move the P2 item from `todos.md` `## Open` to `## Not doing (left out on purpose)` with rationale.
+- [ ] Move the P2 item from `docs/todos.md` `## Open` to `## Not doing (left out on purpose)` with rationale.
 - [ ] Update row `041` in `plans/README.md`.
 
 ### If Option A (Bounded Live Fetcher) is selected over recommendation

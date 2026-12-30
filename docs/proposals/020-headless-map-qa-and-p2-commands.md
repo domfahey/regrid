@@ -5,7 +5,7 @@
 | **Proposal ID** | 020 |
 | **Plan** | `plans/020-spike-headless-map-qa-and-p2-commands.md` |
 | **Status** | Implemented (2026-12-15: Decision 1 Approved, Decision 2 Built, Decision 3 Option C Deferred) |
-| **Scope** | `todos.md` P1 #1 (synthetic plain-browser map QA), P2 #3 (`owner-portfolio`), P2 #5 (`county-freshness`) |
+| **Scope** | `docs/todos.md` P1 #1 (synthetic plain-browser map QA), P2 #3 (`owner-portfolio`), P2 #5 (`county-freshness`) |
 
 ---
 
@@ -51,7 +51,7 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
 
 ---
 
-## 2. Decision Brief: `owner-portfolio` Command (`todos.md` P2 #3)
+## 2. Decision Brief: `owner-portfolio` Command (`docs/todos.md` P2 #3)
 
 ### Endpoint Constraint & Draft Workflow
 `endpoints.json` confirms `/parcels/owner` accepts only `owner`, `path`, `limit`, and `return_*` flags—it supports **neither** `return_count` **nor** `offset_id` paging (also reflected in `cli.md:29,53`). Building an `owner-portfolio` command therefore requires `/parcels/query` with `fields[owner][ilike]` (`owner` is `queryable: True`, `datatype: text`, `standardized: "some"` in `src/regrid/data/parcel_fields.json`) plus a required geographic scope (`path` or `geojson`):
@@ -75,7 +75,7 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
 
 ---
 
-## 3. Decision Brief: `county-freshness` Command & Host-Scoped Packaging (`todos.md` P2 #5)
+## 3. Decision Brief: `county-freshness` Command & Host-Scoped Packaging (`docs/todos.md` P2 #5)
 
 ### Constraint
 `/verse` is CLI-only (`regrid freshness --path /us/<st>/<county>`, cached in `~/.cache/regrid/verse.json`) and forbidden over MCP (`mcp-tools.md`, `cli.md`, `tests/test_claude_plugins.py`). `scripts/build_claude_plugins.py` packages every `plugins/regrid-research/commands/*.md` identically into both `regrid-research-claude-code` and `regrid-research-cowork`.
@@ -104,4 +104,4 @@ Automated plain-browser QA verifies `map.py` HTML/JS/DOM/XSS behavior only. It d
   - [x] Authored `plugins/regrid-research/commands/owner-portfolio.md` obeying `tests/test_claude_plugins.py`; generalized `test_command_uses_skill_prefixed_paths_and_states_hosts` + added `test_owner_portfolio_command_is_bounded_and_scoped` (Cycle 2 PR #54 updated Step 1 to `return_parcels=false` without `limit=1` and wired Step 4 to offline `map.py merge` before CSV export).
   - [x] Shipped in plugin `0.9.12` (PR #52) with `.claude-plugin/icon.png` (`0` strict validator warnings), updated `changelog.md` and `map-hosts-0.9.12.json`, and verified `make eval-validate`, `claude plugin validate ./plugins/regrid-research --strict`, `make browser-qa` (offline + `--live-cdn`), and `make check`.
 - **Decision 3 (Deferred — Option C):**
-  - Left unimplemented by design; recorded in `todos.md` under `Not doing (left out on purpose)`.
+  - Left unimplemented by design; recorded in `docs/todos.md` under `Not doing (left out on purpose)`.

@@ -46,7 +46,7 @@ To support richer offline inspection without bloating the compact skill catalog 
 - **Storage Layout**: Separate JSON files under `src/regrid/data/`:
   - `zoning_fields.json` (26 fields)
   - `building_fields.json` (19 fields)
-  - `address_fields.json` (36 fields — note: 36 returned live on 2026-11-25/26, reconciling the 37 count in `todos.md:43`)
+  - `address_fields.json` (36 fields — note: 36 returned live on 2026-11-25/26, reconciling the 37 count in `docs/todos.md:43`)
   - `enhanced_ownership_fields.json` (60 fields)
 - **CLI & Helper UX**:
   - `regrid fields --schema zoning explain max_far`

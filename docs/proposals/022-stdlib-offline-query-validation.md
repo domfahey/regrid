@@ -151,7 +151,7 @@
   - `tests/test_offline_fields.py`: `validate-query` CLI happy paths (inline JSON, `@file`, `--catalog`, `--allow-unknown-fields`, `--paging`), 3-state `queryable` parity (`true` / `false` / `null`-omitted `census_*_school_district`), `usps_vacancy`/`rdi` and `zoning` exceptions, 1–4 field limits, trailing-newline field/op names, `NaN`/`Infinity`/`-Infinity`/`1e400`, lone surrogates, deep nesting (`_MAX_JSON_DEPTH`), zero value echo on stderr, non-parcel `--schema` rejection, `--catalog` + `--schema` conflict, and extracted standalone skill archive `python -I` isolated smoke test (`test_fields_helper_runs_from_extracted_archive`).
   - `tests/test_query_catalog.py`: cross-check parity between `regrid.query_catalog.validate_catalog_filters()`, `regrid.endpoints.validate_query_offline()`, and `regrid.offline.fields.validate_query_filters()` across valid, invalid, `allow_unknown`, and `paging` cases (including `{"custom_unknown": {"order": "ASC"}}` with `paging=True`).
   - `tests/test_claude_plugins.py`: assert `mcp-tools.md` routes to `scripts/fields.py` `validate-query`, `SKILL.md` `< 950` words, and `test_skill_helper_sync.py` (`python -I -S` + zero `regrid` imports) stays green.
-- [x] Update `README.md`, `architecture.md`, `docs/adr/0005-stdlib-offline-helpers-single-source.md`, `changelog.md`, and `todos.md` (plus plugin version bump & `evals/results/map-hosts-<version>.json` if releasing a plugin version).
+- [x] Update `README.md`, `docs/architecture.md`, `docs/adr/0005-stdlib-offline-helpers-single-source.md`, `changelog.md`, and `docs/todos.md` (plus plugin version bump & `evals/results/map-hosts-<version>.json` if releasing a plugin version).
 - [x] Run verification gates:
   - `make sync` / `.venv/bin/python scripts/sync_skill_helpers.py --check`
   - `make check` (expanded Ruff lint, format-check, `mypy --strict`, pytest with `>= 95%` per-module line+branch coverage)
@@ -166,4 +166,4 @@
 
 ### If Option C (Defer) is selected
 - [ ] Mark Proposal 022 as `Deferred (Option C)` with decision date.
-- [ ] Record the rationale in `todos.md` under `## Not doing (left out on purpose)` and keep `references/mcp-tools.md:122-134` aligned during future `query_catalog.py` changes.
+- [ ] Record the rationale in `docs/todos.md` under `## Not doing (left out on purpose)` and keep `references/mcp-tools.md:122-134` aligned during future `query_catalog.py` changes.

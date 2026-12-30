@@ -25,6 +25,6 @@ Render maps and export GIS files strictly offline from saved responses with expl
 
 ## References
 
-- [architecture.md](../../architecture.md#validation-and-compatibility)
-- [todos.md](../../todos.md#not-doing-left-out-on-purpose)
+- [docs/architecture.md](../architecture.md#validation-and-compatibility)
+- [docs/todos.md](../todos.md#not-doing-left-out-on-purpose)
 - `src/regrid/offline/map.py`, `plugins/regrid-research/skills/property-research/references/map.md`

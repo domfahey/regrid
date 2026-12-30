@@ -25,5 +25,5 @@ Split transport authentication explicitly by API surface and enforce strict cred
 
 - [docs/proposals/019-header-auth-parcel-api-v2.md](../proposals/019-header-auth-parcel-api-v2.md)
 - [SECURITY.md](../../SECURITY.md)
-- [architecture.md](../../architecture.md#credentials-and-errors)
+- [docs/architecture.md](../architecture.md#credentials-and-errors)
 - `src/regrid/client.py`, `src/regrid/config.py`, `src/regrid/grids.py`
