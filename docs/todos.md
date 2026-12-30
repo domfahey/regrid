@@ -33,8 +33,7 @@ features/polish (`P2`–`P3`).
 
 ### P2 — Optional feature additions
 
-1. [ ] **County-level parcel attribute coverage helper (`Proposal 021`)** *(**decision**)*:
-   choose Option A (bounded single-state/county live fetcher after verifying Regrid's current external coverage URL), Option B (offline-only CSV parser `regrid coverage FILE --path /us/<st>/<county> --field FIELD` over a user-downloaded Regrid coverage CSV), or Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) in [docs/proposals/021-county-coverage-helper.md](proposals/021-county-coverage-helper.md).
+*No open P2 items.*
 
 ### P3 — Optional directory polish
 
@@ -251,5 +250,6 @@ features/polish (`P2`–`P3`).
 - `/regrid-research:county-freshness` slash command (Proposal 020 Option C: `/verse` is
   CLI-only via `regrid freshness`, and `SKILL.md` + `references/cli.md` already route it
   cleanly without shipping a Cowork dead-end command).
+- County-level parcel attribute coverage helper ([Proposal 021](proposals/021-county-coverage-helper.md) Option C, deferred 2026-12-30: retain `ParcelField.coverage_column` as catalog metadata rather than maintaining a parser for an unversioned external CSV).
 - Regrid tile overlays inside the map page (would expose a token in the page).
 - Canadian routes beyond existing SDK support, Regrid Global, and the Batch API.

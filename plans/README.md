@@ -94,7 +94,7 @@ Follow-up audit conducted on **2026-12-20** from commit `a1502f7` (`main`, post-
 | 038 | `DIR-01` | Offline multi-page response merge (`regrid.offline.map.merge_responses`, `map.py merge`, `regrid merge`) | P2 | M | direction | 021 | DONE (`feat/improve-round-2`) |
 | 039 | `DIR-02` | Offline CLI query validation (`regrid validate-query` backed by `endpoints.validate_query_offline`) | P2 | S | direction | 023 | DONE (`feat/improve-round-2`) |
 | 040 | `DIR-03` | Zero-token 5-catalog public schema-drift check (`regrid.schema_check`, `make schema-check`, plus 5-catalog UTC check in `live_full.py`) | P2 | S | direction | — | DONE (`feat/improve-round-2`) |
-| 041 | `DIR-04` | Grounded parcel catalog `units` (26 fields) & local-search `aliases` (48 fields) (Phase A) + county coverage helper design spike (Phase B) | P3 | M | direction | — | DONE (Phase A units/aliases built; Phase B county coverage spike in [docs/proposals/021-county-coverage-helper.md](../docs/proposals/021-county-coverage-helper.md); awaiting maintainer decision) |
+| 041 | `DIR-04` | Grounded parcel catalog `units` (26 fields) & local-search `aliases` (48 fields) (Phase A) + county coverage helper design spike (Phase B) | P3 | M | direction | — | DONE (Phase A units/aliases built; Phase B county coverage spike in [docs/proposals/021-county-coverage-helper.md](../docs/proposals/021-county-coverage-helper.md); Option C deferred, 2026-12-30) |
 
 ### Cycle 2 Dependency Notes
 

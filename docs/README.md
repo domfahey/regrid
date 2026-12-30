@@ -32,7 +32,7 @@ Settled architectural records live in [adr/README.md](adr/README.md) (ADRs `0001
 | [proposals/018-offline-field-catalog-and-addons.md](proposals/018-offline-field-catalog-and-addons.md) | Implemented | Complete offline US parcel catalog metadata and 4 addon schema snapshots |
 | [proposals/019-header-auth-parcel-api-v2.md](proposals/019-header-auth-parcel-api-v2.md) | Implemented | `x-regrid-token` header authentication for Parcel API v2 |
 | [proposals/020-headless-map-qa-and-p2-commands.md](proposals/020-headless-map-qa-and-p2-commands.md) | Implemented | Headless Playwright map QA, `owner-portfolio` command, and `county-freshness` deferral |
-| [proposals/021-county-coverage-helper.md](proposals/021-county-coverage-helper.md) | Proposed | County-level parcel attribute fill-rate lookup (`DIR-04` Phase B; awaiting decision) |
+| [proposals/021-county-coverage-helper.md](proposals/021-county-coverage-helper.md) | Deferred | County-level parcel attribute fill-rate lookup (`DIR-04` Phase B; Option C selected) |
 | [proposals/022-stdlib-offline-query-validation.md](proposals/022-stdlib-offline-query-validation.md) | Implemented | Stdlib offline `/parcels/query` filter validation in `regrid.offline.fields` |
 
 ## Related Project Docs

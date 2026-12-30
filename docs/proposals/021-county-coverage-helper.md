@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | **Proposal ID** | 021 |
-| **Status** | Proposed — awaiting maintainer decision |
-| **Maintainer Decision Required** | Select Option A (bounded live fetcher), Option B (offline CSV parser), or Option C (defer) |
+| **Status** | Deferred (Option C selected, 2026-12-30) |
+| **Maintainer Decision** | Option C (defer — retain `ParcelField.coverage_column` as catalog metadata only) |
 | **Scope** | Optional county-level field fill-rate lookup keyed by `ParcelField.coverage_column` (`{field}_pct`); `DIR-04` Phase A (`units` & `aliases`) is already implemented |
 
 ---
@@ -13,8 +13,8 @@
 
 | Decision Gate | Options / Recommendation | Maintainer Choice |
 |---|---|---|
-| **1. County Coverage Helper Architecture** | **Option A**: Bounded single-state/county live coverage fetcher with explicit cache (similar to `regrid freshness`).<br>**Option B**: Offline-only CSV parser (`regrid coverage FILE --path /us/<st>/<county> --field FIELD`) over a user-downloaded Regrid coverage CSV.<br>**Option C**: Defer — retain `ParcelField.coverage_column` as catalog metadata only.<br>**Recommendation**: **Option B** (if scripted fill-rate inspection is wanted) or **Option C** (to avoid maintaining a parser for an external non-OpenAPI surface); avoid **Option A**'s brittle external scraping. | `[ ] Option A`<br>`[ ] Option B`<br>`[ ] Option C` |
-| **2. Live Coverage URL Probe *(Option A only)*** | Authorize a bounded, zero-parcel-charge check of Regrid's current external coverage download/API URL before writing any network client code? | `[ ] N/A (Option B/C)`<br>`[ ] Authorize probe` |
+| **1. County Coverage Helper Architecture** | **Option A**: Bounded single-state/county live coverage fetcher with explicit cache (similar to `regrid freshness`).<br>**Option B**: Offline-only CSV parser (`regrid coverage FILE --path /us/<st>/<county> --field FIELD`) over a user-downloaded Regrid coverage CSV.<br>**Option C**: Defer — retain `ParcelField.coverage_column` as catalog metadata only.<br>**Recommendation**: **Option B** (if scripted fill-rate inspection is wanted) or **Option C** (to avoid maintaining a parser for an external non-OpenAPI surface); avoid **Option A**'s brittle external scraping. | `[ ] Option A`<br>`[ ] Option B`<br>`[x] Option C` |
+| **2. Live Coverage URL Probe *(Option A only)*** | Authorize a bounded, zero-parcel-charge check of Regrid's current external coverage download/API URL before writing any network client code? | `[x] N/A (Option B/C)`<br>`[ ] Authorize probe` |
 
 ---
 
@@ -83,7 +83,7 @@ Choose **Option B** or **Option C**, and **do not build Option A** unless Regrid
 
 ---
 
-## 6. Phase B Implementation Checklist (Contingent on Maintainer Decision)
+## 6. Phase B Implementation Checklist (Option C Selected)
 
 ### If Option B (Offline CSV Parser) is selected
 - [ ] Inspect one real user-supplied Regrid coverage CSV header/sample row to lock county-key and percentage-format handling (zero scraping).
@@ -94,9 +94,9 @@ Choose **Option B** or **Option C**, and **do not build Option A** unless Regrid
 - [ ] Update `README.md`, `docs/architecture.md`, `docs/parcel-schema-guidance.md`, `docs/todos.md`, and `changelog.md`; run `make check && make e2e`.
 
 ### If Option C (Defer) is selected
-- [ ] Mark Proposal 021 as `Deferred (Option C)` with decision date.
-- [ ] Move the P2 item from `docs/todos.md` `## Open` to `## Not doing (left out on purpose)` with rationale.
-- [ ] Update row `041` in `plans/README.md`.
+- [x] Mark Proposal 021 as `Deferred (Option C)` with decision date.
+- [x] Move the P2 item from `docs/todos.md` `## Open` to `## Not doing (left out on purpose)` with rationale.
+- [x] Update row `041` in `plans/README.md`.
 
 ### If Option A (Bounded Live Fetcher) is selected over recommendation
 - [ ] Execute authorized zero-parcel-charge probe of Regrid's current coverage download URL to confirm per-state/county scoping, HTTPS stability, auth requirements, and licensing.
