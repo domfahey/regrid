@@ -1,5 +1,6 @@
 """Parcel geometry is validated offline and cross-checked against the recorded area."""
 
+import collections
 import csv
 import importlib.util
 import io
@@ -941,6 +942,160 @@ def test_neighbours_drawn_and_subject_excluded(tmp_path):
     assert len(json.loads(blocks["neighbour-data"])) == 1
 
 
+@pytest.mark.parametrize("missing", ["subject", "neighbour", "both"])
+def test_neighbours_match_full_parcel_path_when_uuid_missing(tmp_path, missing):
+    subject = good_feature()
+    subject["id"] = 7
+    # The same parcel can have different feature IDs in two API responses.
+    duplicate = good_feature(path=subject["properties"]["path"])
+    del duplicate["properties"]["path"]
+    duplicate["id"] = 8
+    other = _other(square(lon=-75.0289))
+    other["id"] = 7
+    other["properties"]["path"] = "/us/nj/camden/haddonfield/2"
+    if missing in ("subject", "both"):
+        del subject["properties"]["ll_uuid"]
+    if missing in ("neighbour", "both"):
+        del duplicate["properties"]["ll_uuid"]
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", duplicate, other)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, neighbours_path=near)
+    assert summary["neighbours"] == 1
+    assert summary["warnings"] == []
+    assert [item["geometry"] for item in embedded_data(output, "neighbour-data")] == [
+        other["geometry"]
+    ]
+
+
+def test_neighbours_prefer_shared_uuids_over_parcel_paths(tmp_path):
+    subject = good_feature()
+    duplicate = good_feature()
+    duplicate["properties"]["path"] = "/us/nj/camden/haddonfield/2"
+    stacked = _other(square(), owner="Stacked")
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", duplicate, stacked)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, neighbours_path=near)
+    assert summary["neighbours"] == 1
+    assert summary["warnings"] == []
+    (neighbour,) = embedded_data(output, "neighbour-data")
+    assert dict(neighbour["facts"])["Owner"] == "Stacked"
+
+
+def test_neighbours_fall_back_to_nested_parcel_path_for_place_scope(tmp_path):
+    subject = good_feature()
+    duplicate = good_feature(path=subject["properties"]["path"])
+    del duplicate["properties"]["ll_uuid"]
+    duplicate["properties"]["path"] = "/us/nj/camden/haddonfield"
+    near = write_response(tmp_path / "n.json", duplicate)
+    assert parcel_map.load_neighbours(near, [subject]) == ([], [])
+
+
+@pytest.mark.parametrize("outside", ["properties", "fields"])
+def test_neighbour_path_match_cannot_hide_out_of_scope_path(tmp_path, outside):
+    subject = good_feature()
+    other = good_feature(path=subject["properties"]["path"])
+    properties = other["properties"]
+    del properties["ll_uuid"]
+    source = properties if outside == "properties" else properties["fields"]
+    source["path"] = "/ca/on/example"
+    near = write_response(tmp_path / "n.json", other)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert drawn == []
+    assert warnings == ["Neighbour 0 skipped: Geometry lies outside the United States"]
+
+
+@pytest.mark.parametrize("outside", ["properties", "fields"])
+def test_neighbour_uuid_match_cannot_hide_out_of_scope_path(tmp_path, outside):
+    subject = good_feature()
+    other = good_feature(path=subject["properties"]["path"])
+    properties = other["properties"]
+    source = properties if outside == "properties" else properties["fields"]
+    source["path"] = "/ca/on/example"
+    near = write_response(tmp_path / "n.json", other)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert drawn == []
+    assert warnings == [f"Neighbour 0 skipped: {parcel_map.OUTSIDE_US}"]
+
+
+@pytest.mark.parametrize("all_candidates", [False, True])
+def test_neighbours_match_only_selected_subjects(tmp_path, all_candidates):
+    first = good_feature(owner="First")
+    del first["properties"]["path"]
+    second = _other(square(), owner="Second")
+    del second["properties"]["ll_uuid"]
+    second["properties"]["path"] = "/us/nj/camden/haddonfield/2"
+    response = write_response(tmp_path / "r.json", first, second)
+    near = write_response(tmp_path / "n.json", first, second)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(
+        response,
+        output,
+        neighbours_path=near,
+        all_candidates=all_candidates,
+        index=None if all_candidates else 0,
+    )
+    assert summary["neighbours"] == (0 if all_candidates else 1)
+    assert len(summary["warnings"]) == (0 if all_candidates else 1)
+    assert [dict(item["facts"])["Owner"] for item in embedded_data(output, "neighbour-data")] == (
+        [] if all_candidates else ["Second"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/us/nj/camden",
+        "/us/nj/camden/haddonfield",
+        "/us/nj/camden/123",
+        "/us/nj/camden/haddonfield/zone",
+        "/us/nj/camden/haddonfield/١",
+        "/us/nj/camden/haddonfield/extra/1",
+        "/us/nj/camden/haddonfield/1/",
+        "/us/nj/camden/ /1",
+        "/us/./camden/haddonfield/1",
+        "/us/nj/../haddonfield/1",
+        "/us/nj/camden/haddonfield?a=1/1",
+        "/us/nj/camden/haddonfield#x/1",
+        "/us/\x00/camden/haddonfield/1",
+        "/us/nj/\u200b/haddonfield/1",
+    ],
+)
+def test_neighbours_keep_unidentifiable_parcels(tmp_path, path):
+    item = good_feature()
+    del item["properties"]["ll_uuid"]
+    item["properties"]["path"] = path
+    response = write_response(tmp_path / "r.json", item)
+    near = write_response(tmp_path / "n.json", item)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, neighbours_path=near)
+    assert summary["neighbours"] == 1
+    assert summary["warnings"] == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
+    assert [n["geometry"] for n in embedded_data(output, "neighbour-data")] == [item["geometry"]]
+
+
+@pytest.mark.parametrize("neighbour_id", [7, 8, "007"])
+def test_feature_ids_alone_cannot_identify_neighbours(tmp_path, neighbour_id):
+    subject = good_feature()
+    other = _other(square(lon=-75.0289))
+    for record in (subject, other):
+        del record["properties"]["ll_uuid"]
+        del record["properties"]["path"]
+    subject["id"] = 7
+    other["id"] = neighbour_id
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", other)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, neighbours_path=near)
+    assert summary["neighbours"] == 1
+    assert len(summary["warnings"]) == 1
+    assert "may repeat a selected parcel" in summary["warnings"][0]
+    assert summary["warnings"][0] in output.read_text(encoding="utf-8")
+
+
 def test_bad_neighbour_is_skipped_with_warning(tmp_path):
     bad = _other({"type": "Point", "coordinates": [-75.03, 39.9]})
     response = write_response(tmp_path / "r.json", good_feature())
@@ -1023,8 +1178,16 @@ def test_neighbours_cli_flag_from_extracted_skill(tmp_path):
     with ZipFile(archives[-1]) as archive:
         archive.extractall(tmp_path / "extracted")
     helper = tmp_path / "extracted/property-research/scripts/map.py"
-    response = write_response(tmp_path / "r.json", good_feature())
-    near = write_response(tmp_path / "n.json", _other(square(lon=-75.0289)))
+    subject = good_feature()
+    subject["id"] = 7
+    del subject["properties"]["ll_uuid"]
+    duplicate = good_feature()
+    duplicate["id"] = 8
+    other = _other(square(lon=-75.0289))
+    other["id"] = 7
+    other["properties"]["path"] = "/us/nj/camden/haddonfield/2"
+    response = write_response(tmp_path / "r.json", subject)
+    near = write_response(tmp_path / "n.json", duplicate, other)
     output = tmp_path / "map.html"
     result = subprocess.run(
         [sys.executable, "-I", str(helper), "render", str(response), str(output)]
@@ -1034,6 +1197,7 @@ def test_neighbours_cli_flag_from_extracted_skill(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["neighbours"] == 1
+    assert embedded_data(output, "neighbour-data")[0]["geometry"] == other["geometry"]
 
 
 CORE_COLUMNS = [
@@ -1483,6 +1647,20 @@ def test_feature_uuid_prefers_top_level_then_fields():
     assert uuid({"properties": {"fields": {"ll_uuid": ""}}}) is None
     assert uuid({"properties": []}) is None
     assert uuid({}) is None
+
+
+def test_feature_uuid_ignores_whitespace_only_values():
+    uuid = parcel_map.feature_uuid
+    assert uuid({"properties": {"ll_uuid": " ", "fields": {"ll_uuid": "b"}}}) == "b"
+    assert (
+        uuid({"ll_uuid": "root", "properties": {"ll_uuid": "\t", "fields": {"ll_uuid": " "}}})
+        == "root"
+    )
+    assert (
+        uuid({"ll_uuid": " \t\n", "properties": {"ll_uuid": " ", "fields": {"ll_uuid": "\t"}}})
+        is None
+    )
+    assert uuid({"properties": {"ll_uuid": "   "}}) is None
 
 
 def test_export_reads_fields_only_ll_uuid(tmp_path):
@@ -2821,3 +2999,329 @@ def test_load_neighbours_accepts_raw_subject_ids(tmp_path):
     uuid = "123e4567-e89b-42d3-a456-426614174000"
     near = write_response(tmp_path / "n.json", _root_only(uuid))
     assert parcel_map.load_neighbours(near, {uuid}) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("bad_subjects", "expected_message"),
+    [
+        (good_feature(), "Subject identifiers must be a collection of parcel features or UUIDs"),
+        ({}, "Subject identifiers must be a collection of parcel features or UUIDs"),
+        (
+            "00000000-0000-4000-8000-000000000001",
+            "Subject identifiers must be a collection of parcel features or UUIDs",
+        ),
+        (
+            b"00000000-0000-4000-8000-000000000001",
+            "Subject identifiers must be a collection of parcel features or UUIDs",
+        ),
+        (
+            bytearray(b"abc"),
+            "Subject identifiers must be a collection of parcel features or UUIDs",
+        ),
+        (None, "Subject identifiers must be a collection of parcel features or UUIDs"),
+        (123, "Subject identifiers must be a collection of parcel features or UUIDs"),
+        ([""], "Subject UUID cannot be empty"),
+        (["   "], "Subject UUID cannot be empty"),
+        (["\t\n"], "Subject UUID cannot be empty"),
+        ({""}, "Subject UUID cannot be empty"),
+        ({"   "}, "Subject UUID cannot be empty"),
+        (["00000000-0000-4000-8000-000000000001", ""], "Subject UUID cannot be empty"),
+        ([123], "Subject identifier must be a parcel feature or UUID string"),
+        ([None], "Subject identifier must be a parcel feature or UUID string"),
+        ({123}, "Subject identifier must be a parcel feature or UUID string"),
+        ({None}, "Subject identifier must be a parcel feature or UUID string"),
+        ([good_feature(), 123], "Subject identifier must be a parcel feature or UUID string"),
+    ],
+)
+def test_load_neighbours_rejects_invalid_subject_ids(tmp_path, bad_subjects, expected_message):
+    near = write_response(tmp_path / "n.json", _other(square(lon=-75.0289)))
+    with pytest.raises(MapError, match=expected_message):
+        parcel_map.load_neighbours(near, bad_subjects)
+
+
+def test_load_neighbours_accepts_valid_subject_collections(tmp_path):
+    subject = good_feature()
+    uuid = subject["properties"]["ll_uuid"]
+    other_uuid = _other(square(lon=-75.0289), n=2, owner="OtherUuid")
+    path_only = _other(square(lon=-75.0278), n=3, owner="PathOnly")
+    del path_only["properties"]["ll_uuid"]
+    path_only["properties"]["path"] = "/us/nj/camden/haddonfield/3"
+    unidentifiable = _other(square(lon=-75.0267), n=4, owner="Unknown")
+    del unidentifiable["properties"]["ll_uuid"]
+    del unidentifiable["properties"]["path"]
+
+    near_both = write_response(tmp_path / "near_both.json", subject, unidentifiable)
+    for empty in ([], set()):
+        drawn, warnings = parcel_map.load_neighbours(near_both, empty)
+        assert [dict(n["facts"])["Owner"] for n in drawn] == [parcel_map.MISSING, "Unknown"]
+        assert [n["geometry"] for n in drawn] == [
+            subject["geometry"],
+            unidentifiable["geometry"],
+        ]
+        assert warnings == []
+
+    for collection in (
+        frozenset({uuid}),
+        collections.deque([uuid]),
+        (item for item in [uuid]),
+    ):
+        drawn, warnings = parcel_map.load_neighbours(near_both, collection)
+        assert len(drawn) == 1
+        assert dict(drawn[0]["facts"])["Owner"] == "Unknown"
+        assert drawn[0]["geometry"] == unidentifiable["geometry"]
+        assert warnings == [
+            "Neighbour 1 may repeat a selected parcel because no UUID or full parcel path can be compared"
+        ]
+
+    near_uuid = write_response(tmp_path / "near_uuid.json", subject, other_uuid)
+    for collection in ([uuid], (uuid,), (item for item in [subject])):
+        drawn, warnings = parcel_map.load_neighbours(near_uuid, collection)
+        assert len(drawn) == 1
+        assert dict(drawn[0]["facts"])["Owner"] == "OtherUuid"
+        assert drawn[0]["geometry"] == other_uuid["geometry"]
+        assert warnings == []
+
+    distinct = _other(square(lon=-75.0256), n=5, owner="Distinct")
+    distinct["properties"]["path"] = "/us/nj/camden/haddonfield/5"
+    near_mixed = write_response(tmp_path / "near_mixed.json", subject, path_only, distinct)
+    drawn, warnings = parcel_map.load_neighbours(near_mixed, [uuid, path_only])
+    assert len(drawn) == 1
+    assert dict(drawn[0]["facts"])["Owner"] == "Distinct"
+    assert drawn[0]["geometry"] == distinct["geometry"]
+    assert warnings == []
+
+
+@pytest.mark.parametrize("outside", ["properties", "fields"])
+def test_load_neighbours_rejects_non_us_subject_paths(tmp_path, outside):
+    subject = good_feature(path="/us/nj/camden/haddonfield/1")
+    target = subject["properties"] if outside == "properties" else subject["properties"]["fields"]
+    target["path"] = "/ca/on/example"
+    near = write_response(tmp_path / "n.json", _other(square(lon=-75.0289)))
+    with pytest.raises(MapError, match="outside the United States"):
+        parcel_map.load_neighbours(near, [subject])
+
+
+def test_whitespace_only_uuids_do_not_collide_across_distinct_paths(tmp_path):
+    subject = good_feature(path="/us/nj/camden/haddonfield/1")
+    subject["properties"]["ll_uuid"] = "   "
+    other = _other(square(lon=-75.0289), path="/us/nj/camden/haddonfield/2", owner="Other")
+    other["properties"]["ll_uuid"] = "   "
+    other["properties"]["path"] = "/us/nj/camden/haddonfield/2"
+    near = write_response(tmp_path / "diff.json", other)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == other["geometry"]
+    assert dict(drawn[0]["facts"])["Owner"] == "Other"
+    assert dict(drawn[0]["facts"])["Path"] == "/us/nj/camden/haddonfield/2"
+    assert warnings == []
+
+
+def test_whitespace_only_uuids_without_paths_warn_instead_of_colliding(tmp_path):
+    subject = good_feature()
+    subject["properties"]["ll_uuid"] = "   "
+    del subject["properties"]["path"]
+    other = _other(square(lon=-75.0289), owner="NoPath")
+    other["properties"]["ll_uuid"] = "   "
+    del other["properties"]["path"]
+    near = write_response(tmp_path / "no_path.json", other)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == other["geometry"]
+    assert dict(drawn[0]["facts"])["Owner"] == "NoPath"
+    assert dict(drawn[0]["facts"])["Path"] == parcel_map.MISSING
+    assert warnings == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
+
+
+def test_whitespace_only_subject_uuid_still_matches_duplicate_by_full_path(tmp_path):
+    subject = good_feature(path="/us/nj/camden/haddonfield/1")
+    subject["properties"]["ll_uuid"] = "   "
+    duplicate = good_feature(path="/us/nj/camden/haddonfield/1")
+    near = write_response(tmp_path / "dup.json", duplicate)
+    assert parcel_map.load_neighbours(near, [subject]) == ([], [])
+
+
+def _no_uuid_feature(geom=None, *, prop_path, field_path, **fields):
+    item = (
+        good_feature(path=field_path, **fields)
+        if geom is None
+        else feature(geom, path=field_path, **fields)
+    )
+    del item["properties"]["ll_uuid"]
+    item["properties"]["path"] = prop_path
+    return item
+
+
+@pytest.mark.parametrize(
+    ("subject_paths", "neighbour_paths"),
+    [
+        (
+            ("/us/nj/camden/haddonfield/1", "/us/nj/camden/haddonfield/1"),
+            ("/us/nj/camden/haddonfield/1", "/us/nj/camden/haddonfield/2"),
+        ),
+        (
+            ("/us/nj/camden/haddonfield/2", "/us/nj/camden/haddonfield/2"),
+            ("/us/nj/camden/haddonfield/1", "/us/nj/camden/haddonfield/2"),
+        ),
+        (
+            ("/us/nj/camden/haddonfield/1", "/us/nj/camden/haddonfield/2"),
+            ("/us/nj/camden/haddonfield/1", "/us/nj/camden/haddonfield/1"),
+        ),
+    ],
+)
+def test_neighbours_treat_distinct_full_paths_as_unidentifiable(
+    tmp_path, subject_paths, neighbour_paths
+):
+    subject = _no_uuid_feature(prop_path=subject_paths[0], field_path=subject_paths[1])
+    neighbour = _no_uuid_feature(
+        square(lon=-75.0289), prop_path=neighbour_paths[0], field_path=neighbour_paths[1]
+    )
+    near = write_response(tmp_path / "n.json", neighbour)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == neighbour["geometry"]
+    assert warnings == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
+
+
+@pytest.mark.parametrize(
+    "other_path",
+    [
+        "/us/tx/dallas/dallas",
+        "/us/nj/camden/haddonfield/zone",
+        "/us/nj/camden/haddon",
+        "/us/nj/camden/haddonfield/",
+    ],
+)
+@pytest.mark.parametrize("other_in", ["properties", "fields"])
+def test_neighbours_treat_contradictory_scope_paths_as_unidentifiable(
+    tmp_path, other_path, other_in
+):
+    full_path = "/us/nj/camden/haddonfield/1"
+    subject = _no_uuid_feature(prop_path=full_path, field_path=full_path)
+    prop_path, field_path = (
+        (other_path, full_path) if other_in == "properties" else (full_path, other_path)
+    )
+    neighbour = _no_uuid_feature(square(lon=-75.0289), prop_path=prop_path, field_path=field_path)
+    near = write_response(tmp_path / "n.json", neighbour)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == neighbour["geometry"]
+    assert warnings == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("prop_path", "field_path"),
+    [
+        ("/us/nj/camden", "/us/nj/camden/haddonfield/1"),
+        ("/us/nj/camden/haddonfield/1", "/us/nj/camden/haddonfield"),
+    ],
+)
+def test_neighbours_match_consistent_parent_and_full_paths(tmp_path, prop_path, field_path):
+    full_path = "/us/nj/camden/haddonfield/1"
+    subject = _no_uuid_feature(prop_path=full_path, field_path=full_path)
+    duplicate = _no_uuid_feature(prop_path=prop_path, field_path=field_path)
+    near = write_response(tmp_path / "n.json", duplicate)
+    assert parcel_map.load_neighbours(near, [subject]) == ([], [])
+
+
+def test_all_candidates_mixed_groups_keep_distinct_and_warn_uncertain(tmp_path):
+    cand_uuid = good_feature(owner="CandUUID")
+    del cand_uuid["properties"]["path"]
+    cand_path = _other(square(lon=-75.0289), n=2, owner="CandPath")
+    del cand_path["properties"]["ll_uuid"]
+    cand_path["properties"]["path"] = "/us/nj/camden/haddonfield/2"
+
+    extra_distinct = _other(square(lon=-75.0278), n=3, owner="DistinctBoth")
+    extra_distinct["properties"]["path"] = "/us/nj/camden/haddonfield/3"
+    extra_uuid_only = _other(square(lon=-75.0267), n=4, owner="UuidOnly")
+    del extra_uuid_only["properties"]["path"]
+    extra_neither = _other(square(lon=-75.0256), n=5, owner="Neither")
+    del extra_neither["properties"]["ll_uuid"]
+    del extra_neither["properties"]["path"]
+
+    response = write_response(tmp_path / "r.json", cand_uuid, cand_path)
+    near = write_response(tmp_path / "n.json", extra_distinct, extra_uuid_only, extra_neither)
+    output = tmp_path / "m.html"
+    summary = parcel_map.render(response, output, neighbours_path=near, all_candidates=True)
+    assert summary["neighbours"] == 3
+    assert summary["warnings"] == [
+        "Neighbour 1 may repeat a selected parcel because no UUID or full parcel path can be compared",
+        "Neighbour 2 may repeat a selected parcel because no UUID or full parcel path can be compared",
+    ]
+    drawn = embedded_data(output, "neighbour-data")
+    assert [dict(n["facts"])["Owner"] for n in drawn] == ["DistinctBoth", "UuidOnly", "Neither"]
+    assert [n["geometry"] for n in drawn] == [
+        extra_distinct["geometry"],
+        extra_uuid_only["geometry"],
+        extra_neither["geometry"],
+    ]
+
+
+def test_unidentifiable_subject_warns_unless_another_subject_matches(tmp_path):
+    unidentifiable = good_feature()
+    del unidentifiable["properties"]["ll_uuid"]
+    del unidentifiable["properties"]["path"]
+    identifiable = _other(square(lon=-75.0245), n=6, owner="Identifiable")
+    near_ident = write_response(tmp_path / "n_ident.json", identifiable)
+    drawn, warnings = parcel_map.load_neighbours(near_ident, [unidentifiable])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == identifiable["geometry"]
+    assert dict(drawn[0]["facts"])["Owner"] == "Identifiable"
+    assert warnings == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
+
+    matching = good_feature()
+    near_match = write_response(tmp_path / "n_match.json", matching)
+    assert parcel_map.load_neighbours(near_match, [unidentifiable, matching]) == ([], [])
+
+
+def test_neighbour_missing_geometry_skips_without_repeat_warning(tmp_path):
+    subject = good_feature()
+    no_geom = _other(None, n=2)
+    del no_geom["properties"]["ll_uuid"]
+    del no_geom["properties"]["path"]
+    near = write_response(tmp_path / "n.json", no_geom)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert drawn == []
+    assert warnings == ["Neighbour 0 skipped: Neighbour has no boundary"]
+
+
+def test_neighbour_non_dict_properties_draws_with_repeat_warning(tmp_path):
+    subject = good_feature()
+    bad_props = {"type": "Feature", "geometry": square(lon=-75.0289), "properties": []}
+    near = write_response(tmp_path / "n.json", bad_props)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == bad_props["geometry"]
+    assert drawn[0]["title"] == parcel_map.MISSING
+    assert warnings == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared"
+    ]
+
+
+def test_neighbour_unidentifiable_degenerate_ring_warning_order(tmp_path):
+    subject = good_feature()
+    multi = {
+        "type": "MultiPolygon",
+        "coordinates": [square(lon=-75.0289)["coordinates"], [_sliver(-75.02, 39.91)]],
+    }
+    unidentifiable = _other(multi, n=2)
+    del unidentifiable["properties"]["ll_uuid"]
+    del unidentifiable["properties"]["path"]
+    near = write_response(tmp_path / "n.json", unidentifiable)
+    drawn, warnings = parcel_map.load_neighbours(near, [subject])
+    assert len(drawn) == 1
+    assert drawn[0]["geometry"] == {
+        "type": "MultiPolygon",
+        "coordinates": [square(lon=-75.0289)["coordinates"]],
+    }
+    assert warnings == [
+        "Neighbour 0 may repeat a selected parcel because no UUID or full parcel path can be compared",
+        "Neighbour 0: Degenerate ring skipped",
+    ]

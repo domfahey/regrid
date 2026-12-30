@@ -16,6 +16,8 @@ The Python SDK/CLI and the Regrid Research plugin are versioned independently. T
 
 ### Fixed
 
+- Neighbour matching falls back to the full US parcel path when either record lacks a non-blank `ll_uuid`, ignoring conflicting `path` values, feature IDs, and city or county paths (leaving uncertain outlines visible with a possible-duplicate warning). `feature_uuid()` ignores whitespace-only `ll_uuid` values, and `load_neighbours()` validates `subject_ids` inputs and subject US scope with `MapError`.
+
 - Replacing a supplementary Unicode field name with its raw surrogate pair no longer causes a schema cache lookup error.
 
 - Direct schema definitions reflect reordered fields and nested example keys after edits.

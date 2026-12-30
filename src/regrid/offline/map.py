@@ -20,7 +20,7 @@ import secrets
 import sys
 import unicodedata
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
@@ -455,14 +455,14 @@ def uuid_key(value: str) -> str:
 
 
 def feature_uuid(feature: Any) -> str | None:
-    """The parcel's non-empty ll_uuid from ``properties``, ``properties.fields``, or the root."""
+    """The parcel's non-blank ll_uuid from ``properties``, ``properties.fields``, or the root."""
     if not isinstance(feature, dict):
         return None
     properties = feature.get("properties")
     fields = properties.get("fields") if isinstance(properties, dict) else None
     for source in (properties, fields, feature):
         value = source.get("ll_uuid") if isinstance(source, dict) else None
-        if isinstance(value, str) and value:
+        if isinstance(value, str) and value.strip():
             return value
     return None
 
@@ -552,12 +552,9 @@ def _feature_data(
     }
 
 
-def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
-    if not isinstance(feature, dict):
-        raise MapError("Neighbour is not a parcel feature")
+def _neighbour_data(feature: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     properties = feature.get("properties")
     properties = properties if isinstance(properties, dict) else {}
-    _check_us_paths(feature)
     geometry = feature.get("geometry")
     if geometry is None:
         raise MapError("Neighbour has no boundary")
@@ -576,9 +573,80 @@ def _neighbour_data(feature: object) -> tuple[dict[str, Any], list[str]]:
     return data, dropped
 
 
-def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, Any]], list[str]]:
-    """Drawable neighbour outlines and a warning for each skipped entry."""
-    subject_ids = {uuid_key(value) for value in subject_ids}
+def _full_us_parcel_path(value: str) -> str | None:
+    """Return a canonical US parcel path when its place segments and parcel ID are well-formed."""
+    if not re.fullmatch(r"/us/(?:[^/\s]+/){3}[0-9]+", value):
+        return None
+    for segment in value.split("/")[2:5]:
+        if (
+            segment in {".", ".."}
+            or "?" in segment
+            or "#" in segment
+            or any(unicodedata.category(ch)[0] == "C" for ch in segment)
+        ):
+            return None
+    return value
+
+
+def _map_identifiers(feature: dict[str, Any]) -> dict[str, str]:
+    """Parcel identifiers in decreasing order of precedence."""
+    keys: dict[str, str] = {}
+    uuid = feature_uuid(feature)
+    if uuid is not None:
+        keys["ll_uuid"] = uuid_key(uuid)
+    # Root feature IDs can change between responses. A parcel path needs the
+    # numeric segment after the state, county and city to distinguish parcels.
+    properties = feature.get("properties")
+    raw_paths = [
+        path
+        for source in (properties, _fields(feature))
+        if isinstance(source, dict) and isinstance(path := source.get("path"), str) and path
+    ]
+    full_paths = {p for path in raw_paths if (p := _full_us_parcel_path(path)) is not None}
+    if len(full_paths) == 1:
+        (candidate,) = full_paths
+        if all(path == candidate or candidate.startswith(f"{path}/") for path in raw_paths):
+            keys["path"] = candidate
+    return keys
+
+
+def load_neighbours(
+    path: Path, subject_ids: Iterable[str | dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Exclude selected features or raw subject UUIDs from drawable neighbours."""
+    if isinstance(subject_ids, (str, bytes, bytearray, Mapping)) or not isinstance(
+        subject_ids, Iterable
+    ):
+        raise MapError("Subject identifiers must be a collection of parcel features or UUIDs")
+    # Group by available identifiers so each comparison uses the strongest shared
+    # key, even when only some of the selected candidates have a UUID.
+    groups: dict[tuple[str, ...], dict[str, set[str]]] = {}
+    for subject in subject_ids:
+        if isinstance(subject, str):
+            if not subject.strip():
+                raise MapError("Subject UUID cannot be empty")
+            keys = {"ll_uuid": uuid_key(subject)}
+        elif isinstance(subject, dict):
+            _check_us_paths(subject)
+            keys = _map_identifiers(subject)
+        else:
+            raise MapError("Subject identifier must be a parcel feature or UUID string")
+        group = groups.setdefault(tuple(keys), {})
+        for name, value in keys.items():
+            group.setdefault(name, set()).add(value)
+
+    def is_subject(feature: dict[str, Any]) -> bool | None:
+        """Return None if a selected parcel cannot be ruled out."""
+        keys = _map_identifiers(feature)
+        result: bool | None = False
+        for group in groups.values():
+            shared = next((name for name in keys if name in group), None)
+            if shared is None:
+                result = None
+            elif keys[shared] in group[shared]:
+                return True
+        return result
+
     document = _load_json(path, "Neighbours file is not valid JSON")
     parcels = document.get("parcels") if isinstance(document, dict) else None
     features = parcels.get("features") if isinstance(parcels, dict) else None
@@ -587,15 +655,23 @@ def load_neighbours(path: Path, subject_ids: set[str]) -> tuple[list[dict[str, A
     drawn: list[dict[str, Any]] = []
     warnings: list[str] = []
     for number, feature in enumerate(features):
-        uuid = feature_uuid(feature)
-        if uuid is not None and uuid_key(uuid) in subject_ids:
-            continue
         try:
+            if not isinstance(feature, dict):
+                raise MapError("Neighbour is not a parcel feature")
+            _check_us_paths(feature)
+            match = is_subject(feature)
+            if match:
+                continue
             data, dropped = _neighbour_data(feature)
         except MapError as exc:
             warnings.append(f"Neighbour {number} skipped: {exc}")
             continue
         drawn.append(data)
+        if match is None:
+            warnings.append(
+                f"Neighbour {number} may repeat a selected parcel "
+                "because no UUID or full parcel path can be compared"
+            )
         warnings.extend(f"Neighbour {number}: {text}" for text in dropped)
     return drawn, warnings
 
@@ -937,13 +1013,8 @@ def render(
             )
     neighbours: list[dict[str, Any]] = []
     if neighbours_path is not None:
-        subject_ids = set()
-        for feature in chosen:
-            uuid = feature_uuid(feature)
-            if uuid is not None:
-                subject_ids.add(uuid)
         try:
-            neighbours, skipped = load_neighbours(neighbours_path, subject_ids)
+            neighbours, skipped = load_neighbours(neighbours_path, chosen)
             warnings.extend(skipped)
         except MapError as exc:
             warnings.append(f"Neighbours skipped: {' '.join(str(exc).split())}")
